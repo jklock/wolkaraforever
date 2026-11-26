@@ -26,6 +26,7 @@
 - **Removing an add-on asks first.** The add-on manager's sheet now says what **Disable** and
   **Remove from device** do to the package, and removing opens its own confirmation before
   anything is deleted. The rest of your add-ons, your settings and the game are not touched.
+- **iPad touch.** A fifth Interface Mode uses TouchPlay’s saved buttons, world gestures, a walk stick and a text bridge; two unclean starts fall back to iPadOS.
 - **Performance.** Controller sticks and d-pads no longer format an element id and a detail
   string for every raw sample when nothing is interested in them, stick values are reported in
   half-unit steps again, and the diagnostic panel updates once per batch instead of once per

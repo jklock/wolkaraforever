@@ -22,6 +22,7 @@ Refresh this directory on every tracked-file change. Run `python3 wolkaraforever
 - [Testing](TESTING.md)
 - [Security and policy](SECURITY_AND_POLICY.md)
 - [Human documentation map](HUMAN_DOCUMENTATION_MAP.md)
+- [iPad touch implementation](IPAD_TOUCH.md)
 - [UI catalog](UI_CATALOG.md)
 - [Add-On Manager action register](ADDON_MANAGER_ACTION_REGISTER.md)
 - [File catalog](FILE_CATALOG.md)
