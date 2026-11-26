@@ -104,6 +104,10 @@
 - **An add-on whose manifest is a large database installs whole.** The manager reads only the
   head of each `.toc`, so a folder such as QuestieDB, whose manifest is an 18 MB baked database,
   is no longer skipped as "not an add-on" when its package is imported or updated.
+- **The previous game session's log is kept.** Each game start moves the old `native-guest.log`
+  to `native-guest.previous.log` before it opens a new one, and the new log's first line says
+  whether the old one was moved, there was none, or why it could not be kept. A crash or a
+  freeze can now be read after the game has been started again.
 
 ## v1.0.21 — 2026-11-19
 
