@@ -112,6 +112,10 @@
   (the countdown, **Close**, or no window to show it in) ended the app with `exit()`, which runs
   the game's static destructors while its threads are still alive; one of them aborts. The page
   now ends the process without that teardown, after saving settings and flushing the logs.
+- **The picture no longer freezes when the game rebuilds its renderer.** When the game replaced
+  its view's layer while on screen (after a screen lock, as it recovers its GPU device), the new
+  layer was left out of the window and the old one kept showing: the game ran with a frozen
+  picture. The new layer now takes the old one's place.
 
 ## v1.0.21 — 2026-11-19
 
