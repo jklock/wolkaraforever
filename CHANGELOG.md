@@ -108,6 +108,10 @@
   to `native-guest.previous.log` before it opens a new one, and the new log's first line says
   whether the old one was moved, there was none, or why it could not be kept. A crash or a
   freeze can now be read after the game has been started again.
+- **Leaving the game no longer ends in a crash report.** After a game has run, the closing page
+  (the countdown, **Close**, or no window to show it in) ended the app with `exit()`, which runs
+  the game's static destructors while its threads are still alive; one of them aborts. The page
+  now ends the process without that teardown, after saving settings and flushing the logs.
 
 ## v1.0.21 — 2026-11-19
 
