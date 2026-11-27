@@ -25,5 +25,15 @@ local.test.env
 /audit-touch-controls-manager.md
 /audit-performance-manager.md
 /audit-controller-layout-manager.md
+/integrate-open-prs-master.md
+/integrate-pr-112.md
+/integrate-pr-142.md
+/integrate-pr-143.md
+/integrate-pr-148.md
+/integrate-pr-149.md
+/integrate-pr-150.md
+/integrate-pr-151.md
+/integrate-pr-152.md
+/integrate-pr-153.md
 __pycache__/
 Tolkara.xcodeproj/
