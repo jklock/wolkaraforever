@@ -19,14 +19,11 @@
 #
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
-@@ -94,2 +94,6 @@
- #pragma mark - NSView
+@@ -94,4 +94,8 @@
 +@interface NSWindow (AKLayerReplacement)
 +- (CALayer *)ak_hostLayer;
 +- (void)ak_applyContentScaleToLayer:(CALayer *)layer;
 +@end
- 
-@@ -94,4 +99,4 @@
 -@implementation NSView { NSMutableArray<NSView *> *_subviews; NSMutableArray<NSDictionary *> *_cursorRects; NSMutableArray<NSTrackingArea *> *_trackingAreas; __weak NSView *_superview; }
 +@implementation NSView { NSMutableArray<NSView *> *_subviews; NSMutableArray<NSDictionary *> *_cursorRects; NSMutableArray<NSTrackingArea *> *_trackingAreas; __weak NSView *_superview; __weak CALayer *_detachedLayerParent; NSUInteger _detachedLayerIndex; }
  - (instancetype)init { return [self initWithFrame:CGRectZero]; }
