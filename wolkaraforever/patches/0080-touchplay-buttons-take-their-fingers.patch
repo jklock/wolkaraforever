@@ -32,13 +32,15 @@
  #import "TouchGamepadLayout.h"
  #import "InterfaceMode.h"
 +#import "TouchAreas.h"
- 
+-
++
  // The guest screen's pixels per point, defined in Screens.m.
  CGFloat AKGuestBackingScale(void);
 @@ -283,7 +284,7 @@
      return AKHeldFlags(held);
  }
- 
+-
++
 -@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate>
 +@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate, AKTouchKeySink, UIGestureRecognizerDelegate>
  @property (nonatomic, weak) NSWindow *nsWindow;

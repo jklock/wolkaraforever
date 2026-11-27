@@ -21,7 +21,8 @@
  #import "InterfaceMode.h"
  #import "TouchAreas.h"
 +#import "TouchGamepad.h"
- 
+-
++
  // The guest screen's pixels per point, defined in Screens.m.
  CGFloat AKGuestBackingScale(void);
 @@ -711,10 +712,21 @@

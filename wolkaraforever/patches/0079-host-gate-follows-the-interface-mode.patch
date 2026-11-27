@@ -20,13 +20,15 @@
  #import "AKTouchEventPump.h"
  #import "TouchGamepadLayout.h"
 +#import "InterfaceMode.h"
- 
+-
++
  // The guest screen's pixels per point, defined in Screens.m.
  CGFloat AKGuestBackingScale(void);
 @@ -287,13 +288,14 @@
  - (BOOL)ak_needsTrackingEvents;
  @end
- 
+-
++
 -// The interface the user chose: "ios" is the mobile (iPhone/Duo) arrangement, anything
 -// else - including a missing or hand-edited value - is iPadOS, the interface every release
 -// through v1.0.7 has had. Read on each use, so a value written between two guests in one
@@ -42,7 +44,8 @@
 -    return [value isKindOfClass:NSString.class] && [(NSString *)value isEqualToString:@"ios"];
 +    return AKInterfaceModeIsMobile();
  }
- 
+-
++
  @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime; CGPoint _cursorHotSpot;
 --- a/tests/test_appkit_views.m
 +++ b/tests/test_appkit_views.m

@@ -56,7 +56,8 @@
 +// dequeued (an iPad test, 16 Nov), so a chord released in the same batch as its key reached it bare.
 +static const unsigned AKTouchChordReleasePolls = 3;
 +static const NSTimeInterval AKTouchChordReleaseSeconds = 0.05;
- 
+-
++
  // The interface the user chose: any mobile mode - "ios", "iosduo", or "auto" on a phone - has
  // the direct-touch gestures; anything else, including a missing or hand-edited value,
 @@ -328,6 +341,15 @@
