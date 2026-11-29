@@ -887,7 +887,7 @@
 "login.status.off" = "Aus";
 "login.status.on" = "An";
 "login.title" = "Battle.net-Anmeldung (experimentell)";
-"login.explanation" = "Experimentelle Kompatibilitätsfunktion. Dies ist nicht der normale Anmeldeweg von WolkaraForever. Passwort und Authenticator bleiben auf der offiziellen Battle.net-Website; der Launcher speichert keine Browsersitzung und kein Startticket. Nutzung auf eigenes Risiko.";
+"login.explanation" = "Experimentelle Kompatibilitätsfunktion. Dies ist nicht der normale Anmeldeweg von WolkaraForever. Passwort und Authenticator bleiben auf der offiziellen Battle.net-Website; der Launcher speichert kein Startticket und die Browsersitzung nur, wenn du „Angemeldet bleiben“ wählst. Nutzung auf eigenes Risiko.";
 "login.enable" = "Experimentelle Anmeldung aktivieren";
 "login.disable" = "Experimentelle Anmeldung deaktivieren";
 "login.clear" = "Anmeldedaten löschen";
@@ -895,7 +895,7 @@
 "login.enable.message" = "Diese optionale Funktion übergibt ein einmaliges Anmeldeergebnis nur beim Drücken von Spielen an Forever. Sie kann ohne Vorwarnung nicht mehr funktionieren. Sie ersetzt nicht die normale Anmeldung im Spiel. Nutzung auf eigenes Risiko.";
 "login.enable.confirm" = "Ich verstehe — aktivieren";
 "login.cleared.title" = "Anmeldedaten gelöscht";
-"login.cleared.message" = "Die Browser-Sitzung im Speicher, jedes ausstehende Startticket und das gesicherte Passwort wurden entfernt.";
+"login.cleared.message" = "Die Browser-Sitzung, auch eine behaltene, jedes ausstehende Startticket und das gesicherte Passwort wurden entfernt.";
 "login.failed" = "Die Anmeldung wurde nicht abgeschlossen. Abbrechen und erneut versuchen.";
 
 /* ---- Saved game password, experimental Battle.net login ---- */
@@ -913,6 +913,14 @@
 "login.savedPassword.forget.confirm" = "Löschen";
 "login.savedPassword.failed.title" = "Das Passwort wurde nicht gesichert";
 "login.savedPassword.failed" = "Dieses Gerät hat das Passwort nicht behalten: Es braucht einen Code, und der Schlüssel braucht den Schlüsselbund-Zugriff dieses Builds. Die Anmeldung ist trotzdem erfolgt, das Passwort wird aber erneut abgefragt.";
+"login.stay.turnOn" = "Angemeldet bleiben";
+"login.stay.turnOff" = "Nicht mehr angemeldet bleiben";
+"login.stay.title" = "Angemeldet bleiben?";
+"login.stay.message" = "Das funktioniert wie bei jeder App, die dich angemeldet hält: Deine Battle.net-Anmeldung bleibt auf diesem Gerät, sodass „Spielen“ dich ohne Browser und ohne Authenticator anmeldet, bis Battle.net die Sitzung beendet. Jedes „Spielen“ fragt zuerst nach Face ID oder deinem Code, und ohne startet das Spiel nicht. Ausschalten, die experimentelle Anmeldung deaktivieren oder „Anmeldedaten löschen“ entfernt sie.";
+"login.stay.confirm" = "Angemeldet bleiben";
+"login.stay.reason" = "Melde dich bei Battle.net an, um zu spielen.";
+"login.stay.off.title" = "Nicht mehr angemeldet";
+"login.stay.off.message" = "Die auf diesem Gerät behaltene Battle.net-Anmeldung wurde entfernt. Das nächste „Spielen“ öffnet die Anmeldeseite von Battle.net.";
 "touch.key.savedPassword" = "Gesichertes Passwort";
 
 "touch.contract.missing" = "Touch-Tasten nicht gefunden, daher sind Berührungen einfache Klicks. Installieren Sie TouchPlay mit dem Add-on-Manager. Starten Sie das Spiel und tippen Sie dann einmal auf „Menu › Save settings“ (so heißt es im Spiel).";

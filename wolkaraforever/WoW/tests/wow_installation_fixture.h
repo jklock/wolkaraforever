@@ -6,6 +6,7 @@
 @interface TKFixtureApp : NSObject
 @property(nonatomic) TKAppSource source;
 @property(nonatomic, copy) NSString *workingDirectory;
+@property(nonatomic, copy) NSString *profile;
 @end
 @implementation TKFixtureApp
 @end

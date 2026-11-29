@@ -59,7 +59,7 @@ button that starts, installs or repairs the game.
 | **Game Edition: Forever** | Chooses which World of Warcraft edition the launcher manages. | Opens [Game Edition](#game-edition). Changing it never deletes the other edition's downloaded data. |
 | **Region / Locale: EU English** | The game's region and the language its text and audio are downloaded in. | Opens [Region and game language](#region-and-game-language). |
 | **App language: English** | The language of WolkaraForever's own labels. | Opens [App language](#app-language). It is a separate setting from the game's language. |
-| **Battle.net Login (Experimental): Off** | Whether a launch may open Battle.net's own sign-in page first, and whether one game password is kept on this device. | Tap to open the sheet: **Enable experimental login** (asks you to acknowledge the risk), **Disable experimental login**, **Sign in with the saved password** (only while a password is saved), **Forget the saved password** and **Clear sign-in data**. |
+| **Battle.net Login (Experimental): Off** | Whether a launch may open Battle.net's own sign-in page first, whether that sign-in is kept on this device, and whether one game password is kept on this device. | Tap to open the sheet: **Enable experimental login** (asks you to acknowledge the risk), **Disable experimental login**, **Stay signed in** / **Stop staying signed in** (only while experimental login is on; turning it on asks you to confirm), **Sign in with the saved password** (only while a password is saved), **Forget the saved password** and **Clear sign-in data**. |
 
 ### Add-On Manager card
 

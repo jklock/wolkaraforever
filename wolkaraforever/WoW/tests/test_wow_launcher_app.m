@@ -11,6 +11,7 @@
 #import "../launcher/WoW/AddonDiagnosticsViewController.h"
 #import "../launcher/WoW/AddonBrowser.h"
 #import <WebKit/WebKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "../launcher/WoW/Client.h"
@@ -1777,6 +1778,84 @@ static void TestIPadM5RenderProfile(void) {
     [self capture:@"wow-home.png"];
     [self tap]; [self performSelector:@selector(checkLaunch) withObject:nil afterDelay:0.3];
 }
+- (UIAlertController *)openLoginSheet {
+    [[self row:@"wow.browserLogin"] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    UIAlertController *sheet=WaitForSheetTitled(self.controller, @"Battle.net Login (Experimental)", 20.0);
+    assert(sheet);
+    return sheet;
+}
+- (void)runAndDismiss:(UIAlertAction *)action {
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    RunAction(action);
+}
+- (UIAlertAction *)action:(NSString *)title in:(UIAlertController *)sheet {
+    for (UIAlertAction *action in sheet.actions) if ([action.title isEqual:title]) return action;
+    return nil;
+}
+// Stay signed in: offered only with experimental login on, confirmed before it turns on, and a
+// kept session is never used without Face ID or the passcode. The simulator has neither, so Play
+// must leave the game unstarted and show no browser, visible or hidden.
+- (void)checkStaySignedIn {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:@"WoWBrowserLoginStaySignedIn"];
+    [defaults removeObjectForKey:@"WoWBrowserLoginSessionKept"];
+    [defaults setBool:NO forKey:@"WoWBrowserLogin"];
+    UIAlertController *sheet=[self openLoginSheet];
+    assert(![self action:@"Stay signed in" in:sheet]);
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    [defaults setBool:YES forKey:@"WoWBrowserLogin"];
+    sheet=[self openLoginSheet];
+    UIAlertAction *stay=[self action:@"Stay signed in" in:sheet];
+    assert(stay && ![self action:@"Stop staying signed in" in:sheet]);
+    [self runAndDismiss:stay];
+    UIAlertController *confirm=WaitForSheetTitled(self.controller, @"Stay signed in?", 20.0);
+    assert(confirm && CancelActions(confirm)==1);
+    assert([confirm.message containsString:@"same way as any app that keeps you logged in"]);
+    assert([confirm.message containsString:@"Face ID"]);
+    assert(![defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]);
+    [self runAndDismiss:[self action:@"Stay signed in" in:confirm]];
+    assert(PumpUntil(^{ return [defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]; }, 20.0));
+    // A session kept from an earlier sign-in, then Play, and the person cancels Face ID. The
+    // simulator's own Face ID waits for a match nobody gives, so the answer is the fixture's.
+    Method evaluate=class_getInstanceMethod(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:));
+    IMP original=method_setImplementation(evaluate, imp_implementationWithBlock(
+        ^(__unused LAContext *context, __unused LAPolicy policy, __unused NSString *reason, void (^reply)(BOOL, NSError *)) {
+        assert(reason.length);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            reply(NO, [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
+        });
+    }));
+    ((TKFixtureApp *)fixture.apps[0]).profile=@"wow-forever";
+    [defaults setBool:YES forKey:@"WoWBrowserLoginSessionKept"];
+    NSUInteger launches=self.launches;
+    assert([self primary].enabled);
+    [self tap];
+    Pump(3.0);
+    assert(self.launches==launches);
+    assert(self.controller.presentedViewController==nil);
+    for (UIViewController *child in self.controller.childViewControllers)
+        assert(![NSStringFromClass(child.class) isEqual:@"TKBattleNetBrowser"]);
+    assert(PumpUntil(^{ return [self primary].enabled; }, 20.0));
+    method_setImplementation(evaluate, original);
+    // Turning it off removes the kept session.
+    sheet=[self openLoginSheet];
+    UIAlertAction *stop=[self action:@"Stop staying signed in" in:sheet];
+    assert(stop && ![self action:@"Stay signed in" in:sheet]);
+    [self runAndDismiss:stop];
+    UIAlertController *off=WaitForSheetTitled(self.controller, @"No longer signed in", 20.0);
+    assert(off);
+    assert(![defaults boolForKey:@"WoWBrowserLoginStaySignedIn"] && ![defaults boolForKey:@"WoWBrowserLoginSessionKept"]);
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    [defaults setBool:NO forKey:@"WoWBrowserLogin"];
+    ((TKFixtureApp *)fixture.apps[0]).profile=nil;
+    // Written behind the page's back, so the page is redrawn and the row reads Off again.
+    [self.controller render];
+    assert([[(UIButton *)Find(self.controller.view, @"wow.browserLogin") configuration].title hasSuffix:@": Off"]);
+    NSLog(@"STAY_SIGNED_IN: offered with experimental login, confirmed, no start and no browser without Face ID, removed when off");
+}
 - (void)capture:(NSString *)name {
     // Presenting is asynchronous: `presentedViewController` is set before the transition has
     // finished, and a draw taken during it shows the page underneath. That is exactly how the
@@ -3415,8 +3494,11 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
     assert([[self row:@"wow.performance.batterySaver"] allTargets].count > 0);
     for (UIBarButtonItem *item in @[gear, refresh])
         assert(item.target != nil && item.action != NULL);
+    // Last, after every reviewed picture: opening the login row's sheet leaves that row
+    // crossfading through the next state change, which no baseline should have to carry.
+    [self checkStaySignedIn];
 
-    puts("WoW UIKit PASS: automatic check/update, offline retry, edition race, background cancellation, verified launch, inline preparation/failure/session end, no duplicate launches and bundled licenses; home page headings, rows, order, identifiers, labels, enabled states and the recommendation row; the Launcher Manager card (Automatic, iPadOS and iOS on Duo, each resolved from the stored choice, persisted, and no package moved by a switch) and the bundled-package page it opens; backup, confirmed reset, gamepad config (the stored choice, one GamePadEnable assignment, the client's own GamePad settings untouched), folder picker and restore flow; device profile (automatic, preview and the way back), render profile with the quality a device was measured at, no game-file write from either; Battery Saver Mode and the options page it owns - both choices, what Automatic means, that the choices are remembered with the mode off, that neither is in force until the launch snapshot is taken, and that off installs nothing; the app language as a setting of its own (config ownership and migration, the row, immediate German and immediate English, no raw keys, the one-time German game-language offer through the validated locale writer, and German at the largest text size); and every control on the home page pressed - the edition sheet, download preferences and its Region sub-sheet, the app language row, all three add-on rows, the add-on folder browser, the permissions row, both voice pages and the dictation test, all nine Performance rows, the gamepad switch and the Battery Saver options page, the primary button, the Diagnostics button, and both navigation items.");
+    puts("WoW UIKit PASS: automatic check/update, offline retry, edition race, background cancellation, verified launch, inline preparation/failure/session end, no duplicate launches and bundled licenses; home page headings, rows, order, identifiers, labels, enabled states and the recommendation row; the Launcher Manager card (Automatic, iPadOS and iOS on Duo, each resolved from the stored choice, persisted, and no package moved by a switch) and the bundled-package page it opens; backup, confirmed reset, gamepad config (the stored choice, one GamePadEnable assignment, the client's own GamePad settings untouched), folder picker and restore flow; device profile (automatic, preview and the way back), render profile with the quality a device was measured at, no game-file write from either; Battery Saver Mode and the options page it owns - both choices, what Automatic means, that the choices are remembered with the mode off, that neither is in force until the launch snapshot is taken, and that off installs nothing; the app language as a setting of its own (config ownership and migration, the row, immediate German and immediate English, no raw keys, the one-time German game-language offer through the validated locale writer, and German at the largest text size); and every control on the home page pressed - the edition sheet, download preferences and its Region sub-sheet, the app language row, all three add-on rows, the add-on folder browser, the permissions row, both voice pages and the dictation test, all nine Performance rows, the gamepad switch and the Battery Saver options page, the primary button, the Diagnostics button, and both navigation items; Stay signed in (offered only with experimental login, confirmed first, no start and no browser without Face ID or the passcode, and removed when turned off).");
     fflush(stdout);
     if (![NSProcessInfo.processInfo.arguments containsObject:@"--preview"]) exit(0);
     // Leave a ready home for visual inspection; no real download or guest runs.
