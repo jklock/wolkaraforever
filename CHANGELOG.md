@@ -27,6 +27,14 @@
   **Remove from device** do to the package, and removing opens its own confirmation before
   anything is deleted. The rest of your add-ons, your settings and the game are not touched.
 - **iPad touch.** A fifth Interface Mode uses TouchPlay’s saved buttons, world gestures, a walk stick and a text bridge; two unclean starts fall back to iPadOS.
+- **Stay signed in, for the experimental Battle.net login.** An opt-in switch in the login sheet,
+  off by default and confirmed before it turns on. It works the same way as any app that keeps you
+  logged in: after one sign-in in the browser, the Battle.net sign-in is kept on this device in a
+  store of its own, and every **Play** asks for Face ID or the passcode and then signs in without
+  the browser or the authenticator. Without Face ID the game does not start; when Battle.net has
+  ended the session, the usual sign-in page appears after at most five seconds. Turning it off,
+  disabling experimental login or **Clear sign-in data** removes the kept sign-in. Without the
+  switch nothing changes: the browser session stays in memory only.
 - **Performance.** Controller sticks and d-pads no longer format an element id and a detail
   string for every raw sample when nothing is interested in them, stick values are reported in
   half-unit steps again, and the diagnostic panel updates once per batch instead of once per

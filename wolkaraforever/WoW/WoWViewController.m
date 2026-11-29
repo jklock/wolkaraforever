@@ -32,6 +32,7 @@
 // The game's sound without iOS's HAL: the switch's key, from the one header both audio adapters read it with.
 #import "AKAudioModel.h"
 #import <GameController/GameController.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static UIColor *Gold(void) { return [UIColor colorWithRed:0.88 green:0.73 blue:0.43 alpha:1]; }
@@ -846,6 +847,11 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _useSavedPassword=NO;
     if (!savedPassword && [NSUserDefaults.standardUserDefaults boolForKey:@"WoWBrowserLogin"] &&
         [app.profile isEqual:@"wow-forever"] && ![TKBattleNetSession isReady]) {
+        if ([TKBattleNetBrowser hasKeptSession]) {
+            WKLog("battle-login", @"Play requested: unlocking the kept sign-in");
+            [self signInFromKeptSession];
+            return;
+        }
         WKLog("battle-login", @"Play requested: opening experimental sign-in");
         [self browserSignIn];
         return;
@@ -1412,13 +1418,21 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"login.disable") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
             [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"WoWBrowserLogin"];
             WKLog("battle-login", @"experimental login disabled");
-            // The password was kept for this feature; it goes with it.
+            // The password and the kept session were kept for this feature; they go with it.
             [TKBattleNetSavedPassword forget];
+            [TKBattleNetBrowser setStaySignedIn:NO completion:^{}];
             [self clearBrowserLoginDataWithMessage:YES];
         }]];
     } else {
         [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"login.enable") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [self enableBrowserLogin];
+        }]];
+    }
+    if (enabled) {
+        BOOL stay=[TKBattleNetBrowser staySignedIn];
+        [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(stay ? @"login.stay.turnOff" : @"login.stay.turnOn")
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            if (stay) [self turnOffStaySignedIn]; else [self confirmStaySignedIn];
         }]];
     }
     if (saved) {
@@ -1431,6 +1445,116 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         [self clearBrowserLoginDataWithMessage:YES];
     }]];
     [self presentSheet:sheet anchor:_browserLoginButton];
+}
+- (void)confirmStaySignedIn {
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"login.stay.title")
+        message:WKLocalized(@"login.stay.message") preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"login.stay.confirm") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        if (![self browserLoginAllowed]) return;
+        [TKBattleNetBrowser setStaySignedIn:YES completion:^{ [self render]; }];
+    }]];
+    [self presentSheet:alert anchor:_browserLoginButton];
+}
+- (void)turnOffStaySignedIn {
+    if (![self browserLoginAllowed]) return;
+    [TKBattleNetBrowser setStaySignedIn:NO completion:^{
+        [self render];
+        [self presentMessage:WKLocalized(@"login.stay.off.title") message:WKLocalized(@"login.stay.off.message")];
+    }];
+}
+// Every Play with a kept session asks for Face ID (or the passcode) first. Without it the game is
+// not started: the kept session is only ever used by the person who can unlock this device.
+- (void)signInFromKeptSession {
+    if (self.presentedViewController || ![self browserLoginAllowed] ||
+        _installation.state!=TKWoWInstallationReady || ![_installation.app.profile isEqual:@"wow-forever"]) return;
+    _browserSignInPresented=YES;
+    [self render];
+    NSUInteger generation=_generation;
+    LAContext *context=[LAContext new];
+    __weak typeof(self) weakSelf=self;
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:WKLocalized(@"login.stay.reason")
+        reply:^(BOOL success, __unused NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) self=weakSelf;
+            if (!self) return;
+            if (!success) {
+                self->_browserSignInPresented=NO;
+                WKLog("battle-login", @"kept sign-in not unlocked: game not started");
+                [self render];
+                return;
+            }
+            WKLog("battle-login", @"kept sign-in unlocked");
+            // The Face ID sheet makes the app inactive, and its answer can arrive before the app is
+            // active again: wait for that, rather than reading "not in front" as a reason to stop.
+            [self afterBecomingActive:^{
+                self->_browserSignInPresented=NO;
+                if (generation!=self->_generation || !self.view.window ||
+                    self.navigationController.topViewController!=self) {
+                    WKLog("battle-login", @"kept sign-in not used: the home page changed meanwhile");
+                    [self render];
+                    return;
+                }
+                [self silentSignIn];
+            }];
+        });
+    }];
+}
+// Runs once the app is active again, or after ten seconds if it never becomes active.
+- (void)afterBecomingActive:(void (^)(void))block {
+    if (UIApplication.sharedApplication.applicationState==UIApplicationStateActive) { block(); return; }
+    __block id observer=nil;
+    __block BOOL done=NO;
+    void (^once)(void)=^{
+        if (done) return;
+        done=YES;
+        if (observer) [NSNotificationCenter.defaultCenter removeObserver:observer];
+        observer=nil;
+        block();
+    };
+    observer=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+        // The page's own became-active handling runs first, so its state is current.
+        dispatch_async(dispatch_get_main_queue(), once);
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC), dispatch_get_main_queue(), once);
+}
+- (void)silentSignIn {
+    if (self.presentedViewController || ![self browserLoginAllowed] ||
+        _installation.state!=TKWoWInstallationReady || ![_installation.app.profile isEqual:@"wow-forever"]) {
+        WKLog("battle-login", @"kept sign-in not used: the launcher is busy or not ready");
+        [self render];
+        return;
+    }
+    WKLog("battle-login", @"asking the kept session for a launch ticket");
+    _browserSignInPresented=YES;
+    [TKBattleNetSession clear];
+    NSUInteger generation=_generation;
+    TKBattleNetBrowser *browser=[[TKBattleNetBrowser alloc] initWithRegion:_region locale:_locale silent:YES];
+    __weak typeof(self) weakSelf=self;
+    browser.completion=^(BOOL received) {
+        typeof(self) self=weakSelf;
+        if (!self) return;
+        self->_browserSignInPresented=NO;
+        if (generation!=self->_generation || ![self inFront] || !self.view.window ||
+            self.navigationController.topViewController!=self) {
+            WKLog("battle-login", @"kept sign-in result not used: the app or page changed meanwhile");
+            [self render];
+            return;
+        }
+        if (received) { [self primaryAction]; return; }
+        // Battle.net ended the session or asked for something: the normal, visible sign-in.
+        WKLog("battle-login", @"kept sign-in gave no result: opening experimental sign-in");
+        [self browserSignIn];
+    };
+    // Never shown: the page loads off screen, and only a ticket from it is used.
+    [self addChildViewController:browser];
+    browser.view.frame=CGRectMake(0, 0, 1, 1);
+    browser.view.alpha=0;
+    browser.view.userInteractionEnabled=NO;
+    browser.view.accessibilityElementsHidden=YES;
+    [self.view addSubview:browser.view];
+    [browser didMoveToParentViewController:self];
 }
 - (void)browserSignIn {
     if (self.presentedViewController || ![self browserLoginAllowed] ||
