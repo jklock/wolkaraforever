@@ -1,0 +1,23 @@
+diff --git a/translation/AppKit/AppKit.m b/translation/AppKit/AppKit.m
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -41,13 +41 @@
+-// Local monitors are experimental and opt-in (launch argument
+-// --appkit-event-monitors): handlers see events before window dispatch, and
+-// one returning nil consumes the event. Off by default, adding a monitor does
+-// nothing, as before: World of Warcraft installs one and was validated so.
+-static BOOL eventMonitorsEnabled(void) {
+-    static BOOL enabled; static dispatch_once_t once;
+-    dispatch_once(&once, ^{
+-        enabled=[NSProcessInfo.processInfo.arguments containsObject:@"--appkit-event-monitors"];
+-        AKLog(@"local event monitors %s", enabled ? "enabled (--appkit-event-monitors)" : "ignored; launch with --appkit-event-monitors to run them");
+-    });
+-    return enabled;
+-}
+ // Where the pointer is, in screen coordinates (bottom-left origin), as the
+@@ -77,4 +77,4 @@ static NSPoint mouseScreenLocation;
+ + (id)addLocalMonitorForEventsMatchingMask:(NSUInteger)mask handler:(id)handler {
+-    return eventMonitorsEnabled() ? AKEventMonitorAdd(mask, handler) : nil;
++    return AKEventMonitorAdd(mask, handler);
+ }
+ // Events of other applications never reach this one.

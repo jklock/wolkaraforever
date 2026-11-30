@@ -3,8 +3,17 @@ import Foundation
 @_silgen_name("TestRealAddonImport")
 func testImport(_ fixtures: UnsafePointer<CChar>, _ temporary: UnsafePointer<CChar>) -> Int32
 
+@_silgen_name("TestLargeTOCImport")
+func testLargeTOCImport(_ fixtures: UnsafePointer<CChar>, _ temporary: UnsafePointer<CChar>) -> Int32
+
 @_silgen_name("TestBundledPackageInstall")
 func testBundledPackageInstall(_ fixtures: UnsafePointer<CChar>, _ temporary: UnsafePointer<CChar>) -> Int32
+
+@_silgen_name("TestAddonHubContract")
+func testAddonHubContract() -> Int32
+
+@_silgen_name("TestAddonHubLogOff")
+func testAddonHubLogOff()
 
 @main
 struct ArchiveTests {
@@ -15,6 +24,9 @@ struct ArchiveTests {
         }
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let packageFixtures = CommandLine.arguments[2]
+        // Nothing this process does is recorded unless a test switches it on: the Add-on Hub
+        // log is off by default, and a previous run must not be able to change that here.
+        testAddonHubLogOff()
         let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: work) }
         var checks = 0
@@ -61,6 +73,10 @@ struct ArchiveTests {
             work.appendingPathComponent("import").path.withCString { temporary in testImport(fixtures, temporary) }
         }
         check(importResult == 0, "real import lifecycle")
+        let largeTOCResult = root.path.withCString { fixtures in
+            work.appendingPathComponent("large-toc").path.withCString { temporary in testLargeTOCImport(fixtures, temporary) }
+        }
+        check(largeTOCResult == 0, "a big TOC is read by its head")
         // The bundled package, installed the way the recommendation page installs it.
         let bundledResult = packageFixtures.withCString { fixtures in
             work.appendingPathComponent("bundled").path.withCString { temporary in
@@ -68,6 +84,8 @@ struct ArchiveTests {
             }
         }
         check(bundledResult == 0, "bundled package install lifecycle")
+        // The action-event contract, and its privacy boundary, with logging off by default.
+        check(testAddonHubContract() == 0, "action-event contract and redaction")
         print("ADDON ARCHIVE PASS: \(checks) checks, production Swift and pinned ZIPFoundation")
     }
 }

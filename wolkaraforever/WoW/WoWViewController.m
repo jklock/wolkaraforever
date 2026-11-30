@@ -15,6 +15,7 @@
 #import "DownloadStatus.h"
 #import "ForeverUI.h"
 #import "BatterySaverOptionsViewController.h"
+#import "AddonDiagnosticsViewController.h"
 #import "Updater.h"
 #import "../App/LaunchProgressView.h"
 #import "../Controller/ControllerInspector.h"
@@ -634,8 +635,17 @@ static dispatch_queue_t TKForeverUIQueue(void) {
             [self configureButton:_renderProfileButton title:title filled:NO];
     }
 }
+// Two consecutive unclean iPad touch starts return the picker to iPadOS and show one notice.
+- (void)presentTouchFallbackIfNeeded {
+    if (_starting || _running || _sessionUsed) return;
+    if (!AKTouchCrashGuardApplyFallback()) return;
+    WKLog("ui", @"interface mode: two unclean iPad touch starts; back to iPadOS");
+    [self render];
+    [self presentMessage:WKLocalized(@"touch.fallback.title") message:WKLocalized(@"touch.fallback.message")];
+}
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self presentTouchFallbackIfNeeded];
     if (_resumeCheck) { [self resumeCheckIfVisible]; return; }
     // Once per launch, and not again. This used to run on every appearance, so
     // closing the add-on or the voice popup sent the launcher back for a full
@@ -1462,18 +1472,11 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         WKLog("network", @"health counters %@ for the next launch", networkHealth?@"disarmed":@"armed");
         if(!networkHealth) [self presentMessage:WKLocalized(@"home.settings.networkHealth.title") message:WKLocalized(@"home.settings.networkHealth.message")];
     }]];
-    // Input diagnostics: the one switch that lets the controller inspector write anything at
-    // all during play. Off by default, stored, and off again after the next launch unless the
-    // user leaves it on - which is what makes "no controller-inspector event-log growth during
-    // ordinary play" a measurable statement rather than a hope.
-    BOOL inputDiagnostics=AKControllerInspector.shared.diagnosticsEnabled;
-    [sheet addAction:[UIAlertAction actionWithTitle:(inputDiagnostics?WKLocalized(@"home.settings.inputDiagnosticsOff"):WKLocalized(@"home.settings.inputDiagnosticsOn"))
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        (void)a;
-        AKControllerInspector.shared.diagnosticsEnabled=!inputDiagnostics;
-        WKLog("ui", @"input diagnostics: %@", !inputDiagnostics?@"on":@"off");
-        [AKInputRouter.shared refreshInterest];
-        [AKControllerInspector.shared showPanel:!inputDiagnostics];
+    // Diagnostics live on their own page. A development switch at the Settings root was one tap
+    // from a sheet that also offers Repair; the page says what is recorded, what it costs while
+    // it is off, how long it is kept, and where it can be read.
+    [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"home.settings.addonDiagnostics") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        (void)a; [self addonDiagnostics];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"home.settings.about") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         (void)a; [self about];
@@ -1489,6 +1492,22 @@ static dispatch_queue_t TKForeverUIQueue(void) {
 }
 - (void)settings {
     [self presentSheet:[self settingsSheet] anchor:nil];
+}
+// The diagnostics switches, on a page of their own. The add-on switch is read and written by the
+// hub log itself; the input switch is the controller inspector's, and the page calls back here
+// because the inspector and the input router belong to adapters this page does not import.
+- (void)addonDiagnostics {
+    TKAddonDiagnosticsViewController *page=[[TKAddonDiagnosticsViewController alloc]
+        initWithInputDiagnosticsOn:AKControllerInspector.shared.diagnosticsEnabled];
+    __weak typeof(self) weakSelf=self;
+    page.inputDiagnosticsChanged=^(BOOL enabled) {
+        typeof(self) self=weakSelf; if(!self) return;
+        AKControllerInspector.shared.diagnosticsEnabled=enabled;
+        WKLog("ui", @"input diagnostics: %@", enabled?@"on":@"off");
+        [AKInputRouter.shared refreshInterest];
+        [AKControllerInspector.shared showPanel:enabled];
+    };
+    [self presentPage:page];
 }
 // Everything about dictation lives on its own screen: the button, the mode, its
 // test page, and what happens to the words afterwards.
@@ -2020,9 +2039,10 @@ static NSString *TKRenderQualityTitle(TKDeviceProfile *profile, TKRenderQuality 
 }
 static NSString *InterfaceModeLabel(NSString *name) {    if ([name isEqual:AKInterfaceModeIPadOS]) return WKLocalized(@"home.launcher.interfaceMode.ipados");
     if ([name isEqual:AKInterfaceModeIOSDuo]) return WKLocalized(@"home.launcher.interfaceMode.iosduo");
+    if ([name isEqual:AKInterfaceModeIPadTouch]) return WKLocalized(@"home.launcher.interfaceMode.ipadtouch");
     return WKLocalized(@"home.launcher.interfaceMode.ios");
 }
-// Which interface this launcher drives: Automatic, iPadOS, iOS, or iOS on Duo. Automatic is the
+// Which interface this launcher drives: Automatic, iPadOS, iOS, iOS on Duo or iPad touch. Automatic is the
 // device's own answer and is labelled with what it resolves to. An explicit choice always wins.
 - (void)chooseInterfaceMode {
     if (_busy || _starting || _running || _sessionUsed) {
@@ -2038,7 +2058,8 @@ static NSString *InterfaceModeLabel(NSString *name) {    if ([name isEqual:AKInt
     NSArray<NSArray<NSString *> *> *choices=@[@[AKInterfaceModeAuto, automatic],
                                               @[AKInterfaceModeIPadOS, InterfaceModeLabel(AKInterfaceModeIPadOS)],
                                               @[AKInterfaceModeIOS, InterfaceModeLabel(AKInterfaceModeIOS)],
-                                              @[AKInterfaceModeIOSDuo, InterfaceModeLabel(AKInterfaceModeIOSDuo)]];
+                                              @[AKInterfaceModeIOSDuo, InterfaceModeLabel(AKInterfaceModeIOSDuo)],
+                                              @[AKInterfaceModeIPadTouch, InterfaceModeLabel(AKInterfaceModeIPadTouch)]];
     for (NSArray<NSString *> *choice in choices) {
         NSString *title=choice[1];
         if ([current isEqualToString:choice[0]]) title=[@"✓ " stringByAppendingString:title];
@@ -2053,6 +2074,7 @@ static NSString *InterfaceModeLabel(NSString *name) {    if ([name isEqual:AKInt
 // an installation, a disable, a removal or an update, and this path touches no package.
 - (void)applyInterfaceModeNamed:(NSString *)name {
     [NSUserDefaults.standardUserDefaults setObject:name forKey:AKInterfaceModeDefaultsKey];
+    if ([name isEqual:AKInterfaceModeIPadTouch]) [NSUserDefaults.standardUserDefaults removeObjectForKey:AKTouchCrashGuardDefaultsKey];
     WKLog("ui", @"interface mode: %@ (resolves to %@)", name, AKInterfaceModeName());
     [self render];
 }

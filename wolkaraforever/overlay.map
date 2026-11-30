@@ -18,10 +18,14 @@ wolkaraforever/Shell/ExecutionMode.h launcher/App/ExecutionMode.h replace
 wolkaraforever/Shell/ExecutionMode.m launcher/App/ExecutionMode.m replace
 wolkaraforever/Shell/ExternalJITDiagnostics.h launcher/App/ExternalJITDiagnostics.h add
 wolkaraforever/Shell/ExternalJITDiagnostics.m launcher/App/ExternalJITDiagnostics.m add
+wolkaraforever/Shell/GuestLogRotation.h launcher/App/GuestLogRotation.h add
+wolkaraforever/Shell/GuestLogRotation.m launcher/App/GuestLogRotation.m add
 wolkaraforever/Shell/Info.plist launcher/Info.plist replace
 wolkaraforever/Shell/Integrated-Info.plist authorization/App/Integrated-Info.plist replace
 wolkaraforever/Shell/LaunchProgressView.m launcher/App/LaunchProgressView.m replace
 wolkaraforever/Shell/PrivacyInfo.xcprivacy launcher/App/PrivacyInfo.xcprivacy add
+wolkaraforever/Shell/ProcessEnd.h launcher/App/ProcessEnd.h add
+wolkaraforever/Shell/ProcessEnd.m launcher/App/ProcessEnd.m add
 wolkaraforever/Shell/SelfTest.h launcher/App/SelfTest.h add
 wolkaraforever/Shell/SelfTest.m launcher/App/SelfTest.m add
 wolkaraforever/Shell/WKLocalization.h launcher/App/WKLocalization.h add
@@ -44,7 +48,9 @@ wolkaraforever/Shell/main.m launcher/App/main.m replace
 wolkaraforever/Shell/tests/test_background_pacing.m tests/test_background_pacing.m add
 wolkaraforever/Shell/tests/test_execution_mode.m tests/test_execution_mode.m replace
 wolkaraforever/Shell/tests/test_external_jit_diagnostics.m tests/test_external_jit_diagnostics.m add
+wolkaraforever/Shell/tests/test_guest_log_rotation.m tests/test_guest_log_rotation.m add
 wolkaraforever/Shell/tests/test_localization.m tests/test_localization.m add
+wolkaraforever/Shell/tests/test_process_end.m tests/test_process_end.m add
 #
 # WoW: the launcher module, its test script source and its tests
 wolkaraforever/WoW/AddonArchive.swift launcher/WoW/AddonArchive.swift add
@@ -53,6 +59,8 @@ wolkaraforever/WoW/AddonBrowser.h launcher/WoW/AddonBrowser.h add
 wolkaraforever/WoW/AddonBrowser.m launcher/WoW/AddonBrowser.m add
 wolkaraforever/WoW/AddonCredentialStore.h launcher/WoW/AddonCredentialStore.h add
 wolkaraforever/WoW/AddonCredentialStore.m launcher/WoW/AddonCredentialStore.m add
+wolkaraforever/WoW/AddonDiagnosticsViewController.h launcher/WoW/AddonDiagnosticsViewController.h add
+wolkaraforever/WoW/AddonDiagnosticsViewController.m launcher/WoW/AddonDiagnosticsViewController.m add
 wolkaraforever/WoW/AddonHubLog.h launcher/WoW/AddonHubLog.h add
 wolkaraforever/WoW/AddonHubLog.m launcher/WoW/AddonHubLog.m add
 wolkaraforever/WoW/AddonManager.h launcher/WoW/AddonManager.h add
@@ -170,8 +178,14 @@ wolkaraforever/Touch/LayoutStore.h translation/AppKit/LayoutStore.h add
 wolkaraforever/Touch/LayoutStore.h launcher/WoW/LayoutStore.h add
 wolkaraforever/Touch/LayoutStore.m translation/AppKit/LayoutStore.m add
 wolkaraforever/Touch/LayoutStore.m launcher/WoW/LayoutStore.m add
+wolkaraforever/Touch/TouchAreas.h translation/AppKit/TouchAreas.h add
+wolkaraforever/Touch/TouchAreas.m translation/AppKit/TouchAreas.m add
 wolkaraforever/Touch/TouchCamera.h translation/AppKit/TouchCamera.h add
 wolkaraforever/Touch/TouchCamera.m translation/AppKit/TouchCamera.m add
+wolkaraforever/Touch/TouchContract.h translation/AppKit/TouchContract.h add
+wolkaraforever/Touch/TouchContract.h launcher/WoW/TouchContract.h add
+wolkaraforever/Touch/TouchContract.m translation/AppKit/TouchContract.m add
+wolkaraforever/Touch/TouchContract.m launcher/WoW/TouchContract.m add
 wolkaraforever/Touch/TouchControllerLog.h translation/AppKit/TouchControllerLog.h add
 wolkaraforever/Touch/TouchControllerLog.m translation/AppKit/TouchControllerLog.m add
 wolkaraforever/Touch/TouchControls.h translation/AppKit/TouchControls.h replace
@@ -182,9 +196,23 @@ wolkaraforever/Touch/TouchGamepadLayout.h translation/AppKit/TouchGamepadLayout.
 wolkaraforever/Touch/TouchGamepadLayout.m translation/AppKit/TouchGamepadLayout.m add
 wolkaraforever/Touch/TouchHaptics.h translation/AppKit/TouchHaptics.h add
 wolkaraforever/Touch/TouchHaptics.m translation/AppKit/TouchHaptics.m add
+wolkaraforever/Touch/TouchTextBridge.h translation/AppKit/TouchTextBridge.h add
+wolkaraforever/Touch/TouchTextBridge.m translation/AppKit/TouchTextBridge.m add
+wolkaraforever/Touch/TouchWorldSignal.h translation/AppKit/TouchWorldSignal.h add
+wolkaraforever/Touch/TouchWorldSignal.m translation/AppKit/TouchWorldSignal.m add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-broken.lua tests/fixtures/TouchPlay-broken.lua add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-v1-a22.lua tests/fixtures/TouchPlay-v1-a22.lua add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-v1-altorder.lua tests/fixtures/TouchPlay-v1-altorder.lua add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-v1-stopkey.lua tests/fixtures/TouchPlay-v1-stopkey.lua add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-v1.lua tests/fixtures/TouchPlay-v1.lua add
+wolkaraforever/Touch/tests/fixtures/TouchPlay-v2.lua tests/fixtures/TouchPlay-v2.lua add
 wolkaraforever/Touch/tests/test_battery_saver_idle_app.m tests/test_battery_saver_idle_app.m add
+wolkaraforever/Touch/tests/test_touch_areas.m tests/test_touch_areas.m add
+wolkaraforever/Touch/tests/test_touch_contract.m tests/test_touch_contract.m add
 wolkaraforever/Touch/tests/test_touch_controls_app.m tests/test_touch_controls_app.m replace
 wolkaraforever/Touch/tests/test_touch_gamepad_app.m tests/test_touch_gamepad_app.m add
+wolkaraforever/Touch/tests/test_touch_text.m tests/test_touch_text.m add
+wolkaraforever/Touch/tests/test_touch_world.m tests/test_touch_world.m add
 #
 # Chat: the Composer, which is compiled into the same compatibility library as the
 # controls it draws from - the draft editor, the card and the guest's key path all
