@@ -22,7 +22,7 @@
 @@ -1691,4 +1692,8 @@
  }
  - (NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)date inMode:(NSString *)mode dequeue:(BOOL)dq {
-+    // A real background entry may have armed a short host-owned hold. Do it
++    // A real resignation may have armed a short host-owned hold. Do it
 +    // before inspecting the queue, so no event returns to the guest and no
 +    // further guest frame is submitted while UIKit has revoked GPU permission.
 +    AKBackgroundHoldAtEventPoll();
