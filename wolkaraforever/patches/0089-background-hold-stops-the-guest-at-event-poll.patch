@@ -1,0 +1,31 @@
+# WolkaraForever layer patch 0089 - hold a short background task at the guest event poll
+#
+# Why: a real lock sends the app to the background; Metal rejects further command
+# buffers there and iPadOS soon suspends the guest. Sleeping in nextDrawable was
+# removed because it also starved the guest's timer/network loop. The layer now
+# stops the guest before its next event-loop turn while a strictly bounded UIKit
+# background task keeps the host lifecycle responsive.
+#
+# Applies after: 0088-touchplay-going-to-the-background-clears-the-world-gesture.patch
+# Applies to: translation/AppKit/AppKit.m
+# Upstream: no (the UIKit lifetime policy is WolkaraForever product behavior).
+#
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -8,5 +8,6 @@
+ #import "InterfaceMode.h"
+ #import "TouchAreas.h"
+ #import "TouchGamepad.h"
++#import "BackgroundHold.h"
+
+ // The guest screen's pixels per point, defined in Screens.m.
+@@ -1691,4 +1692,8 @@
+ }
+ - (NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)date inMode:(NSString *)mode dequeue:(BOOL)dq {
++    // A real background entry may have armed a short host-owned hold. Do it
++    // before inspecting the queue, so no event returns to the guest and no
++    // further guest frame is submitted while UIKit has revoked GPU permission.
++    AKBackgroundHoldAtEventPoll();
+     AKWatchRunLoopModes();
+     static NSTimeInterval nextDiagnostic; static unsigned diagnostics;
+     NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
