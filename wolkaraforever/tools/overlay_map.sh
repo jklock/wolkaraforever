@@ -96,6 +96,10 @@ intent() {
         case "$f" in
             wolkaraforever/Bridge/tests/*) dst=tests/${f#wolkaraforever/Bridge/tests/};;
             wolkaraforever/Bridge/BackgroundPacing.m) dst=translation/Metal/BackgroundPacing.m;;
+            # A real short background hold belongs to the AppKit event loop.  It
+            # never throttles Metal presentation, which would also throttle the
+            # guest's network/timer loop.
+            wolkaraforever/Bridge/BackgroundHold.*) dst=translation/AppKit/${f#wolkaraforever/Bridge/};;
             wolkaraforever/Bridge/DisplayRate.m) dst=translation/Metal/DisplayRate.m;;
             # Battery Saver's contract is one source compiled into three images: the launcher,
             # which writes the choice; the Metal adapter, which paces presentation with it; and

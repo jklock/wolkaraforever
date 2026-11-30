@@ -60,6 +60,8 @@ Open **Performance Manager → Battery Saver Mode**. The switch is the decision:
 
 **AFK saver** is **Off** by default. After the chosen time without input the screen dims and the game is held at 10 FPS. The first touch, key, mouse action or controller action only wakes it — it is not delivered to the game, so reaching for the tablet does not also move the camera or fire a spell. Dimming pauses whenever something is being held, whenever the in-game touch configuration is open, and whenever WolkaraForever is not in front. It never changes screen brightness, the device's auto-lock, the session or the game's files.
 
+For a short screen lock or switch to another app during a game, WolkaraForever pauses the guest at its next event turn and holds the app only for the background time iPadOS grants, up to 25 seconds. This prevents new background GPU submission while preserving a short live connection. Returning to the app releases the hold immediately. Longer background periods can still disconnect; this is not a background-mode guarantee.
+
 ![Battery Saver](screenshots/ui-battery-saver.jpg)
 
 The performance overlay is not switched on from the launcher. Open it while the game runs, from the in-game settings page next to the touch toolbar, where you can also see the frame rate the game is actually presenting.

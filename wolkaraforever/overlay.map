@@ -228,6 +228,8 @@ wolkaraforever/AppKit/tests/test_appkit_content_view.m tests/test_appkit_content
 # Bridge: what the patched platform files and the public APIs call into
 wolkaraforever/Bridge/AuthorizationBlockedState.h authorization/App/AuthorizationBlockedState.h add
 wolkaraforever/Bridge/AuthorizationBlockedState.m authorization/App/AuthorizationBlockedState.m add
+wolkaraforever/Bridge/BackgroundHold.h translation/AppKit/BackgroundHold.h add
+wolkaraforever/Bridge/BackgroundHold.m translation/AppKit/BackgroundHold.m add
 wolkaraforever/Bridge/BackgroundPacing.m translation/Metal/BackgroundPacing.m add
 wolkaraforever/Bridge/BatterySaverPolicy.h translation/Metal/BatterySaverPolicy.h add
 wolkaraforever/Bridge/BatterySaverPolicy.h translation/AppKit/BatterySaverPolicy.h add
