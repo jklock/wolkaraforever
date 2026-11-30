@@ -87,14 +87,14 @@ int main(void) {
         Require(inactive.perSecond > 20, @"backgrounding installed a guest-loop frame cap");
         Require(inactive.worstMilliseconds < 190, @"backgrounding inserted the removed 5 FPS drawable wait");
 
-        // A real background entry is held at the guest event-poll boundary,
+        // A real resignation is held at the guest event-poll boundary,
         // never in Metal. The scheduled foreground notification executes while
         // the hold turns the host run loop; no event can return to the guest
         // before it releases.
         AKBackgroundHoldInstall();
         AKBackgroundHoldAtEventPoll();
-        Post(UIApplicationDidEnterBackgroundNotification);
-        Require(AKBackgroundHoldIsHolding(), @"a recent guest poll did not arm the bounded background hold");
+        Post(UIApplicationWillResignActiveNotification);
+        Require(AKBackgroundHoldIsHolding(), @"resigning active did not arm the bounded background hold");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             Post(UIApplicationDidBecomeActiveNotification);
         });
@@ -107,8 +107,8 @@ int main(void) {
         // bounded hold, and expiration releases it even if UIKit never sends a
         // foreground edge (the production bound is at most 25 seconds).
         setenv("AK_BACKGROUND_HOLD_TEST_SECONDS", "0.05", 1);
-        Post(UIApplicationDidEnterBackgroundNotification);
-        Post(UIApplicationDidEnterBackgroundNotification);
+        Post(UIApplicationWillResignActiveNotification);
+        Post(UIApplicationWillResignActiveNotification);
         Require(AKBackgroundHoldIsHolding(), @"background hold did not re-arm for expiration coverage");
         heldBefore = Now();
         AKBackgroundHoldAtEventPoll();

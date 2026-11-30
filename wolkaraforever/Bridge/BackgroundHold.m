@@ -8,7 +8,6 @@ static UIBackgroundTaskIdentifier AKBackgroundTask;
 static BOOL AKBackgroundHasTask;
 static BOOL AKBackgroundHold;
 static NSTimeInterval AKBackgroundDeadline;
-static NSTimeInterval AKLastGuestPoll;
 
 static NSTimeInterval AKBackgroundNow(void) {
     return NSProcessInfo.processInfo.systemUptime;
@@ -34,10 +33,10 @@ static void AKBackgroundHoldExpired(void) {
 static void AKBackgroundHoldEnteredBackground(NSNotification *note) {
     (void)note;
     NSTimeInterval now = AKBackgroundNow();
-    // The adapter is loaded while the launcher is visible too.  A recent event
-    // poll is the bounded proof that a guest, rather than the home screen, is
-    // active; never claim background time for an idle launcher.
-    if (now - AKLastGuestPoll > 1.0 || AKBackgroundHold) return;
+    // The guest can wait indefinitely for input, so the age of its last event
+    // poll is not proof that it is idle. Arm once as the application resigns
+    // active; the guest still stops only at its next event poll.
+    if (AKBackgroundHold) return;
 
     BOOL testLifecycle = [NSProcessInfo.processInfo.environment[@"AK_BACKGROUND_HOLD_TEST"] isEqualToString:@"1"];
     UIApplication *application = UIApplication.sharedApplication;
@@ -77,7 +76,7 @@ void AKBackgroundHoldInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             AKBackgroundHoldEnteredBackground(note);
         }];
         [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
@@ -94,7 +93,6 @@ BOOL AKBackgroundHoldIsHolding(void) {
 }
 
 void AKBackgroundHoldAtEventPoll(void) {
-    AKLastGuestPoll = AKBackgroundNow();
     while (AKBackgroundHold) {
         if (AKBackgroundNow() >= AKBackgroundDeadline) {
             AKBackgroundHoldRelease(@"bounded hold complete");
