@@ -130,10 +130,16 @@ fixture_launch() {
     # The simulator's launchd opens these files itself, and it is refused a path on a volume other
     # than the boot volume: with `--stdout` in a tree on an external disk, `simctl launch` answers
     # "did not return a process handle nor launch error" and the app never starts (measured
-    # 2026-11-25). The console is captured under TMPDIR and copied to the caller's path after the
-    # fixture has finished; the app keeps writing to that same descriptor throughout the run.
-    stdio_out=$(mktemp "${TMPDIR:-/tmp}/fixture-launch-out.XXXXXX")
-    stdio_err=$(mktemp "${TMPDIR:-/tmp}/fixture-launch-err.XXXXXX")
+    # 2026-11-25). It is also refused the system temporary folders: on another Mac, with the
+    # console in TMPDIR (/var/folders/…/T) or in /private/tmp, the fixture ran and passed but every
+    # line it printed was lost, so each suite reported "no verdict" (measured 2026-11-30); a folder
+    # inside the home directory worked. The console is therefore captured in the user's own caches
+    # on the boot volume and copied to the caller's path after the fixture has finished; the app
+    # keeps writing to that same descriptor throughout the run.
+    local capture="$HOME/Library/Caches/wolkaraforever-fixtures"
+    mkdir -p "$capture" || return 1
+    stdio_out=$(mktemp "$capture/fixture-launch-out.XXXXXX")
+    stdio_err=$(mktemp "$capture/fixture-launch-err.XXXXXX")
     # The launch command gets its own limit: the caller's FIXTURE_STEP_LIMIT is for the run that
     # follows, and on a just-booted simulator `simctl launch` alone took over a minute on a hosted
     # runner (2026-11-22), which a suite's 60 s run limit then stopped.

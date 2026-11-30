@@ -2025,7 +2025,14 @@ static void a34_window_open_keeps_the_stick(UIView *host) {
     AKWalkRig rig=WalkRig(host,contract);
     CGSize size=host.bounds.size;
     CGFloat u=size.height/1024;
+    NSMutableArray<NSValue *> *rects=[NSMutableArray new];
+    for (AKTouchArea *area in contract.areas) [rects addObject:[NSValue valueWithCGRect:AKTouchAreaRect(area,size)]];
+    CGRect box=AKTouchWalkRestRing(size,NO,rects);
     CGPoint p=CGPointMake(size.width*0.25,size.height*0.62);
+    // The run is locked from a walk-zone point outside the stick box, so that point can show the box's edge
+    // below. On a phone the box is large against the screen and covers the quarter point (iPhone Duo: box
+    // {35.5, 242.4, 175, 175}, p {169.5, 288.9}), so p moves to the right of the box, still in the left half.
+    if (CGRectContainsPoint(box,p)) p.x=(CGRectGetMaxX(box)+size.width*0.5)/2;
     UIView *lock=Find(host,@"wolkaraforever.touch.walkStick.lock"), *badge=Find(host,@"wolkaraforever.touch.autorun");
     UIView *rest=Find(host,@"wolkaraforever.touch.walkStick.rest");
     WalkLockRun(rig.overlay,host,p);
@@ -2036,15 +2043,23 @@ static void a34_window_open_keeps_the_stick(UIView *host) {
     // with a window open the stick's zone shrinks to the stick box - the rest ring's square and the lock target
     // above it. The game's character pane, spellbook, quest log and talents open on the left half: everywhere else there,
     // and on the buttons, the other half, the top band and the edge, every touch is plain.
-    NSMutableArray<NSValue *> *rects=[NSMutableArray new];
-    for (AKTouchArea *area in contract.areas) [rects addObject:[NSValue valueWithCGRect:AKTouchAreaRect(area,size)]];
-    CGRect box=AKTouchWalkRestRing(size,NO,rects);
     CGPoint boxCentre=CGPointMake(CGRectGetMidX(box),CGRectGetMidY(box));
     CGPoint boxLock=CGPointMake(boxCentre.x,CGRectGetMinY(box)-28-24);
     WALK("window_zone_is_the_stick_box", !CGRectIsNull(box) && !CGRectContainsPoint(box,p), "the box %@ (p %@ is outside it)", NSStringFromCGRect(box), NSStringFromCGPoint(p));
+    // A TouchPlay button over the zone stays the button's (the stick's hit test gives way to any area). On an
+    // iPad nothing covers these points; on a phone the quest button covers the lock target above the box
+    // (iPhone Duo: {123, 190.4}), so a new touch there is the button's plain touch. A thumb that lands in the
+    // ring still slides up to lock: the stick tracks it from the ring.
     for (NSValue *v in @[[NSValue valueWithCGPoint:boxCentre],[NSValue valueWithCGPoint:CGPointMake(CGRectGetMinX(box)+6,CGRectGetMaxY(box)-6)],
-                         [NSValue valueWithCGPoint:boxLock]])
-        WALK("window_zone_is_the_stick_box", [host hitTest:v.CGPointValue withEvent:nil]==rig.overlay, "a window open: %@ in the stick box is the stick's", NSStringFromCGPoint(v.CGPointValue));
+                         [NSValue valueWithCGPoint:boxLock]]) {
+        NSMutableArray<NSString *> *covering=[NSMutableArray new];
+        for (AKTouchArea *area in contract.areas)
+            if (CGRectContainsPoint(AKTouchAreaRect(area,size),v.CGPointValue)) [covering addObject:area.name ?: @"?"];
+        UIView *hit=[host hitTest:v.CGPointValue withEvent:nil];
+        WALK("window_zone_is_the_stick_box", covering.count ? hit!=rig.overlay : hit==rig.overlay,
+             "a window open: %@ in the stick box is %@ (hit %@; areas there: %@)", NSStringFromCGPoint(v.CGPointValue),
+             covering.count ? @"the button's" : @"the stick's", NSStringFromClass(hit.class), [covering componentsJoinedByString:@","]);
+    }
     CGRect chatRect=AKTouchAreaRect([contract areaNamed:@"chat"],size);
     CGPoint quest=CGPointMake(AreaCentre(contract,@"quest",size).x,420*u), chat=CGPointMake(CGRectGetMinX(chatRect)+20,CGRectGetMidY(chatRect));
     for (NSValue *v in @[[NSValue valueWithCGPoint:p],[NSValue valueWithCGPoint:CGPointMake(size.width*0.45,size.height*0.6)],
@@ -2133,8 +2148,14 @@ static void a34_floating_centre_and_rest_ring(UIView *host) {
         WALK("a34_floating_centre_and_rest_ring", ![rig.areas claimsPoint:q] && [host hitTest:q withEvent:nil]==rig.overlay, "%@ is the stick's", NSStringFromCGPoint(q));
         AKFixtureTouch *t=WalkFinger(q);
         WalkBegin(rig.overlay,t);
-        WALK("a34_floating_centre_and_rest_ring", hypot(rig.ring.center.x-q.x,rig.ring.center.y-q.y)<0.5 && rest.hidden && keyed.sunk.count==0 &&
-             CGPointEqualToPoint(rig.walk.leftStickVector,CGPointZero), "the ring centred where the thumb landed at %@, no key", NSStringFromCGPoint(q));
+        // Centred where the thumb landed, moved in from an edge nearer than its radius so the whole ring is on
+        // screen (TouchGamepad.m). On an iPad these points are never that near; on a phone 10% across is
+        // (iPhone Duo: the thumb at x 67.8, the ring's radius 87.5).
+        CGFloat r=rig.ring.bounds.size.width/2;
+        CGPoint centred=CGPointMake(MAX(r,MIN(size.width-r,q.x)),MAX(r,MIN(size.height-r,q.y)));
+        WALK("a34_floating_centre_and_rest_ring", hypot(rig.ring.center.x-centred.x,rig.ring.center.y-centred.y)<0.5 && rest.hidden && keyed.sunk.count==0 &&
+             CGPointEqualToPoint(rig.walk.leftStickVector,CGPointZero), "the ring centred where the thumb landed at %@ (kept on screen: %@), no key (ring centre %@, rest hidden %d, keys %@, vector %@)",
+             NSStringFromCGPoint(q), NSStringFromCGPoint(centred), NSStringFromCGPoint(rig.ring.center), rest.hidden, keyed.sunk, NSStringFromCGPoint(rig.walk.leftStickVector));
         WalkMove(rig.overlay,t,WalkAt(q,0,-30));
         WALK("a34_floating_centre_and_rest_ring", [keyed.sunk isEqual:@[@"13v -"]], "measured from the landing: W");
         WalkEnd(rig.overlay,t);
@@ -2310,8 +2331,24 @@ static void rule3_ring_stays_on_screen(UIView *host) {
     rig.areas.contract=nil;
     AKTouchContract *left=WalkContract(); left.leftHanded=YES;
     rig=WalkRig(host,left);
+    // 22 pt from the right edge, at the height nearest the middle that no button covers. On an iPad that is
+    // the middle itself; on a phone the left-handed item4 button covers it (iPhone Duo: {656, 233}).
+    CGRect leftZone=AKTouchWalkArea(size,YES);
     CGPoint q=CGPointMake(size.width-22,size.height*0.5);
-    WALK("rule3_ring_stays_on_screen", ![rig.areas claimsPoint:q] && [host hitTest:q withEvent:nil]==rig.overlay, "the right edge of the walk area");
+    for (CGFloat step=0; step<CGRectGetHeight(leftZone); step+=4) {
+        BOOL found=NO;
+        for (int side=0; side<2 && !found; side++) {
+            CGPoint c=CGPointMake(size.width-22,size.height*0.5+(side?-step:step));
+            if (!CGRectContainsPoint(leftZone,c)) continue;
+            BOOL covered=NO;
+            for (AKTouchArea *area in left.areas) if (CGRectContainsPoint(CGRectInset(AKTouchAreaRect(area,size),-1,-1),c)) covered=YES;
+            if (!covered) { q=c; found=YES; }
+        }
+        if (found) break;
+    }
+    WALK("rule3_ring_stays_on_screen", ![rig.areas claimsPoint:q] && [host hitTest:q withEvent:nil]==rig.overlay, "the right edge of the walk area: %@ (claimed %d, hit %@, walk area %@, areas there: %@)",
+         NSStringFromCGPoint(q), [rig.areas claimsPoint:q], NSStringFromClass([host hitTest:q withEvent:nil].class), NSStringFromCGRect(AKTouchWalkArea(size,YES)),
+         ^NSString *{ NSMutableArray *names=[NSMutableArray new]; for (AKTouchArea *area in left.areas) if (CGRectContainsPoint(AKTouchAreaRect(area,size),q)) [names addObject:area.name ?: @"?"]; return [names componentsJoinedByString:@","]; }());
     AKFixtureTouch *u=WalkFinger(q);
     WalkBegin(rig.overlay,u);
     WALK("rule3_ring_stays_on_screen", fabs(rig.ring.center.x-(size.width-87.5))<0.5 && CGRectContainsRect(screen,rig.ring.frame) && keyed.sunk.count==0, "clamped from the right");

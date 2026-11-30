@@ -500,10 +500,11 @@ static void AKFixtureCheckWalkStick(UIView *host, AKInputFixtureView *guest, BOO
     CGSize size = host.bounds.size;
     CGPoint p = CGPointMake(size.width * 0.25, size.height * 0.62);
     assert([host hitTest:p withEvent:nil] == overlay);
-    // The toolbar, which reaches into the walk half, stays above the stick.
+    // The toolbar, which on an iPad reaches into the walk half, stays above the stick. A phone's toolbar starts right
+    // of the middle, so there the premise does not arise; a touch on the toolbar is the toolbar's either way.
     CGRect bar = controls.frame;
     CGPoint barPoint = CGPointMake(CGRectGetMinX(bar) + 10, CGRectGetMidY(bar));
-    assert(barPoint.x < size.width / 2);
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) assert(barPoint.x < size.width / 2);
     assert([[host hitTest:barPoint withEvent:nil] isDescendantOfView:controls]);
     // A walk through the host's key path: W down with no modifiers, W up at the lift.
     AKDrainFixtureEvents();
@@ -854,10 +855,40 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     __block NSTimeInterval now = 1000;
     areas.clock = ^NSTimeInterval { return now; };
     CGSize size = host.bounds.size;
-    CGPoint a = CGPointMake(500, 400), b = CGPointMake(520, 410);
-    for (NSValue *point in @[[NSValue valueWithCGPoint:a], [NSValue valueWithCGPoint:b], [NSValue valueWithCGPoint:CGPointMake(700, 300)],
-                             [NSValue valueWithCGPoint:CGPointMake(640, 560)], [NSValue valueWithCGPoint:CGPointMake(600, 300)]])
+    // These points were chosen on the iPad, where they are unchanged. On a smaller screen (iPad touch is offered on a
+    // phone too) each is scaled to it and moved to the nearest open world point - no TouchPlay button, outside the
+    // edge zone, the host's own touch - keeping the distances the rules measure (a second tap within 40 pt, a far
+    // one 100 pt away).
+    CGFloat sx = MIN(1, size.width / 1376), sy = MIN(1, size.height / 1032);
+    BOOL (^open)(CGPoint) = ^BOOL(CGPoint p) {
+        return CGRectContainsPoint(CGRectInset(host.bounds, 30, 30), p) && ![areas claimsPoint:p] && [host hitTest:p withEvent:nil] == host;
+    };
+    CGPoint (^nearest)(CGFloat, CGFloat, BOOL (^)(CGPoint)) = ^CGPoint(CGFloat x, CGFloat y, BOOL (^fits)(CGPoint)) {
+        CGPoint seed = CGPointMake(x * sx, y * sy);
+        if (fits(seed)) return seed;
+        CGPoint best = CGPointZero; CGFloat bestDistance = CGFLOAT_MAX;
+        for (CGFloat py = 30; py <= size.height - 30; py += 8)
+            for (CGFloat px = 30; px <= size.width - 30; px += 8) {
+                CGPoint p = CGPointMake(px, py);
+                CGFloat d = hypot(p.x - seed.x, p.y - seed.y);
+                if (d < bestDistance && fits(p)) { best = p; bestDistance = d; }
+            }
+        assert(bestDistance < CGFLOAT_MAX);
+        return best;
+    };
+    // a, b 22 pt from it (a second tap), and a point 100 pt from it (a far one): all three open.
+    CGPoint a = nearest(500, 400, ^BOOL(CGPoint p) {
+        return open(p) && open(CGPointMake(p.x + 20, p.y + 10)) && open(CGPointMake(p.x + 100, p.y));
+    });
+    CGPoint b = CGPointMake(a.x + 20, a.y + 10);
+    CGPoint still = nearest(700, 300, open), spot = nearest(600, 300, open), ground = nearest(640, 560, open);
+    for (NSValue *point in @[[NSValue valueWithCGPoint:a], [NSValue valueWithCGPoint:b], [NSValue valueWithCGPoint:still],
+                             [NSValue valueWithCGPoint:ground], [NSValue valueWithCGPoint:spot]])
         assert(![areas claimsPoint:point.CGPointValue]);   // the world, at this size
+    // Where a finger slides to: on screen, wherever it lands.
+    CGPoint (^onScreen)(CGPoint) = ^CGPoint(CGPoint p) {
+        return CGPointMake(MAX(30, MIN(size.width - 30, p.x)), MAX(30, MIN(size.height - 30, p.y)));
+    };
 
     // rule2_tap_twice_right_clicks: a tap, then another within 40 pt and 1.5 s, is a right click there,
     // and the record is gone: a third tap is a left click again.
@@ -878,7 +909,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     // rule2_far_or_slow_second_tap_selects: 100 pt away, or 2.0 s later, is a second left click.
     now += 10;
     AKFixtureResetInput(guest);
-    CGPoint far = CGPointMake(600, 400);
+    CGPoint far = CGPointMake(a.x + 100, a.y);
     AKFixtureTap(host, a);
     now += 0.4;
     AKFixtureTap(host, far);
@@ -898,7 +929,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     now += 10;
     AKFixtureTap(host, a);
     now += 0.2;
-    AKFixtureGesture(host, a, @[[NSValue valueWithCGPoint:CGPointMake(560, 440)]]);
+    AKFixtureGesture(host, a, @[[NSValue valueWithCGPoint:onScreen(CGPointMake(a.x + 60, a.y + 40))]]);
     now += 0.2;
     AKFixtureResetInput(guest);
     AKFixtureTap(host, b);
@@ -923,7 +954,6 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     // already at the finger, then ctrl+opt+shift F1 down and up; no right click, and the lift adds nothing.
     now += 10;
     AKFixtureResetInput(guest);
-    CGPoint still = CGPointMake(700, 300);
     AKFixtureTouch *held = nil;
     AKFixtureHoldStill(host, guest, still, 0.6, &held);
     assert(CGPointEqualToPoint([[host valueForKey:@"_last"] CGPointValue], still));
@@ -961,7 +991,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
         BOOL right = [turn isEqual:@"turn=1"];
         now += 10;
         AKFixtureResetInput(guest);
-        CGPoint slid = CGPointMake(760, 340);
+        CGPoint slid = onScreen(CGPointMake(still.x + 60, still.y + 40));
         AKFixtureHoldFired(host, still, 0.45, &held);
         held.fixturePoint = slid;
         [host touchesMoved:[NSSet setWithObject:held] withEvent:nil];
@@ -1005,7 +1035,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     // rule10_turn_with_view_right_drag (turn=1): a drag is a right drag, the character turns with the view.
     now += 10;
     AKFixtureResetInput(guest);
-    CGPoint from = CGPointMake(600, 300), to = CGPointMake(640, 330);
+    CGPoint from = spot, to = onScreen(CGPointMake(spot.x + 40, spot.y + 30));
     AKFixtureGesture(host, from, @[[NSValue valueWithCGPoint:to]]);
     AKFixtureExpect(@"rule10_turn_with_view_right_drag", AKFixtureClicks(guest),
                     AKFixtureJoin(@[AKFixtureMouse(@"RightDown", from, host), AKFixtureMouse(@"RightDrag", to, host), AKFixtureMouse(@"RightUp", to, host)]));
@@ -1023,10 +1053,11 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     // left; the cursor follows the finger; the lift is a left click at (640,560).
     now += 10;
     AKFixtureResetInput(guest);
-    CGPoint spell7 = AKFixtureCentre(contract, @"spell7", size), ground = CGPointMake(640, 560);
+    CGPoint spell7 = AKFixtureCentre(contract, @"spell7", size);
+    CGPoint leaving = onScreen(CGPointMake(spell7.x - 120, spell7.y - 40));
     AKFixtureTouch *aiming = AKFixtureFinger(spell7);
     [host touchesBegan:[NSSet setWithObject:aiming] withEvent:nil];
-    aiming.fixturePoint = CGPointMake(spell7.x - 120, spell7.y - 40);
+    aiming.fixturePoint = leaving;
     [host touchesMoved:[NSSet setWithObject:aiming] withEvent:nil];
     AKDrainFixtureEvents();
     AKFixtureExpect(@"drag_to_world_clicks_there: key on leaving", AKFixtureJoin(guest.keyEvents), AKFixtureJoin(AKFixtureChordTap(100)));
@@ -1036,7 +1067,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     AKDrainFixtureEvents();
     assert(CGPointEqualToPoint([[host valueForKey:@"_last"] CGPointValue], ground));
     AKFixtureExpect(@"drag_to_world_clicks_there: the cursor follows", AKFixtureJoin(guest.mouseEvents),
-                    AKFixtureJoin(@[AKFixtureMouse(@"Moved", CGPointMake(spell7.x - 120, spell7.y - 40), host), AKFixtureMouse(@"Moved", ground, host)]));
+                    AKFixtureJoin(@[AKFixtureMouse(@"Moved", leaving, host), AKFixtureMouse(@"Moved", ground, host)]));
     [host touchesEnded:[NSSet setWithObject:aiming] withEvent:nil];
     AKDrainFixtureEvents();
     AKFixtureExpect(@"drag_to_world_clicks_there: click", AKFixtureClicks(guest),
@@ -1084,7 +1115,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
         BOOL right = [turn isEqual:@"turn=1"];
         now += 10;
         AKFixtureResetInput(guest);
-        CGPoint from = CGPointMake(600, 300), to = CGPointMake(640, 330);
+        CGPoint from = spot, to = onScreen(CGPointMake(spot.x + 40, spot.y + 30));
         AKFixtureTouch *look = AKFixtureFinger(from);
         [host touchesBegan:[NSSet setWithObject:look] withEvent:nil];
         look.fixturePoint = to;
@@ -1094,7 +1125,7 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
         aiming.fixturePoint = ground;
         [host touchesMoved:[NSSet setWithObject:aiming] withEvent:nil];
         [host touchesEnded:[NSSet setWithObject:aiming] withEvent:nil];
-        look.fixturePoint = CGPointMake(700, 350);
+        look.fixturePoint = onScreen(CGPointMake(spot.x + 100, spot.y + 50));
         [host touchesMoved:[NSSet setWithObject:look] withEvent:nil];
         [host touchesEnded:[NSSet setWithObject:look] withEvent:nil];
         AKDrainFixtureEvents();
@@ -1123,8 +1154,13 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     AKDrainFixtureEvents();
     assert(CGPointEqualToPoint([[host valueForKey:@"_last"] CGPointValue], still));
     AKFixtureExpect(@"hold after an aim: the cursor back first", guest.mouseEvents.lastObject, AKFixtureMouse(@"Moved", still, host));
-    AKFixtureExpect(@"hold after an aim: keys", AKFixtureJoin(guest.keyEvents),
-                    AKFixtureJoin([AKFixtureChordTap(100) arrayByAddingObjectsFromArray:AKFixtureChordTap(122)]));
+    // The aim's key, then the world key. The hold runs on the real timer, so on a loaded machine it can fire before the
+    // aim's modifiers have come up; two keys in the same few frames share one press of them by design (as the stop
+    // key does above). Either is the right answer; which one is timing.
+    NSString *heldKeys = AKFixtureJoin(guest.keyEvents);
+    if (![heldKeys isEqualToString:AKFixtureJoin(AKFixtureChordTaps(@[@100, @122]))])
+        AKFixtureExpect(@"hold after an aim: keys", heldKeys,
+                        AKFixtureJoin([AKFixtureChordTap(100) arrayByAddingObjectsFromArray:AKFixtureChordTap(122)]));
     [host touchesEnded:[NSSet setWithObject:waiting] withEvent:nil];
     AKDrainFixtureEvents();
 
@@ -1135,11 +1171,24 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     AKFixtureResetInput(guest);
     CGPoint lastBefore = [[host valueForKey:@"_last"] CGPointValue];
     UIPinchGestureRecognizer *pinch = [host valueForKey:@"_pinch"];
-    for (NSValue *point in @[[NSValue valueWithCGPoint:CGPointMake(10, 500)], [NSValue valueWithCGPoint:CGPointMake(size.width - 5, 500)],
-                             [NSValue valueWithCGPoint:CGPointMake(600, size.height - 8)], [NSValue valueWithCGPoint:CGPointMake(1100, 8)]]) {
+    // One on each edge, at the iPad's place scaled to this screen and moved along the edge off any button.
+    CGPoint (^alongEdge)(CGPoint, BOOL) = ^CGPoint(CGPoint seed, BOOL vertical) {
+        for (CGFloat step = 0; step < MAX(size.width, size.height); step += 4)
+            for (int side = 0; side < 2; side++) {
+                CGFloat d = side ? -step : step;
+                CGPoint p = vertical ? CGPointMake(seed.x, seed.y + d) : CGPointMake(seed.x + d, seed.y);
+                if (CGRectContainsPoint(host.bounds, p) && ![areas claimsPoint:p]) return p;
+            }
+        assert(0);
+        return seed;
+    };
+    CGPoint leftEdge = alongEdge(CGPointMake(10, 500 * sy), YES), rightEdge = alongEdge(CGPointMake(size.width - 5, 500 * sy), YES);
+    CGPoint bottomEdge = alongEdge(CGPointMake(600 * sx, size.height - 8), NO), topEdge = alongEdge(CGPointMake(1100 * sx, 8), NO);
+    for (NSValue *point in @[[NSValue valueWithCGPoint:leftEdge], [NSValue valueWithCGPoint:rightEdge],
+                             [NSValue valueWithCGPoint:bottomEdge], [NSValue valueWithCGPoint:topEdge]]) {
         assert(![areas claimsPoint:point.CGPointValue]);
         assert(![pinch.delegate gestureRecognizer:pinch shouldReceiveTouch:AKFixtureFinger(point.CGPointValue)]);
-        AKFixtureGesture(host, point.CGPointValue, @[[NSValue valueWithCGPoint:CGPointMake(500, 500)]]);
+        AKFixtureGesture(host, point.CGPointValue, @[[NSValue valueWithCGPoint:onScreen(CGPointMake(500 * sx, 500 * sy))]]);
         AKFixtureTouch *still2 = nil;
         AKFixtureHoldStill(host, guest, point.CGPointValue, 0.05, &still2);
         [host touchesEnded:[NSSet setWithObject:still2] withEvent:nil];
@@ -1148,8 +1197,8 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
     AKFixtureExpect(@"edge_touches_ignored", AKFixtureJoin(guest.mouseEvents), @"");
     assert(guest.keyEvents.count == 0 && [host valueForKey:@"_directTouch"] == nil);
     assert(CGPointEqualToPoint([[host valueForKey:@"_last"] CGPointValue], lastBefore));
-    assert(![areas ownsTouch:AKFixtureFinger(CGPointMake(10, 500))]);
-    AKFixtureTouch *edgeFinger = AKFixtureFinger(CGPointMake(10, 500));
+    assert(![areas ownsTouch:AKFixtureFinger(leftEdge)]);
+    AKFixtureTouch *edgeFinger = AKFixtureFinger(leftEdge);
     [host touchesBegan:[NSSet setWithObject:edgeFinger] withEvent:nil];
     AKFixtureTap(host, a);
     assert(![[host valueForKey:@"_directMulti"] boolValue]);
@@ -1282,6 +1331,11 @@ static void AKFixtureCheckInterruptions(UIView *host, AKInputFixtureView *guest,
     if (!touchPlay) {
         // ipados_unchanged: the other modes keep 1.0.10's behaviour - the entry point has nothing to release, and a
         // finger's drag goes on holding its mouse button through a resign (its own lift, or a cancel, ends it).
+        // The drag under test is direct touch. The standard interface's default on a phone is the trackpad, which
+        // takes every finger as a cursor and presses nothing (TouchControls.m), so it is turned off for this check
+        // without saving, and put back after. On an iPad it is already off.
+        BOOL trackpadBefore = controls.trackpadEnabled;
+        controls.trackpadEnabled = NO;
         for (NSNotificationName leave in leaves) {
             AKFixtureResetInput(guest);
             AKTouchReleaseEverything();
@@ -1293,11 +1347,16 @@ static void AKFixtureCheckInterruptions(UIView *host, AKInputFixtureView *guest,
             NSString *before = AKFixtureClicks(guest);
             AKFixtureLeaveApp(leave);
             AKFixtureInterruptionExpect([@"ipados_unchanged: " stringByAppendingString:leave], AKFixtureClicks(guest), before);
+            if ([AKFixtureClicks(guest) containsString:@"LeftUp"] || ![[host valueForKey:@"_pressedLeft"] boolValue])
+                fprintf(stderr, "TOUCH_INTERRUPTION_DRAG %s: the drag at %s did not hold the left button through it: clicks [%s], pressedLeft %d, trackpad %d\n",
+                        leave.UTF8String, NSStringFromCGPoint(worldPoint).UTF8String, AKFixtureClicks(guest).UTF8String,
+                        [[host valueForKey:@"_pressedLeft"] boolValue], controls.trackpadEnabled);
             assert(![AKFixtureClicks(guest) containsString:@"LeftUp"] && [[host valueForKey:@"_pressedLeft"] boolValue]);
             [host touchesEnded:[NSSet setWithObject:drag] withEvent:nil];
             AKDrainFixtureEvents();
             assert(![[host valueForKey:@"_pressedLeft"] boolValue] && ![[host valueForKey:@"_pressedRight"] boolValue]);
         }
+        controls.trackpadEnabled = trackpadBefore;
         AKFixtureResetInput(guest);
         return;
     }
@@ -2317,8 +2376,18 @@ static void AKFixtureCheckChatAndSignIn(UIView *host, AKInputFixtureView *guest,
     [host layoutIfNeeded];
     UIView *gate = AKFindInputView(host, @"wolkaraforever.keyboard.gate");
     assert(gate != nil && gate.superview == host);
+    // A point of the world, clear of the composer and the toolbar. On an iPad (0.6, 0.3) of the screen is; a phone's
+    // keyboard is most of its height, so the composer above it can cover that point (iPhone Duo: composer
+    // {96, 91, 570, 82}, the point {406.8, 139.8}), and the world tap is then taken between the toolbar and the composer.
     CGPoint world = CGPointMake(size.width * 0.6, size.height * 0.3);
+    if (CGRectContainsPoint(composer.frame, world) || CGRectContainsPoint(controls.frame, world))
+        world.y = (MAX(0, CGRectGetMaxY(controls.frame)) + CGRectGetMinY(composer.frame)) / 2;
+    assert(!CGRectContainsPoint(composer.frame, world) && !CGRectContainsPoint(controls.frame, world));
     assert(![areas claimsPoint:world]);
+    if ([host hitTest:world withEvent:nil] != gate)
+        fprintf(stderr, "TOUCH_CHAT_GATE: %s hit %s; composer %s, bar %s\n", NSStringFromCGPoint(world).UTF8String,
+                NSStringFromClass([host hitTest:world withEvent:nil].class).UTF8String,
+                NSStringFromCGRect(composer.frame).UTF8String, NSStringFromCGRect(controls.frame).UTF8String);
     assert([host hitTest:world withEvent:nil] == gate);
     CGRect bar = controls.frame;
     assert([[host hitTest:CGPointMake(CGRectGetMinX(bar) + 10, CGRectGetMidY(bar)) withEvent:nil] isDescendantOfView:controls]);
@@ -2689,7 +2758,21 @@ static void AKFixtureCheckWorldGate(UIView *host, AKInputFixtureView *guest, BOO
     AKFixtureExpect(@"live YES: spell2's chord", AKFixtureJoin(guest.keyEvents), AKFixtureJoin(AKFixtureChordTap(99)));
     assert(AKFixtureClicks(guest).length == 0);
     assert([host hitTest:walk withEvent:nil] == overlay);
+    // Two world taps 22 pt apart, both on open world: no TouchPlay button, not the stick's, not the edge zone. On an
+    // iPad that is (500, 400); a phone's buttons cover it, so the nearest open pair is used instead.
+    BOOL (^openWorld)(CGPoint) = ^BOOL(CGPoint p) {
+        return CGRectContainsPoint(CGRectInset(host.bounds, 24, 24), p) && ![areas claimsPoint:p] && [host hitTest:p withEvent:nil] == host;
+    };
     CGPoint a = CGPointMake(500, 400), b = CGPointMake(520, 410);
+    if (!openWorld(a) || !openWorld(b)) {
+        BOOL found = NO;
+        for (CGFloat y = 24; y < size.height - 34 && !found; y += 8)
+            for (CGFloat x = size.width * 0.4; x < size.width - 44 && !found; x += 8) {
+                CGPoint p = CGPointMake(x, y), q = CGPointMake(x + 20, y + 10);
+                if (openWorld(p) && openWorld(q)) { a = p; b = q; found = YES; }
+            }
+        assert(found);
+    }
     __block NSTimeInterval now = 1000;
     areas.clock = ^NSTimeInterval { return now; };
     AKFixtureResetInput(guest);
@@ -2860,14 +2943,18 @@ static void AKFixtureCheckWindowState(UIView *host, AKInputFixtureView *guest, B
     NSMutableArray<NSValue *> *areaRects = [NSMutableArray array];
     for (AKTouchArea *area in contract.areas) [areaRects addObject:[NSValue valueWithCGRect:AKTouchAreaRect(area, size)]];
     CGRect box = AKTouchWalkRestRing(size, contract.leftHanded, areaRects);
-    assert(!CGRectIsNull(box) && !CGRectContainsPoint(box, walk));
+    // A point in the lower-left half outside the box. On an iPad the walk point is; on a phone the box is large
+    // against the screen and covers it (iPhone Duo: box {35.5, 242.4, 175, 175}), so the point right of the box is used.
+    CGPoint outside = walk;
+    if (!CGRectIsNull(box) && CGRectContainsPoint(box, outside)) outside.x = (CGRectGetMaxX(box) + size.width * 0.5) / 2;
+    assert(!CGRectIsNull(box) && !CGRectContainsPoint(box, outside));
     CGPoint inBox = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
     assert([host hitTest:inBox withEvent:nil] == overlay);
-    assert([host hitTest:walk withEvent:nil] == host);
+    assert([host hitTest:outside withEvent:nil] == host);
     AKFixtureResetInput(guest);
-    AKFixtureTap(host, walk);
+    AKFixtureTap(host, outside);
     AKFixtureExpect(@"a window open, a tap in the lower-left half outside the stick box is a plain click", AKFixtureClicks(guest),
-                    AKFixtureJoin(@[AKFixtureMouse(@"LeftDown", walk, host), AKFixtureMouse(@"LeftUp", walk, host)]));
+                    AKFixtureJoin(@[AKFixtureMouse(@"LeftDown", outside, host), AKFixtureMouse(@"LeftUp", outside, host)]));
     assert(guest.keyEvents.count == 0 && stick.autoRunning);
     UIPinchGestureRecognizer *pinch = [host valueForKey:@"_pinch"];
     AKFixtureTouch *onStick = AKFixtureFinger(walk); onStick.fixtureView = overlay;
