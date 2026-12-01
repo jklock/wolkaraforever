@@ -633,9 +633,9 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 @end
 
 // The bundled WolkaraRoue package, as a row with its own explicit Install action. It appears
-// only when the launcher's recommendation row asked for it, so the Installed list a person
-// reaches from Install Addons is exactly what it was. The version and the archive hash are
-// what the verifier accepted, not what the page hopes the archive is.
+// in the dedicated Bundled catalog, keeping My Add-ons limited to what is already in the game.
+// The version and the archive hash are what the verifier accepted, not what the page hopes the
+// archive is.
 @interface TKAddonBundledCell : UITableViewCell
 @property (nonatomic, copy, nullable) void (^onInstall)(void);
 @property (nonatomic, readonly) UIButton *installButton;
@@ -903,10 +903,10 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
                          recommendation:(TKAddonRecommendation)recommendation {
     if (!(self=[super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     _recommendation=recommendation;
-    // Mac-Ever is a Browse list of exactly one project, so it starts where that list lives.
-    // The bundled package is a row in My Add-ons, so that mode starts there.
+    // Recommendations open their owned destination: Mac-Ever in Browse and this app's signed
+    // package in Bundled. The ordinary manager starts on My Add-ons.
     _startInBrowse=recommendation==TKAddonRecommendationMacEver;
-    _tab=_startInBrowse?TKAddonHubTabBrowse:TKAddonHubTabMyAddOns;
+    _tab=_startInBrowse?TKAddonHubTabBrowse:(recommendation==TKAddonRecommendationWolkaraRoue?TKAddonHubTabBundled:TKAddonHubTabMyAddOns);
     _recommendedProjectID=recommendation==TKAddonRecommendationMacEver?@1733200:nil;
     _addOnsDirectory=directory.copy; _edition=edition.copy; _addons=@[];
     _store=[[TKAddonStore alloc] initWithAddOnsDirectory:directory product:@"wowf" gameVersion:TKForeverGameVersion]; _results=@[]; _sortField=TKCurseForgeDefaultSortField(); _sortOrder=@"desc";
@@ -958,9 +958,9 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     self.tableView.accessibilityIdentifier=@"wow.addons";
     self.tableView.tableHeaderView=[self header];
     [self reloadAddons];
-    // Resolve the bundled package after the installed list, because the row's own word
-    // (Install or Update) depends on whether this store already owns WolkaraRoue.
-    if (_recommendation==TKAddonRecommendationWolkaraRoue) [self reloadBundledPackage];
+    // Resolve the shipped catalog even while another tab is selected. The Bundled tab never
+    // discovers packages on the network; it only presents verified archives this build has.
+    [self reloadBundledPackage];
     [self updateToolbar];
     if (_startInBrowse) {
         [self selectTab:TKAddonHubTabBrowse];
@@ -1010,6 +1010,7 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     [header addSubview:editionPanel];
     _mode=[[UISegmentedControl alloc] initWithItems:@[
         WKLocalized(@"addons.tab.myAddons"),
+        WKLocalized(@"addons.tab.bundled"),
         WKLocalized(@"addons.tab.discover"),
         WKLocalized(@"addons.tab.browse") ]];
     _mode.selectedSegmentIndex=(NSInteger)_tab; _mode.selectedSegmentTintColor=gold;
@@ -1125,6 +1126,8 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
 - (void)updateToolbar {
     BOOL browse=_tab==TKAddonHubTabBrowse;
     BOOL myAddOns=_tab==TKAddonHubTabMyAddOns;
+    BOOL bundled=_tab==TKAddonHubTabBundled;
+    _search.hidden=bundled;
     _countLabel.hidden=!browse || ![self hasKey]; _sortButton.hidden=!browse || ![self hasKey];
     _filterButton.hidden=!browse || ![self hasKey]; _columnsButton.hidden=!browse || ![self hasKey];
     _installedSortButton.hidden=!myAddOns; _installedFilterButton.hidden=!myAddOns; _createGroupButton.hidden=!myAddOns;
@@ -1134,7 +1137,7 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     self.navigationItem.rightBarButtonItems=[self hasKey] ? @[import,_refreshItem,_keyItem] : @[import,_refreshItem];
     self.navigationItem.rightBarButtonItems[0].enabled=!self.bulkUpdating;
     _refreshItem.enabled=!_refreshing && !self.bulkUpdating && !_discoverLoading;
-    if (_tab==TKAddonHubTabDiscover) { _selectionLabel.hidden=YES; return; }
+    if (_tab==TKAddonHubTabDiscover || bundled) { _selectionLabel.hidden=YES; return; }
     if (!browse) {
         NSUInteger selectable=0;
         for (TKAddonRecord *record in _store.records) if ([self recordIsSelectable:record]) selectable+=1;
@@ -1342,13 +1345,15 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     // tab's own work finished. `state` carries the destination because a tab name is not a
     // package and has no other safe field.
     TKAddonHubActionToken *action=TKAddonHubActionBegin(TKAddonHubActionTab, @{
-        TKAddonHubKeyState: tab==TKAddonHubTabBrowse?@"browse":(tab==TKAddonHubTabDiscover?@"discover":@"myaddons") });
+        TKAddonHubKeyState: tab==TKAddonHubTabBrowse?@"browse":(tab==TKAddonHubTabDiscover?@"discover":(tab==TKAddonHubTabBundled?@"bundled":@"myaddons")) });
     _tab=tab;
     _mode.selectedSegmentIndex=(NSInteger)tab;
     if (tab==TKAddonHubTabBrowse) {
         if ([self hasKey]) [self beginBrowse]; else _browseStatus=WKLocalized(@"addons.enterKey.long");
     } else if (tab==TKAddonHubTabDiscover) {
         [self fetchDiscover];
+    } else if (tab==TKAddonHubTabBundled) {
+        [self reloadBundledPackage];
     } else {
         [self reloadAddons];
         [self checkForUpdates];
@@ -2573,7 +2578,6 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
     NSMutableArray<NSDictionary *> *sections=[NSMutableArray array];
     NSMutableArray *summary=[NSMutableArray array];
     [summary addObject:@{ @"kind": @"summary" }];
-    if (_recommendation==TKAddonRecommendationWolkaraRoue) [summary addObject:@{ @"kind": @"bundled" }];
     // The explanatory line only when there is something to explain: an empty list already says
     // it is empty one row above. A dictionary literal cannot carry nil, so the footer is added
     // only when there is one.
@@ -2602,6 +2606,8 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
 
 - (NSArray<NSDictionary *> *)sectionsForCurrentTab {
     switch (_tab) {
+        case TKAddonHubTabBundled:
+            return @[ @{ @"kind": @"bundled", @"rows": @[ _bundledPackage ?: @{} ] } ];
         case TKAddonHubTabDiscover:
             // A tab that draws nothing is a tab that looks broken. With no key, or with an
             // answer that has no projects, Discover says which state it is in.
@@ -2736,6 +2742,15 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
             cell.selectionStyle=UITableViewCellSelectionStyleNone;
             cell.accessibilityIdentifier=@"wow.addons.discover.state";
         }
+    } else if ([kind isEqual:@"bundled"]) {
+        TKAddonBundledCell *bundled=[tableView dequeueReusableCellWithIdentifier:@"bundled"];
+        if (!bundled) bundled=[[TKAddonBundledCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"bundled"];
+        bundled.accessibilityIdentifier=@"wow.addons.bundled";
+        __weak TKWoWAddonManagerViewController *weakSelf=self;
+        bundled.onInstall=^{ [weakSelf installBundledPackage]; };
+        [bundled configureWithPackage:_bundledPackage error:_bundledPackageError
+                                 busy:_bundledInstalling installed:[self bundledRecord]!=nil];
+        return bundled;
     } else if ([kind isEqual:@"summary"]) {
         NSDictionary *row=entry[@"rows"][indexPath.row];
         if ([row[@"kind"] isEqual:@"bundled"]) {

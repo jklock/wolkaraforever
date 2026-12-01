@@ -40,7 +40,7 @@ In **Settings** (the gear at the top right of the home screen), choose **Arm net
 
 ## Manage add-ons
 
-Open **Add-On Manager** to view recorded packages, install the bundled WolkaraRoue package, import a validated archive, or browse a supported provider. An optional provider key stays in the device Keychain. The app removes only add-ons it recorded as managed, and **Remove from device** asks first: it deletes that package's own files, never your other add-ons, settings or game files.
+Open **Add-On Manager** to view recorded packages, open **Bundled** to install verified add-ons shipped with this build (currently WolkaraRoue), import a validated archive, or browse a supported provider. Each bundled add-on has its own explicit Install or Update action; opening the tab installs nothing. An optional provider key stays in the device Keychain. The app removes only add-ons it recorded as managed, and **Remove from device** asks first: it deletes that package's own files, never your other add-ons, settings or game files.
 
 When an add-on folder includes manifests for several WoW clients, the manager uses the manifest explicitly named for Forever or declaring Forever’s interface to show its title and version. It still considers every manifest when reporting compatibility.
 

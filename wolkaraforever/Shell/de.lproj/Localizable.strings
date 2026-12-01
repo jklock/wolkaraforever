@@ -754,6 +754,7 @@
 
 /* Add-on Hub: die drei nativen Tabs. */
 "addons.tab.myAddons" = "Meine Add-ons";
+"addons.tab.bundled" = "Mitgeliefert";
 "addons.tab.discover" = "Entdecken";
 "addons.tab.browse" = "Durchsuchen";
 

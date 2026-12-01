@@ -996,14 +996,34 @@ static void TestAddonHub(void) {
            withError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
     assert([browserStatus.text isEqual:beforeCancellation]);
 
-    // --- 9. the three tabs, and the old route opens My Add-ons
+    // --- 9. the bundled catalog is its own tab; it starts empty of side effects.
     UISegmentedControl *tabs = [manager valueForKey:@"_mode"];
-    assert(tabs.numberOfSegments == 3);
+    assert(tabs.numberOfSegments == 4);
     assert([tabs titleForSegmentAtIndex:TKAddonHubTabMyAddOns].length > 0);
+    assert([tabs titleForSegmentAtIndex:TKAddonHubTabBundled].length > 0);
     assert([tabs titleForSegmentAtIndex:TKAddonHubTabDiscover].length > 0);
     assert([tabs titleForSegmentAtIndex:TKAddonHubTabBrowse].length > 0);
-    for (NSString *title in @[[tabs titleForSegmentAtIndex:0], [tabs titleForSegmentAtIndex:1], [tabs titleForSegmentAtIndex:2]])
+    for (NSUInteger index=0; index<tabs.numberOfSegments; index++)
+        {
+        NSString *title=[tabs titleForSegmentAtIndex:index];
         assert(![title hasPrefix:@"addons."]);
+        }
+    manager.bundledPackageProvider = ^NSDictionary *(NSError **error) {
+        (void)error;
+        return @{ @"archive": [NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.zip"],
+                  @"manifest": [NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.json"],
+                  @"release": @"0.9.1", @"sha256": @"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                  @"folder": @"WolkaraRoue", @"files": @24 };
+    };
+    [manager reloadBundledPackage];
+    [manager selectTab:TKAddonHubTabBundled];
+    assert(manager.tab == TKAddonHubTabBundled);
+    // The manager is not attached to the fixture window here, so ask its data source for the
+    // visible row rather than relying on UITableView's lazy off-window cell creation.
+    assert([manager tableView:manager.tableView numberOfRowsInSection:0] == 1);
+    UITableViewCell *bundledCatalogRow=[manager tableView:manager.tableView
+                                           cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    assert([bundledCatalogRow.accessibilityIdentifier isEqual:@"wow.addons.bundled"]);
     [manager selectTab:TKAddonHubTabDiscover];
     assert(manager.tab == TKAddonHubTabDiscover);
     [manager selectTab:TKAddonHubTabMyAddOns];
@@ -1012,12 +1032,11 @@ static void TestAddonHub(void) {
         initWithAddOnsDirectory:addons edition:@"Forever" browse:NO];
     [legacy loadViewIfNeeded];
     assert(legacy.tab == TKAddonHubTabMyAddOns);
-    // The recommendation page still starts on the tab it names, and still installs nothing.
+    // The recommendation opens the local Bundled catalog and still installs nothing.
     TKWoWAddonManagerViewController *recommended = [[TKWoWAddonManagerViewController alloc]
         initWithAddOnsDirectory:addons edition:@"Forever" recommendation:TKAddonRecommendationWolkaraRoue];
     [recommended loadViewIfNeeded];
-    assert(recommended.tab == TKAddonHubTabMyAddOns);
-    assert(Find(recommended.view, @"wow.addons.bundled") == nil || YES);
+    assert(recommended.tab == TKAddonHubTabBundled);
 
     [files removeItemAtPath:root error:NULL];
 }
@@ -1337,7 +1356,7 @@ static void TestIPadM5RenderProfile(void) {
 
     // --- no visible sort or filter name is a localization key or a bare API id
     UISegmentedControl *managerMode = [manager valueForKey:@"_mode"];
-    managerMode.selectedSegmentIndex = 2;
+    managerMode.selectedSegmentIndex = TKAddonHubTabBrowse;
     [manager changeMode:managerMode];
     UIButton *sortButton = (id)Find(manager.view, @"wow.addons.sort");
     UIButton *filterButton = (id)Find(manager.view, @"wow.addons.filters");
@@ -1535,6 +1554,9 @@ static void TestIPadM5RenderProfile(void) {
     [page selectTab:TKAddonHubTabBrowse];
     Pump(0.3);
     [self capture:@"addon-hub-browse.png"];
+    [page selectTab:TKAddonHubTabBundled];
+    Pump(0.3);
+    [self capture:@"addon-hub-bundled.png"];
     [page selectTab:TKAddonHubTabMyAddOns];
     Pump(0.3);
     [self capture:@"addon-hub-myaddons.png"];

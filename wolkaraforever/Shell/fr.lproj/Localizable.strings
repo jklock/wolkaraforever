@@ -758,6 +758,7 @@
 
 /* Add-on Hub : les trois onglets natifs. */
 "addons.tab.myAddons" = "Mes add-ons";
+"addons.tab.bundled" = "Inclus";
 "addons.tab.discover" = "Découvrir";
 "addons.tab.browse" = "Parcourir";
 
