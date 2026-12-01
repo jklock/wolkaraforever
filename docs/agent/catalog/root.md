@@ -1,18 +1,18 @@
 # Root catalog
 
-> Verified: 2026-12-02 · Source: `4d5ba81` · Proof: SHA-256 of each tracked file
+> Verified: 2026-12-02 · Source: `c2554d8` · Proof: SHA-256 of each tracked file
 
 | Path | Folder | Type | Purpose | Contents/function | Dependencies | Human-doc impact | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| .gitignore | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:348b9e61815be7608a7c71a2d92a10499a4aa2b0810a88dced1c6754a5f79fb3`; `4d5ba81`; 2026-12-02 |
-| AGENTS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:2577c39125b95b1881bfd3767673b7bb05bbbbeb6ef4673e31e53ead553c4b0f`; `4d5ba81`; 2026-12-02 |
-| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:03197f4c8f72d8be5762edd63ae24985f88d14cacffc9a589b48a40e880264ec`; `4d5ba81`; 2026-12-02 |
-| COMPATIBILITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5b62eb3db3a88a397440ef2df4e37de681c7d9603b96bf1217cff4883575841f`; `4d5ba81`; 2026-12-02 |
-| CONTRIBUTORS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:adeb4a506c935c2f0c71a0bfeb54794f6ab72953f7fae24aa5c898e6b6789dd7`; `4d5ba81`; 2026-12-02 |
-| LICENSE | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:ddbec1870d68d8671e611b68dab33fbc23582f5d8c78d5942ab147bc829d5287`; `4d5ba81`; 2026-12-02 |
-| NOTICE.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:981100964dcff45f9a4ff164ccff694169adfbd0b6dc491b91b0de89d94656fd`; `4d5ba81`; 2026-12-02 |
-| README.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5c29f1c5cabf8a250a2445fa4ce07d407232745e4dcff19336814f3f7c6294ea`; `4d5ba81`; 2026-12-02 |
-| SECURITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:12be322b1932805d4b99a4c6efbe99781b80c1c13392658d3ce298f93007faa1`; `4d5ba81`; 2026-12-02 |
-| local.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:c61500c39d38772a0858ea72f416f398da25540a549b7daebd66734feace6871`; `4d5ba81`; 2026-12-02 |
-| local.test.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:69afcbbd9a40fecd71389d052abe46f98b581942926a059f2a34d1991bbf67fc`; `4d5ba81`; 2026-12-02 |
-| logo.png | . | asset | Repository-level file | Asset supporting repository operation or policy | . | None | `sha256:c0e931f9a074a71dd84112a47f0378b004ca01075b538ee137647d7ca55f6498`; `4d5ba81`; 2026-12-02 |
+| .gitignore | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:348b9e61815be7608a7c71a2d92a10499a4aa2b0810a88dced1c6754a5f79fb3`; `c2554d8`; 2026-12-02 |
+| AGENTS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:2577c39125b95b1881bfd3767673b7bb05bbbbeb6ef4673e31e53ead553c4b0f`; `c2554d8`; 2026-12-02 |
+| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:03197f4c8f72d8be5762edd63ae24985f88d14cacffc9a589b48a40e880264ec`; `c2554d8`; 2026-12-02 |
+| COMPATIBILITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5b62eb3db3a88a397440ef2df4e37de681c7d9603b96bf1217cff4883575841f`; `c2554d8`; 2026-12-02 |
+| CONTRIBUTORS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:adeb4a506c935c2f0c71a0bfeb54794f6ab72953f7fae24aa5c898e6b6789dd7`; `c2554d8`; 2026-12-02 |
+| LICENSE | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:ddbec1870d68d8671e611b68dab33fbc23582f5d8c78d5942ab147bc829d5287`; `c2554d8`; 2026-12-02 |
+| NOTICE.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:981100964dcff45f9a4ff164ccff694169adfbd0b6dc491b91b0de89d94656fd`; `c2554d8`; 2026-12-02 |
+| README.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5c29f1c5cabf8a250a2445fa4ce07d407232745e4dcff19336814f3f7c6294ea`; `c2554d8`; 2026-12-02 |
+| SECURITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:12be322b1932805d4b99a4c6efbe99781b80c1c13392658d3ce298f93007faa1`; `c2554d8`; 2026-12-02 |
+| local.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:c61500c39d38772a0858ea72f416f398da25540a549b7daebd66734feace6871`; `c2554d8`; 2026-12-02 |
+| local.test.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:69afcbbd9a40fecd71389d052abe46f98b581942926a059f2a34d1991bbf67fc`; `c2554d8`; 2026-12-02 |
+| logo.png | . | asset | Repository-level file | Asset supporting repository operation or policy | . | None | `sha256:c0e931f9a074a71dd84112a47f0378b004ca01075b538ee137647d7ca55f6498`; `c2554d8`; 2026-12-02 |
