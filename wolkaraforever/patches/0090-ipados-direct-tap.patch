@@ -1,0 +1,38 @@
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -386,7 +386,7 @@
+     if ((self = [super initWithFrame:f])) {
+         // The mobile interface's direct gestures need a second finger, for the pinch that
+         // zooms the camera. The Standard interface keeps the single-touch host it has
+-        // always had: no pinch recognizer, and the pointer handling below unchanged.
++        // always had: no pinch recognizer.
+         if (AKMobileInterface()) {
+             self.multipleTouchEnabled = YES;
+             _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(directPinch:)];
+@@ -1119,7 +1119,7 @@
+     if ([self handleTrackpadTouches:t event:ev]) return;
+     if (_touchAreas.liveContract && !(t = [self touchesOutsideEdgeZone:t]).count) return;
+     BOOL r = AKIsRight(ev);
+-    if (!r && AKMobileInterface() && AKIsFinger(t) && ![self usesRelativeMouse]) {
++    if (!r && AKIsFinger(t) && ![self usesRelativeMouse]) {
+         if (_touchAreas) {
+             if (!_directFingers) _directFingers = [NSHashTable weakObjectsHashTable];
+             for (UITouch *touch in t) [_directFingers addObject:touch];
+@@ -1127,12 +1127,14 @@
+         if ([self directGestureActive] || t.count > 1) { [self beginDirectMulti]; return; }
+         [self reconcileModifiers:AKMods(ev.modifierFlags)];
+         _directTouch = t.anyObject;
+-        _last = [_directTouch locationInView:self];
+-        _directStart = _last; _directPending = YES; _directHeld = NO;
++        _directStart = [_directTouch locationInView:self];
++        _directPending = YES; _directHeld = NO;
+         // The pointer moves under the finger first, so the game knows what is there before
+         // any button is pressed.
+-        [self postMouse:NSEventTypeMouseMoved at:_last button:0];
++        [self postMouse:NSEventTypeMouseMoved at:_directStart button:0];
+         [self cancelDirectHold];
++        // iPadOS uses the direct tap and drag path without the mobile hold-to-right-click gesture.
++        if (!AKMobileInterface()) return;
+         __weak AKHostView *weakSelf = self;
+         // TouchPlay's hold time when it has one (the add-on's setting), 0055's otherwise.
+         NSTimeInterval holdDelay = _touchAreas.liveContract.holdSeconds > 0 ? _touchAreas.liveContract.holdSeconds : AKDirectHoldDelay;
