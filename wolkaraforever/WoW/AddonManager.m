@@ -633,14 +633,25 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 @end
 
 // The bundled WolkaraRoue package, as a row with its own explicit Install action. It appears
-// only when the launcher's recommendation row asked for it, so the Installed list a person
-// reaches from Install Addons is exactly what it was. The version and the archive hash are
-// what the verifier accepted, not what the page hopes the archive is.
+// in My Add-ons however the page was opened (see -offersBundledPackage). The version and the
+// archive hash are what the verifier accepted, not what the page hopes the archive is.
+//
+// Whether the shipped release is newer than the installed one: Update only then. The same or a
+// newer installed version reads Installed, as Browse does for a package already here. An installed
+// version that is not a version at all (the TOC has none) still offers Update, so a broken copy can
+// be replaced.
+BOOL TKAddonBundledReleaseIsNewer(NSString *installed, NSString *release) {
+    if (release.length==0) return NO;
+    if (installed.length==0 || ![NSCharacterSet.decimalDigitCharacterSet characterIsMember:[installed characterAtIndex:0]])
+        return YES;
+    return [installed compare:release options:NSNumericSearch]==NSOrderedAscending;
+}
 @interface TKAddonBundledCell : UITableViewCell
 @property (nonatomic, copy, nullable) void (^onInstall)(void);
 @property (nonatomic, readonly) UIButton *installButton;
+// `installedVersion` is the version of the WolkaraRoue this store owns, or nil when none is installed.
 - (void)configureWithPackage:(nullable NSDictionary *)package error:(nullable NSError *)error
-                        busy:(BOOL)busy installed:(BOOL)installed;
+                        busy:(BOOL)busy installedVersion:(nullable NSString *)installedVersion;
 @end
 @implementation TKAddonBundledCell {
     UILabel *_titleLabel, *_detailLabel;
@@ -686,7 +697,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 }
 - (void)tappedInstall { if (self.onInstall) self.onInstall(); }
 - (void)configureWithPackage:(NSDictionary *)package error:(NSError *)error
-                        busy:(BOOL)busy installed:(BOOL)installed {
+                        busy:(BOOL)busy installedVersion:(NSString *)installedVersion {
     NSString *release=[package[@"release"] isKindOfClass:NSString.class]?package[@"release"]:nil;
     NSString *hash=[package[@"sha256"] isKindOfClass:NSString.class]?package[@"sha256"]:nil;
     _titleLabel.text=WKLocalized(@"addons.bundled.name");
@@ -695,9 +706,10 @@ static UIImage *TKAddonPlaceholderIcon(void) {
                              :(error.localizedDescription?:WKLocalized(@"addons.bundled.unavailable"));
     self.accessibilityValue=_detailLabel.text;
     _installButton.hidden=!verified;
-    [_installButton setTitle:WKLocalized(installed?@"addons.bundled.update":@"addons.bundled.install")
-                    forState:UIControlStateNormal];
-    _installButton.enabled=!busy;
+    BOOL current=installedVersion!=nil && !TKAddonBundledReleaseIsNewer(installedVersion, release);
+    NSString *action=installedVersion==nil?@"addons.bundled.install":current?@"addons.action.installed":@"addons.bundled.update";
+    [_installButton setTitle:WKLocalized(action) forState:UIControlStateNormal];
+    _installButton.enabled=!busy && !current;
 }
 @end
 
@@ -924,6 +936,14 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     _columns=savedColumns?savedColumns.unsignedIntegerValue:TKAddonColumnAll;
     return self;
 }
+// The WolkaraRoue package this app ships, as a row in My Add-ons with its own Install or Update.
+// It used to appear only when the front page's recommendation row opened this page, and that
+// row is no longer shown, which left a newer packaged release with no way onto the device. So
+// it is offered whenever My Add-ons is this product's own list; only the Mac-Ever page, a Browse
+// list of one CurseForge project, leaves it out. Offering it installs nothing by itself.
+- (BOOL)offersBundledPackage {
+    return _recommendation!=TKAddonRecommendationMacEver;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
@@ -960,7 +980,7 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     [self reloadAddons];
     // Resolve the bundled package after the installed list, because the row's own word
     // (Install or Update) depends on whether this store already owns WolkaraRoue.
-    if (_recommendation==TKAddonRecommendationWolkaraRoue) [self reloadBundledPackage];
+    if ([self offersBundledPackage]) [self reloadBundledPackage];
     [self updateToolbar];
     if (_startInBrowse) {
         [self selectTab:TKAddonHubTabBrowse];
@@ -1913,6 +1933,12 @@ static NSString *BrowseSortLabel(NSInteger field) {
         if ([record.folders containsObject:@"WolkaraRoue"]) return record;
     return nil;
 }
+// The installed WolkaraRoue's version for the bundled row: nil when none is installed, and an empty
+// string when one is installed without a version, which the row treats as replaceable.
+- (nullable NSString *)bundledInstalledVersion {
+    TKAddonRecord *record=[self bundledRecord];
+    return record?(record.version?:@""):nil;
+}
 // Explicit, and transactional: the store stages the archive, validates it, copies it under
 // the update lock and commits the manifest, and a failure leaves the game's AddOns folder and
 // the manifest exactly where they were. Nothing is installed by opening the page.
@@ -2573,7 +2599,7 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
     NSMutableArray<NSDictionary *> *sections=[NSMutableArray array];
     NSMutableArray *summary=[NSMutableArray array];
     [summary addObject:@{ @"kind": @"summary" }];
-    if (_recommendation==TKAddonRecommendationWolkaraRoue) [summary addObject:@{ @"kind": @"bundled" }];
+    if ([self offersBundledPackage]) [summary addObject:@{ @"kind": @"bundled" }];
     // The explanatory line only when there is something to explain: an empty list already says
     // it is empty one row above. A dictionary literal cannot carry nil, so the footer is added
     // only when there is one.
@@ -2745,7 +2771,7 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
             __weak TKWoWAddonManagerViewController *weakSelf=self;
             bundled.onInstall=^{ [weakSelf installBundledPackage]; };
             [bundled configureWithPackage:_bundledPackage error:_bundledPackageError
-                                     busy:_bundledInstalling installed:[self bundledRecord]!=nil];
+                                     busy:_bundledInstalling installedVersion:[self bundledInstalledVersion]];
             return bundled;
         }
         cell.textLabel.text=_addons.count?WKLocalizedCountFormat(@"addons.count",(NSInteger)_addons.count,(unsigned long)_addons.count):WKLocalized(@"addons.count.none");

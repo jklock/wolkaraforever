@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **The bundled WolkaraRoue can be installed again.** Its row in **My Add-ons**, with its own
+  **Install** or **Update**, appeared only when the front page's recommendation row opened the
+  Add-On Manager, and that row is no longer shown, so a new device had no way to install it. It is
+  now offered whenever My Add-ons opens, except on the Mac-Ever page. Offering it installs nothing
+  by itself. Once it is installed, the row reads **Installed** until the app ships a newer release,
+  instead of always offering **Update** for the same version.
 - **The Add-On Manager no longer crashes the launcher.** Opening the page on iPadOS 27 faulted
   inside UIKit while the page named itself, which took the whole app down before the manager
   drew. It now names itself on its navigation item, the way every other page does, and the

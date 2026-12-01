@@ -37,6 +37,24 @@
 - (NSArray<NSDictionary *> *)myAddOnSections;
 - (void)startRowActionForRecord:(TKAddonRecord *)record;
 @end
+// A verified bundled WolkaraRoue package, shaped as the shipped verifier returns it. The fixture
+// does not link the archive library, so without this every My Add-ons page here would show the
+// bundled row as missing, which no installed app does; pages captured as reviewed baselines
+// get this package so they show what a person sees.
+static void AKStubBundledPackage(TKWoWAddonManagerViewController *page) {
+    page.bundledPackageProvider = ^NSDictionary *(NSError **error) {
+        (void)error;
+        return @{@"archive":[NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.zip"],
+                 @"manifest":[NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.json"],
+                 @"release":@"0.9.1",
+                 @"sha256":@"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                 @"folder":@"WolkaraRoue", @"files":@24};
+    };
+    [page reloadBundledPackage];
+    [page.view layoutIfNeeded];
+    [page.tableView layoutIfNeeded];
+}
+BOOL TKAddonBundledReleaseIsNewer(NSString *installed, NSString *release);
 #import "wow_installation_fixture.h"
 
 // The verdict is ours, not the C library's. A failed assertion called abort(), which prints
@@ -1018,6 +1036,22 @@ static void TestAddonHub(void) {
     [recommended loadViewIfNeeded];
     assert(recommended.tab == TKAddonHubTabMyAddOns);
     assert(Find(recommended.view, @"wow.addons.bundled") == nil || YES);
+    // The shipped WolkaraRoue package is offered in My Add-ons however the page was opened -
+    // the front page's recommendation row is no longer shown - except on the Mac-Ever page.
+    assert([[legacy valueForKey:@"offersBundledPackage"] boolValue]);
+    assert([[recommended valueForKey:@"offersBundledPackage"] boolValue]);
+    TKWoWAddonManagerViewController *macEver = [[TKWoWAddonManagerViewController alloc]
+        initWithAddOnsDirectory:addons edition:@"Forever" recommendation:TKAddonRecommendationMacEver];
+    assert(![[macEver valueForKey:@"offersBundledPackage"] boolValue]);
+    // The row offers Update only when the app ships a newer release than the one installed; the
+    // same version reads Installed. A copy without a version can still be replaced.
+    assert(!TKAddonBundledReleaseIsNewer(@"1.0.4", @"1.0.4"));
+    assert(TKAddonBundledReleaseIsNewer(@"1.0.3", @"1.0.4"));
+    assert(TKAddonBundledReleaseIsNewer(@"1.0.9", @"1.0.10"));
+    assert(!TKAddonBundledReleaseIsNewer(@"1.0.5", @"1.0.4"));
+    assert(TKAddonBundledReleaseIsNewer(@"", @"1.0.4"));
+    assert(TKAddonBundledReleaseIsNewer(@"Unknown", @"1.0.4"));
+    assert(!TKAddonBundledReleaseIsNewer(@"1.0.4", @""));
 
     [files removeItemAtPath:root error:NULL];
 }
@@ -1496,6 +1530,9 @@ static void TestIPadM5RenderProfile(void) {
     // read as ragged on the device because the header's own TKAddonPageMargin is not the inset
     // the cells get. These numbers are what the check below compares.
     TKWoWAddonManagerViewController *page=(id)frame.topViewController;
+    // My Add-ons offers the bundled package however the page was opened.
+    AKStubBundledPackage(page);
+    assert(Find(page.view, @"wow.addons.bundled.install") != nil);
     UITableView *table=page.tableView;
     [table layoutIfNeeded];
     UIView *header=table.tableHeaderView;
@@ -2263,23 +2300,14 @@ static void TestIPadM5RenderProfile(void) {
     assert(bundledPage.recommendation == TKAddonRecommendationWolkaraRoue);
     assert(bundledPage.recommendedProjectID == nil);
     PumpUntil(^{ return (BOOL)(bundledFrame.viewIfLoaded.window != nil && !bundledFrame.isBeingPresented); }, 5.0);
-    // A verified package, shaped as the shipped verifier returns it.
-    bundledPage.bundledPackageProvider = ^NSDictionary *(NSError **error) {
-        (void)error;
-        return @{@"archive":[NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.zip"],
-                 @"manifest":[NSURL fileURLWithPath:@"/tmp/WolkaraRoue-0.9.1.json"],
-                 @"release":@"0.9.1",
-                 @"sha256":@"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                 @"folder":@"WolkaraRoue", @"files":@24};
-    };
-    [bundledPage reloadBundledPackage];
-    [bundledPage.view layoutIfNeeded];
-    [bundledPage.tableView layoutIfNeeded];
+    AKStubBundledPackage(bundledPage);
     assert([[(UILabel *)Find(bundledPage.view, @"wow.addons.bundled.name") text] isEqual:@"WolkaraRoue (bundled)"]);
     NSString *bundledDetail = [(UILabel *)Find(bundledPage.view, @"wow.addons.bundled.detail") text];
     assert([bundledDetail containsString:@"0.9.1"] && [bundledDetail containsString:@"SHA-256"]);
     UIButton *bundledInstall = (id)Find(bundledPage.view, @"wow.addons.bundled.install");
     assert(bundledInstall != nil && !bundledInstall.hidden && bundledInstall.enabled);
+    // Nothing named WolkaraRoue is installed in this store, so the row offers Install.
+    assert([ButtonTitle(bundledInstall) isEqual:@"Install"]);
     Pump(0.5);
     RemoveAnimations(self.window.layer);
     [self capture:@"wow-addons-recommended-wolkararoue.png"];
@@ -3070,6 +3098,7 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
     // that setter faulted on the installed build while this page was being created (2026-11-23),
     // and the bar reads the item's title anyway.
     assert([page.navigationItem.title isEqual:@"ADD-ON-VERWALTUNG"]);
+    AKStubBundledPackage((TKWoWAddonManagerViewController *)page);
     [self.window layoutIfNeeded];
     [self assertGermanOnlyInView:page.view page:@"ADD-ON-VERWALTUNG"];
     [self capture:@"wow-addons-de.png"];
