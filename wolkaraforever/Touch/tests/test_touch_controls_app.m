@@ -1305,9 +1305,36 @@ static void AKFixtureExpectKeys(NSString *what, AKInputFixtureView *guest, NSArr
 // The app going away: a call, Control Centre, the app switcher (will resign active), then Home (did enter background).
 // The application comes back after, so the rest of the fixture runs as before.
 static void AKFixtureLeaveApp(NSNotificationName name) {
-    [NSNotificationCenter.defaultCenter postNotificationName:name object:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:name object:nil];
+    // Resigning active arms the background hold (BackgroundHold.m, #156/#157): the guest stops at its next event poll
+    // until the app is active again or 25 s pass, spinning the run loop while it waits. The return is queued now, so it
+    // reaches the app through that run loop while the guest is held - as a person coming back does - rather than after a
+    // drain the hold would keep waiting for the whole 25 s (past the self-test's 30 s watchdog).
+    __block BOOL returned = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        returned = YES;
+    });
     AKDrainFixtureEvents();
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    if (!returned) [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+}
+// Away and back, as AKFixtureLeaveApp: resign (and, for `background`, enter the background), the guest's events drained
+// while the hold waits, and the return - foreground, then active - delivered through the run loop the hold spins.
+static void AKFixtureAwayAndBack(BOOL background) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    if (background) [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    __block BOOL returned = NO;
+    void (^comeBack)(void) = ^{
+        if (returned) return;
+        returned = YES;
+        if (background) [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    };
+    dispatch_async(dispatch_get_main_queue(), comeBack);
+    AKDrainFixtureEvents();
+    comeBack();
 }
 // The key downs and ups the game heard, without the modifier events around them.
 static NSString *AKFixtureKeyPresses(AKInputFixtureView *guest) {
@@ -1515,11 +1542,7 @@ static void AKFixtureCheckInterruptions(UIView *host, AKInputFixtureView *guest,
         AKFixtureHoldFired(host, worldPoint, 0.5, &old);
         old.fixtureView = host;
         assert([AKFixtureClicks(guest) hasPrefix:AKFixtureMouse(@"RightDown", worldPoint, host)]);
-        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-        if (background) [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-        AKDrainFixtureEvents();
-        if (background) [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
-        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        AKFixtureAwayAndBack(background);
         AKDrainFixtureEvents();
         AKFixtureResetInput(guest);
         CGPoint next = CGPointMake(worldPoint.x + 60, worldPoint.y);
@@ -1593,11 +1616,7 @@ static void AKFixtureCheckInterruptions(UIView *host, AKInputFixtureView *guest,
     AKFixtureTouch *forgotten = nil;
     AKFixtureHoldFired(host, worldPoint, 0.5, &forgotten);
     forgotten.fixtureView = host;
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    AKDrainFixtureEvents();
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    AKFixtureAwayAndBack(YES);
     AKFixtureResetInput(guest);
     AKFixtureEvent *forgottenEvent = [AKFixtureEvent new];
     forgottenEvent.fixtureTouches = [NSSet setWithObject:forgotten];
@@ -1624,11 +1643,7 @@ static void AKFixtureCheckInterruptions(UIView *host, AKInputFixtureView *guest,
     AKFixtureEvent *pinchEvent = [AKFixtureEvent new];
     pinchEvent.fixtureTouches = pinchPair;
     [host touchesBegan:pinchPair withEvent:pinchEvent];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    AKDrainFixtureEvents();
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    AKFixtureAwayAndBack(YES);
     AKFixtureResetInput(guest);
     pinchOne.fixturePhase = UITouchPhaseMoved;
     pinchTwo.fixturePhase = UITouchPhaseMoved;
@@ -2507,7 +2522,11 @@ static void AKFixtureResign(void (^during)(void)) {
                                                               usingBlock:^(NSNotification *note) { (void)note; if (during) during(); }];
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter removeObserver:observer];
-    AKDrainFixtureEvents();
+    // Resigning arms the background hold (BackgroundHold.m, #156/#157): while the app is inactive the guest is held at its
+    // event poll, so no guest frame runs here - only UIKit's own work. The checks while inactive read the host's state;
+    // AKFixtureReturn drains the guest once the app is active and the hold has let go. UIKit settles in the tracking mode,
+    // where its common-mode work runs and the guest's frame timer (default mode) does not.
+    CFRunLoopRunInMode((CFStringRef)UITrackingRunLoopMode, 0.02, false);
 }
 // ...and goes away again: the app is active.
 static void AKFixtureReturn(void) {
@@ -4138,6 +4157,10 @@ static NSTimeInterval gSelfTestStarted;
                 assert(fabs(CGRectGetMidX(down) - CGRectGetMidX(host.bounds)) < 1);
                 [controls setGamepadVisible:NO]; [host layoutIfNeeded];
                 assert(CGRectEqualToRect(down, controls.frame));
+                // Back in front. The resign above armed the background hold (#156/#157); left in the background, the
+                // guest's next event poll would wait out its whole 25 s.
+                [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+                [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
 
                 // --- the optional performance HUD -----------------------------------
                 AKPerformanceOverlay *overlay = [host valueForKey:@"_performanceOverlay"];
