@@ -26,13 +26,20 @@ env:
 jobs:
   ipa:
     name: Unsigned .ipa
-    runs-on: macos-26
+    # The package uses the same iOS 27 toolchain as the manually dispatched
+    # native regression lane. Keep the package verifier and roots policy below.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
           # Full history: the notes list commits since the previous tag.
           fetch-depth: 0
+
+      - name: Use Xcode 27
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
 
       - name: Decide whether there is anything to do
         id: plan
