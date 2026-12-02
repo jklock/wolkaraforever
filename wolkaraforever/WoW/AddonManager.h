@@ -54,10 +54,11 @@ typedef NS_ENUM(NSInteger, TKAddonRecommendation) {
     TKAddonRecommendationWolkaraRoue,
 };
 
-// The three native tabs. My Add-ons is the page's default and the only one that manages
-// packages; Discover and Browse are the two ways to acquire another one.
+// The four native tabs. Bundled is the verified catalog shipped with this app; it never
+// installs anything until a person taps an add-on's own Install button.
 typedef NS_ENUM(NSInteger, TKAddonHubTab) {
     TKAddonHubTabMyAddOns = 0,
+    TKAddonHubTabBundled,
     TKAddonHubTabDiscover,
     TKAddonHubTabBrowse,
 };

@@ -271,11 +271,12 @@ find it again.
 
 ![The Add-On Manager](screenshots/ui-addons-myaddons.jpg)
 
-One page with three tabs, a search field and a toolbar that changes with the tab.
+One page with four tabs, a search field and a toolbar that changes with the tab.
 
 | Option | What it does |
 | --- | --- |
 | **My Add-ons** | Everything installed, with its update state and one action per row. |
+| **Bundled** | Verified add-ons shipped with this WolkaraForever build. Each row offers its own explicit **Install** or **Update**; opening the tab changes nothing. |
 | **Discover** | Three provider lists — **Featured**, **Latest**, **Popular**. |
 | **Browse** | Provider search, with **Sort**, **Filters**, **Columns** and paging. |
 | Search field | Filters **My Add-ons**, or is the query on **Browse**. |
