@@ -160,6 +160,11 @@ wolkaraforever/tools/open_xcode.sh          # prepare, generate, open build/plat
 wolkaraforever/tools/generate.sh            # generate only
 ```
 
+For a support investigation of host lifecycle or memory-warning failures, add
+`--host-lifetime-diagnostics` to the Xcode scheme's launch arguments. It writes the opt-in,
+host-only `host-lifetime-diagnostics.log` in Documents; it does not inspect guest memory or alter
+execution. Remove the argument after collecting the requested log.
+
 The project is generated disposable output — `generate.sh` rewrites it, so keep personal settings
 in `local.env`. An Xcode build of the `Tolkara` scheme carries the generic compatibility libraries
 (the same as `NATIVE_GUEST_SHIMS=GENERIC`), and its scheme starts the app without Xcode's

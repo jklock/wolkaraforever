@@ -13,6 +13,7 @@
 #import "DiagnosticsViewController.h"
 #import "ExecutionMode.h"
 #import "ExternalJITDiagnostics.h"
+#import "HostLifetimeDiagnostics.h"
 #import "LibraryViewController.h"
 #import "../Controller/ControllerInspector.h"
 #import "../Controller/ControllerWindow.h"
@@ -536,6 +537,7 @@ static NSString *AKAudioStateDescription(void) {
     [self askForTheMicrophoneOnce];
     [self askForSpeechOnce];
     [self reserveExecutableMemory];
+    WKHostLifetimeDiagnosticsCheckpoint(@"lifecycle-foreground");
     if (self.executionMode==TKExecutionModeExternalJIT) WKExternalJITDiagnosticsCheckpoint(@"lifecycle-foreground");
 }
 
@@ -551,6 +553,7 @@ static NSString *AKAudioStateDescription(void) {
 }
 
 - (void)leftTheForeground:(NSString *)why {
+    WKHostLifetimeDiagnosticsCheckpoint([@"lifecycle-" stringByAppendingString:why]);
     if (self.executionMode==TKExecutionModeExternalJIT)
         WKExternalJITDiagnosticsCheckpoint([@"lifecycle-" stringByAppendingString:why]);
     // The microphone is closed here, rather than left to the dictation's own background
@@ -575,6 +578,8 @@ static NSString *AKAudioStateDescription(void) {
 }
 - (void)receivedMemoryWarning:(NSNotification *)notification {
     (void)notification;
+    WKHostLifetimeDiagnosticsCheckpoint(@"memory-warning");
+    WKHostLifetimeDiagnosticsMemory(@"warning");
     if (self.executionMode==TKExecutionModeExternalJIT) {
         WKExternalJITDiagnosticsCheckpoint(@"memory-warning");
         WKExternalJITDiagnosticsMemory(@"warning");
@@ -1495,6 +1500,9 @@ static NSString *AKAudioStateDescription(void) {
     }
     NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
     BOOL externalJIT = !container && self.executionMode==TKExecutionModeExternalJIT;
+    WKHostLifetimeDiagnosticsBegin(self.executionModeSource);
+    WKHostLifetimeDiagnosticsCheckpoint(@"native-startup-entered");
+    WKHostLifetimeDiagnosticsMemory(@"native-startup-entered");
     if (externalJIT) {
         WKExternalJITDiagnosticsCheckpoint(@"native-startup-entered");
         WKExternalJITDiagnosticsMemory(@"native-startup-entered");
@@ -1637,6 +1645,8 @@ static NSString *AKAudioStateDescription(void) {
     BOOL ok = ng_initialize(path.fileSystemRepresentation, NSBundle.mainBundle.privateFrameworksPath.fileSystemRepresentation, map.fileSystemRepresentation, log, fullStartup);
     if (ok) AKTouchCrashGuardEndSession(); else AKTouchCrashGuardAbandonSession();
     [TKBattleNetSession gameEnded];
+    WKHostLifetimeDiagnosticsMemory(@"native-return");
+    WKHostLifetimeDiagnosticsFinish(ok);
     if (externalJIT) {
         WKExternalJITDiagnosticsMemory(@"native-return");
         WKExternalJITDiagnosticsFinish(ok);
