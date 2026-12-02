@@ -1261,7 +1261,7 @@ static void TestIPadM5RenderProfile(void) {
     assert([languages isKindOfClass:UIAlertController.class]);
     // French is a game language now, between English and Spanish as the downloader's own
     // list orders it, and it is named in the launcher's language rather than the game's.
-    assert(([[languages.actions valueForKey:@"title"] isEqual:@[@"English",@"French",@"Spanish",@"German",@"Cancel"]]));
+    assert(([[languages.actions valueForKey:@"title"] isEqual:@[@"English",@"French",@"Spanish",@"German",@"Simplified Chinese",@"Cancel"]]));
     [languages dismissViewControllerAnimated:NO completion:nil];
     [self.controller setValue:@"enUS" forKey:@"_locale"];
     [self.controller render];
@@ -3349,7 +3349,7 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
     assert(regions != nil);
     assert(CancelActions(regions) == 1);
     assert([[regions.actions valueForKey:@"title"]
-        isEqualToArray:(@[@"Europe", @"Americas", @"Korea", @"Taiwan", @"Cancel"])]);
+        isEqualToArray:(@[@"Europe", @"Americas", @"Korea", @"Taiwan", @"China", @"Cancel"])]);
     UIAlertAction *americas = nil;
     for (UIAlertAction *action in regions.actions) if ([action.title isEqual:@"Americas"]) americas = action;
     assert(americas != nil);
