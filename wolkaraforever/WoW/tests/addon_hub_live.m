@@ -385,11 +385,12 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             BOOL rendererWorks = NO;
             if (web) {
                 __block NSNumber *clickedDownload = nil;
-                // This is the visible Download control on the project's page, the exact route
-                // shown to the player. It is not an API or a guessed download URL. CurseForge
-                // renders it as a button with no link now, so the button is pressed by its label;
-                // a /download/<file> link, the form it used to take, is still taken first.
-                [web evaluateJavaScript:@"(function(){var all=Array.from(document.querySelectorAll('a[href],button'));var a=all.find(function(x){return /\\/wow\\/addons\\/details\\/download\\/[0-9]+(?:[?#]|$)/i.test(x.href||'');})||all.find(function(x){return (x.innerText||'').trim()==='Download'&&x.offsetParent!==null;}); if(!a)return false; a.click(); return true;})()"
+                // This is the visible download affordance on the project's page, the route a
+                // person is shown. It is not an API or a guessed archive URL. CurseForge has
+                // changed its markup and label more than once (button text, accessible label,
+                // and link), so accept any visible control whose rendered or accessible name
+                // denotes download while preferring its documented file URL.
+                [web evaluateJavaScript:@"(function(){var all=Array.from(document.querySelectorAll('a[href],button,[role=button]'));var name=function(x){return [(x.innerText||''),(x.getAttribute('aria-label')||''),(x.getAttribute('title')||'')].join(' ').replace(/\\s+/g,' ').trim();};var visible=function(x){return x.offsetParent!==null;};var a=all.find(function(x){return visible(x)&&/\\/wow\\/addons\\/details\\/download\\/[0-9]+(?:[?#]|$)/i.test(x.href||'');})||all.find(function(x){return visible(x)&&/\\bdownload\\b/i.test(name(x));});if(!a)return false;a.click();return true;})()"
                       completionHandler:^(id value, NSError *error) {
                     clickedDownload = error ? @NO : @([value boolValue]);
                 }];

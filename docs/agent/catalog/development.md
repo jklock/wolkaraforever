@@ -1,5 +1,5 @@
 # Development migration record
 
-> Verified: 2026-11-30 · Source: `66dddac` · Proof: repository index
+> Verified: 2026-12-02 · Source: `10f5c32` · Proof: repository index
 
 The former `development/` documentation, completed plans, reviews, and validation records were removed from the tracked documentation set. Their current operational replacements are the documents in `docs/agent/`; completed records remain recoverable from Git history but are not current instructions.
