@@ -894,7 +894,7 @@
 "login.status.off" = "Désactivée";
 "login.status.on" = "Activée";
 "login.title" = "Connexion Battle.net (expérimentale)";
-"login.explanation" = "Fonction de compatibilité expérimentale. Ce n’est pas le parcours de connexion normal de WolkaraForever. Votre mot de passe et votre authentificateur restent sur le site officiel Battle.net ; le lanceur ne conserve ni session web ni ticket de lancement. Utilisez-la à vos risques.";
+"login.explanation" = "Fonction de compatibilité expérimentale. Ce n’est pas le parcours de connexion normal de WolkaraForever. Votre mot de passe et votre authentificateur restent sur le site officiel Battle.net ; le lanceur ne conserve aucun ticket de lancement, et ne conserve la session web que si vous choisissez Rester connecté. Utilisez-la à vos risques.";
 "login.enable" = "Activer la connexion expérimentale";
 "login.disable" = "Désactiver la connexion expérimentale";
 "login.clear" = "Effacer les données de connexion";
@@ -902,7 +902,7 @@
 "login.enable.message" = "Cette fonction optionnelle transmet un résultat de connexion à usage unique à Forever seulement après avoir choisi Jouer. Elle peut cesser de fonctionner sans préavis. Elle ne remplace pas la connexion normale dans le jeu. Utilisez-la à vos risques.";
 "login.enable.confirm" = "Je comprends — activer";
 "login.cleared.title" = "Données de connexion effacées";
-"login.cleared.message" = "La session web en mémoire, tout ticket de lancement en attente et le mot de passe enregistré ont été supprimés.";
+"login.cleared.message" = "La session web, y compris une session conservée, tout ticket de lancement en attente et le mot de passe enregistré ont été supprimés.";
 "login.failed" = "La connexion ne s’est pas terminée. Annulez et réessayez.";
 
 /* ---- Saved game password, experimental Battle.net login ---- */
@@ -920,6 +920,14 @@
 "login.savedPassword.forget.confirm" = "Oublier";
 "login.savedPassword.failed.title" = "Le mot de passe n'a pas été enregistré";
 "login.savedPassword.failed" = "Cet appareil n'a pas conservé le mot de passe : il faut un code, et la clé a besoin de l'accès au trousseau de cette compilation. La connexion a bien eu lieu, mais le mot de passe sera redemandé.";
+"login.stay.turnOn" = "Rester connecté";
+"login.stay.turnOff" = "Ne plus rester connecté";
+"login.stay.title" = "Rester connecté ?";
+"login.stay.message" = "Cela fonctionne comme toute app qui vous garde connecté : votre connexion Battle.net est conservée sur cet appareil, donc Jouer vous connecte sans navigateur ni authentificateur jusqu’à ce que Battle.net mette fin à la session. Chaque Jouer demande d’abord Face ID ou votre code, et le jeu ne démarre pas sans. La désactiver, désactiver la connexion expérimentale ou Effacer les données de connexion la supprime.";
+"login.stay.confirm" = "Rester connecté";
+"login.stay.reason" = "Connectez-vous à Battle.net pour jouer.";
+"login.stay.off.title" = "Vous n’êtes plus connecté";
+"login.stay.off.message" = "La connexion Battle.net conservée sur cet appareil a été supprimée. Le prochain Jouer ouvre la page de connexion de Battle.net.";
 "touch.key.savedPassword" = "Mot de passe enregistré";
 
 "touch.contract.missing" = "Boutons tactiles introuvables, les appuis sont donc de simples clics. Installez TouchPlay avec le gestionnaire d’extensions. Lancez le jeu, puis touchez une fois « Menu › Save settings » (c’est le nom dans le jeu).";
