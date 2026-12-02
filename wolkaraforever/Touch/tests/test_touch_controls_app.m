@@ -838,13 +838,61 @@ static void AKFixtureCheckWorld108(UIView *host, AKInputFixtureView *guest) {
     guest.keyEvents = nil; guest.mouseEvents = nil;
 }
 
+// Standard/iPadOS deliberately keeps the one-finger direct path without TouchPlay's hold,
+// second-tap, or pinch rules.  A short finger tap is a left click and a drag is a left drag.
+// Two simultaneous fingers are ignored as a gesture, never converted into
+// a second mouse button.  Trackpad Mode owns direct touches while it is on, so these checks run
+// only after turning it off and restore the user's setting afterwards.
+static void AKFixtureCheckStandardDirectTouch(UIView *host, AKInputFixtureView *guest) {
+    AKTouchControls *controls=[host valueForKey:@"_touchControls"];
+    BOOL trackpadBefore=controls.trackpadEnabled;
+    controls.trackpadEnabled=NO;
+    CGPoint tap=CGPointMake(500,400), dragStart=CGPointMake(600,300), dragEnd=CGPointMake(640,330);
+
+    AKFixtureResetInput(guest);
+    AKFixtureTap(host,tap);
+    AKFixtureExpect(@"ipados_direct_tap",AKFixtureClicks(guest),
+                    AKFixtureJoin(@[AKFixtureMouse(@"LeftDown",tap,host),AKFixtureMouse(@"LeftUp",tap,host)]));
+
+    AKFixtureResetInput(guest);
+    AKFixtureGesture(host,dragStart,@[[NSValue valueWithCGPoint:dragEnd]]);
+    AKFixtureExpect(@"ipados_direct_drag",AKFixtureClicks(guest),
+                    AKFixtureJoin(@[AKFixtureMouse(@"LeftDown",dragStart,host),AKFixtureMouse(@"LeftDrag",dragEnd,host),
+                                    AKFixtureMouse(@"LeftUp",dragEnd,host)]));
+
+    // Standard has no mobile long-press action: waiting does not right-click.
+    AKFixtureResetInput(guest);
+    AKFixtureTouch *held=nil;
+    AKFixtureHoldStill(host,guest,CGPointMake(700,300),0.6,&held);
+    AKFixtureExpect(@"ipados_direct_hold_has_no_right_click",AKFixtureClicks(guest),@"");
+    held.fixturePhase=UITouchPhaseCancelled;
+    [host touchesCancelled:[NSSet setWithObject:held] withEvent:nil];
+
+    AKFixtureResetInput(guest);
+    AKFixtureTouch *one=AKFixtureFinger(CGPointMake(500,400));
+    AKFixtureTouch *two=AKFixtureFinger(CGPointMake(560,430));
+    [host touchesBegan:[NSSet setWithObjects:one,two,nil] withEvent:nil];
+    one.fixturePhase=UITouchPhaseEnded; two.fixturePhase=UITouchPhaseEnded;
+    [host touchesEnded:[NSSet setWithObjects:one,two,nil] withEvent:nil];
+    AKFixtureExpect(@"ipados_direct_two_fingers_are_not_clicks",AKFixtureClicks(guest),@"");
+    AKFixtureTap(host,tap);
+    AKFixtureExpect(@"ipados_direct_tap_after_two_fingers",AKFixtureClicks(guest),
+                    AKFixtureJoin(@[AKFixtureMouse(@"LeftDown",tap,host),AKFixtureMouse(@"LeftUp",tap,host)]));
+
+    controls.trackpadEnabled=trackpadBefore;
+    AKFixtureResetInput(guest);
+}
+
 // iPad touch with TouchPlay's button list: a world touch (one no button takes) is a left click on a
 // tap, a right click on a second tap close by, the contract's world key on a hold (TouchPlay's card),
 // a look drag (a right drag when the character turns with the view), and nothing at the very edge.
 // A finger dragged off a spell aims it: the cursor follows, the lift clicks or (on Interact) cancels.
 static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BOOL touchPlay, BOOL mobile) {
-    if (!mobile) return;   // Standard has no direct gestures at all
-    if (!touchPlay) { AKFixtureCheckWorld108(host, guest); return; }
+    if (!touchPlay) {
+        if (mobile) AKFixtureCheckWorld108(host, guest);
+        else AKFixtureCheckStandardDirectTouch(host, guest);
+        return;
+    }
     AKTouchAreas *areas = [host valueForKey:@"_touchAreas"];
     NSString *path = [NSBundle.mainBundle pathForResource:@"TouchPlay-v1" ofType:@"lua"];
     NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
@@ -4291,7 +4339,7 @@ static NSTimeInterval gSelfTestStarted;
 #undef AKTimedCheck
                     NSLog(@"TOUCH_UI_SELF_TEST_TIME: %.1f s of %d s since the watchdog started", NSProcessInfo.processInfo.systemUptime - gSelfTestStarted, AKSelfTestWatchdogSeconds);
                     NSLog(@"TOUCH_UI_SELF_TEST_PASS: whole-field replacement, empty clearing, duplicate suppression, draft editing, dictation, cancellation and fixed toolbar%@",
-                          touchPlayInterface ? @"; TouchPlay buttons: glow, chord keys on lift, Jump held, button plus world at once, no pinch on a button, a world gesture ends past a held button, reload and resize let go of Jump; the world: second tap right clicks, hold sends the world key, turn drags, drag off a spell aims and clicks or stops, an aim ends a look drag first, the edge posts nothing, no contract is 1.0.8; the walk stick: over the game below the toolbar, W through the host's key path and held through a spell's chord, no chord on a walk key, never in a pinch, none without a contract; leaving the app (resign active or background) with Jump held, the stick auto-running, a hold ring half full and a world right-drag lets go of every one (the host's mouse button too) and a waiting tap or hold never fires, a filling hold sends no hold key, an aimed spell is stopped with Interact's key, the other modes are unchanged; the toolbar handle, folded and open and for either hand, covers no button, takes its taps above the walk stick, folds after 6 s there, stays in the top-centre band folded and open in the world, with a window open, out of it, after a reload and with the keyboard up, and lets taps beside its buttons through; the in-world gate: a game start and a password box are plain 1.0.10 touches, one pulse enters the world, two leave it, three are a window open (plain touches: a drag is down at its start, moves, up at the lift, a hold right clicks; the chat strip opens no keyboard) that keeps an auto-run running through it and after it, four are two, a pulse never opens the password keyboard or touches the chat; the keyboard: the chat strip and the toolbar open the chat, the walk stops first, the password box brings a Passwords field whose text goes to the game and is gone; chips make slash lines, a gold Send, a world tap closes the chat, the keyboard passes without dropping, the game slides up for the password, the chat strip opens the password field while the box has focus" : mobileInterface ? @"; direct touch: hold right clicks, taps left click, drag looks" : @"");
+                          touchPlayInterface ? @"; TouchPlay buttons: glow, chord keys on lift, Jump held, button plus world at once, no pinch on a button, a world gesture ends past a held button, reload and resize let go of Jump; the world: second tap right clicks, hold sends the world key, turn drags, drag off a spell aims and clicks or stops, an aim ends a look drag first, the edge posts nothing, no contract is 1.0.8; the walk stick: over the game below the toolbar, W through the host's key path and held through a spell's chord, no chord on a walk key, never in a pinch, none without a contract; leaving the app (resign active or background) with Jump held, the stick auto-running, a hold ring half full and a world right-drag lets go of every one (the host's mouse button too) and a waiting tap or hold never fires, a filling hold sends no hold key, an aimed spell is stopped with Interact's key, the other modes are unchanged; the toolbar handle, folded and open and for either hand, covers no button, takes its taps above the walk stick, folds after 6 s there, stays in the top-centre band folded and open in the world, with a window open, out of it, after a reload and with the keyboard up, and lets taps beside its buttons through; the in-world gate: a game start and a password box are plain 1.0.10 touches, one pulse enters the world, two leave it, three are a window open (plain touches: a drag is down at its start, moves, up at the lift, a hold right clicks; the chat strip opens no keyboard) that keeps an auto-run running through it and after it, four are two, a pulse never opens the password keyboard or touches the chat; the keyboard: the chat strip and the toolbar open the chat, the walk stops first, the password box brings a Passwords field whose text goes to the game and is gone; chips make slash lines, a gold Send, a world tap closes the chat, the keyboard passes without dropping, the game slides up for the password, the chat strip opens the password field while the box has focus" : mobileInterface ? @"; direct touch: hold right clicks, taps left click, drag looks" : @"; iPadOS direct touch: taps left click, drags left-drag, long holds do not right click, and two fingers are ignored");
                     exit(EXIT_SUCCESS);
                 }];
             }];
