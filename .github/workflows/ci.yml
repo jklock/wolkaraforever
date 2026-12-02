@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_native:
+        description: "Run the Xcode-27 native suite as well as the required gates"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: repository-checks-${{ github.workflow }}-${{ github.ref }}
@@ -50,10 +56,10 @@ jobs:
 
   native-regression:
     name: Native regression suite
-    # Runner-backed native validation is deliberately manual. PRs are gated by
-    # the portable layer/documentation checks above; maintainers dispatch this
-    # suite for final validation when an Xcode 27 runner is available.
-    if: github.event_name == 'workflow_dispatch'
+    # Runner-backed native validation is deliberately manual and opt-in. PRs
+    # are gated by the portable layer/documentation checks above; a manual
+    # dispatch can re-run those gates without requiring Xcode 27.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_native == true
     # validate.sh --group mac exercises the prepared native runtime and every
     # non-simulator layer/tool suite. Do not add simulator setup or boot here.
     runs-on: xcode-27
