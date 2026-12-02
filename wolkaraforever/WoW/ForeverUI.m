@@ -329,7 +329,7 @@ inWorkingDirectory:(NSString *)directory
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         supported = [NSSet setWithArray:@[@"enUS", @"esES", @"deDE", @"frFR", @"itIT",
-                                            @"esMX", @"ptBR", @"ruRU", @"koKR", @"zhTW"]];
+                                            @"esMX", @"ptBR", @"ruRU", @"koKR", @"zhTW", @"zhCN"]];
     });
     if (![supported containsObject:locale]) {
         if (error) *error = TKError(WKLocalized(@"forever.error.unsupportedLanguage"));
@@ -343,7 +343,7 @@ inWorkingDirectory:(NSString *)directory
     static NSSet<NSString *> *supported;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        supported = [NSSet setWithArray:@[@"eu", @"us", @"kr", @"tw"]];
+        supported = [NSSet setWithArray:@[@"eu", @"us", @"kr", @"tw", @"cn"]];
     });
     NSString *normalised = region.lowercaseString;
     if (![supported containsObject:normalised]) {

@@ -158,6 +158,8 @@ int main(void) {
         assert(![localeConfig containsString:@"enUS"] && ![localeConfig containsString:@"esES"]);
         assert(![TKForeverUI setLocale:@"invalid" inWorkingDirectory:root error:&error]);
         assert([Read(ConfigPath(root) ) isEqual:localeConfig]);
+        assert([TKForeverUI setLocale:@"zhCN" inWorkingDirectory:root error:&error]);
+        assert([Read(ConfigPath(root) ) containsString:@"SET textLocale \"zhCN\""]);
 
         // --- region selection replaces only portal, including duplicates. This
         // keeps a changed launcher region from leaving the installed client at
@@ -178,6 +180,9 @@ int main(void) {
         assert([Read(ConfigPath(root) ) isEqual:regionConfig]);
         assert(![TKForeverUI setRegion:@"invalid" inWorkingDirectory:root error:&error]);
         assert([Read(ConfigPath(root) ) isEqual:regionConfig]);
+        assert([TKForeverUI setRegion:@"cn" inWorkingDirectory:root error:&error]);
+        regionConfig = Read(ConfigPath(root));
+        assert([regionConfig containsString:@"SET portal \"CN\""]);
 
         // --- names and values that would write an unreadable line are refused
         NSDictionary *badName = @{@"render Scale": @"0.5"};
@@ -205,7 +210,7 @@ int main(void) {
         NSString *reset = Read(ConfigPath(root));
         assert(![reset containsString:@"renderScale"]);
         assert(![reset containsString:@"gxForegroundFPS"]);
-        assert([reset containsString:@"SET portal \"US\""]);
+        assert([reset containsString:@"SET portal \"CN\""]);
 
         // --- a WTF folder outside the working directory is refused
         NSString *outside = [root stringByAppendingPathComponent:@"../outside-wtf"];
