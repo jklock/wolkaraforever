@@ -343,6 +343,7 @@ each one is.
 | Toolbar handle | Shows or hides the toolbar itself; the choice is saved. |
 | **Transparency** | How solid the on-screen controls are. |
 | **Shoulder button size**, **Sticks and face button size** | The size of the controls. |
+| **Movement stick sensitivity**, **Camera stick sensitivity** | How strongly each stick responds, 30-100 %. At 100 % a stick is unchanged; lower is finer movement or a calmer camera. |
 | **Sticks and jump only** | Hides every other button (phone layout). |
 | **Floating sticks** | Sticks that find your thumb, with jump in the corner (phone layout). |
 | **Triggers on the outside** | Which side the shoulder buttons sit on. Greyed in the simple layout. |

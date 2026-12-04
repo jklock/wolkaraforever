@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Stick sensitivity for the on-screen controller.** Two new sliders in the controller's settings,
+  **Movement stick sensitivity** and **Camera stick sensitivity** (30-100 %, default 100 %), saved
+  with the controller layout. At 100 % a stick behaves exactly as before; lower values add a small
+  dead zone, soften small pushes and lower the top speed, keeping the direction, for finer movement
+  or a calmer camera.
 - **The Add-On Manager no longer crashes the launcher.** Opening the page on iPadOS 27 faulted
   inside UIKit while the page named itself, which took the whole app down before the manager
   drew. It now names itself on its navigation item, the way every other page does, and the

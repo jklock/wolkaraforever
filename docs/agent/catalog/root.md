@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | .gitignore | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:348b9e61815be7608a7c71a2d92a10499a4aa2b0810a88dced1c6754a5f79fb3`; `74eba28`; 2026-12-02 |
 | AGENTS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:2577c39125b95b1881bfd3767673b7bb05bbbbeb6ef4673e31e53ead553c4b0f`; `74eba28`; 2026-12-02 |
-| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:53940b3e52c5d49eeb7cad1d81a2cb9cc754ba97fed540346abd9265d29f4803`; `74eba28`; 2026-12-02 |
+| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:aba9dfde225811ceeb05d33bc1e42729424e0078e4020d913e25efa0eda9336d`; `74eba28`; 2026-12-02 |
 | COMPATIBILITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5b62eb3db3a88a397440ef2df4e37de681c7d9603b96bf1217cff4883575841f`; `74eba28`; 2026-12-02 |
 | CONTRIBUTORS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:adeb4a506c935c2f0c71a0bfeb54794f6ab72953f7fae24aa5c898e6b6789dd7`; `74eba28`; 2026-12-02 |
 | LICENSE | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:ddbec1870d68d8671e611b68dab33fbc23582f5d8c78d5942ab147bc829d5287`; `74eba28`; 2026-12-02 |

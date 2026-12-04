@@ -4,6 +4,10 @@
 NS_ASSUME_NONNULL_BEGIN
 // Radial analog mapping with a small dead zone and clamped magnitude.
 CGPoint AKTouchGamepadStickPosition(CGPoint point, CGSize size);
+// The response curve applied to a stick position before it reaches the game. `sensitivity`
+// 1 returns the position unchanged; lower values add a little dead zone, bend the magnitude
+// so small movements are gentler and lower the top speed. The direction is kept.
+CGPoint AKTouchGamepadShapeStick(CGPoint position, CGFloat sensitivity);
 // Owns only our virtual device. Physical controllers and their handlers stay
 // with GameController/the guest. No game events or memory are inspected.
 // iPad touch's walk area in a view of `viewSize`: the outer third away from TouchPlay's hand (hand R, the
