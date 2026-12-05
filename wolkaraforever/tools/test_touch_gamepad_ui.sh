@@ -72,4 +72,42 @@ else
         # run (it is what makes a quit from the game a clean exit).
         if [[ " $* " == *" --self-test "* ]]; then grep -q 'TOUCH_CRASH_GUARD_EXIT_PASS:' "$LOG"; fi
     done
+    # The reviewed look of the on-screen controller, after the lifecycle run (not after the input
+    # run, so one suite run draws it once): one launch for iPadOS and one for iOS, each drawing the
+    # controller at rest and its settings panel, and in iOS the floating arrangement at rest and
+    # with the camera stick held. iOS on Duo and iPad touch are not launched: on both matrix devices
+    # they drew pictures byte-identical to iOS's (2026-12-08), so they added launches and no
+    # coverage. `UI_BASELINE_MODE=check` (the default) compares the
+    # pictures with the reviewed ones, `record` replaces them (only through
+    # record_ui_baselines.sh), `off` draws nothing.
+    baseline_mode=${UI_BASELINE_MODE:-check}
+    case "$baseline_mode" in check|record|off) ;; *) echo "invalid UI_BASELINE_MODE: $baseline_mode" >&2; exit 2;; esac
+    if [[ " $* " == *" --self-test "* && "$baseline_mode" != off ]]; then
+        states=()
+        for MODE in "" "--mobile-interface"; do
+            LOG="build/touch-gamepad-fixture/capture$(echo "${MODE:+ $MODE}" | tr -c 'A-Za-z0-9\n' '-').log"
+            fixture_launch "$LOG" org.tolkara.tests.touch-gamepad --capture-baselines $MODE
+            line=$(grep -m1 'TOUCH_GAMEPAD_CAPTURE_PASS:' "$LOG") || {
+                echo "the gamepad capture${MODE:+ ($MODE)} gave no verdict; last lines:" >&2; tail -8 "$LOG" >&2; exit 1; }
+            read -r -a drawn <<< "${line#*TOUCH_GAMEPAD_CAPTURE_PASS: }"
+            states+=("${drawn[@]}")
+        done
+        screenshots="$(xcrun simctl get_app_container "$SIM_ID" org.tolkara.tests.touch-gamepad data)/Documents"
+        # Named after the device that drew them, as the launcher's are (test_wow_launcher_ui.sh).
+        case "$SIM_NAME" in
+            "iPhone Duo"*) baseline_device=iphone-duo;;
+            "iPad Pro 13-inch"*) baseline_device=ipad-pro-13-m5;;
+            *) echo "unexpected matrix device: $SIM_NAME" >&2; exit 2;;
+        esac
+        baseline="${ROOT}/wolkaraforever/Touch/tests/ui-baselines/gamepad/$baseline_device"
+        if [ "$baseline_mode" = record ]; then
+            mkdir -p "$baseline"
+            for state in "${states[@]}"; do cp "$screenshots/$state" "$baseline/$state"; done
+        else
+            comparator=build/touch-gamepad-fixture/compare_ui_baselines
+            xcrun swiftc -O "$ROOT/wolkaraforever/tools/compare_ui_baselines.swift" -framework CoreGraphics -framework ImageIO -o "$comparator"
+            "$comparator" "$baseline" "$screenshots" "${states[@]}"
+        fi
+        echo "gamepad screenshots: $screenshots (${#states[@]} states)"
+    fi
 fi

@@ -118,7 +118,8 @@ static void TestHaptics(void) {
 - (GCVirtualController *)makeController { self.created=[super makeController]; return self.created; }
 - (NSArray<GCController *> *)connectedControllers {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--ignore-other-controllers"] ||
-        [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) return @[];
+        [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"]) return @[];
     return [super connectedControllers];
 }
 @end
@@ -153,6 +154,20 @@ static BOOL WaitUntil(BOOL (^predicate)(void)) {
 @implementation AKFixtureTouch
 - (CGPoint)locationInView:(UIView *)view { (void)view; return self.point; }
 - (NSTimeInterval)timestamp { return _when > 0 ? _when : NSProcessInfo.processInfo.systemUptime; }
+- (UIView *)view { return self.fixtureView; }
+@end
+// A finger at one place on the screen, answered in whichever view asks - as a real touch is.
+// The floating stick reads one touch twice in one call: in its ring's container to put the ring
+// under the thumb, then in itself to place the knob, so a touch that ignored the view would
+// draw the knob pushed to the rim.
+@interface AKCaptureTouch : UITouch
+@property CGPoint point;
+@property (weak) UIView *space;
+@property (weak) UIView *fixtureView;
+@end
+@implementation AKCaptureTouch
+- (CGPoint)locationInView:(UIView *)view { return view ? [self.space convertPoint:self.point toView:view] : [self.space convertPoint:self.point toView:nil]; }
+- (NSTimeInterval)timestamp { return NSProcessInfo.processInfo.systemUptime; }
 - (UIView *)view { return self.fixtureView; }
 @end
 @interface AKFixturePan : UIPanGestureRecognizer
@@ -2758,7 +2773,8 @@ static void TestLifecycle(UIView *host) {
 }
 - (void)start {
     BOOL test=[NSProcessInfo.processInfo.arguments containsObject:@"--self-test"];
-    if (test || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) {
+    BOOL capture=[NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"];
+    if (test || capture || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) {
         // A fresh installation, stated rather than assumed: the key is removed *and* the
         // arrangement written back from this build's own defaults, so a layout left on the
         // simulator - Simple, stick buttons, zones - cannot decide what these tests measure.
@@ -2828,6 +2844,13 @@ static void TestLifecycle(UIView *host) {
             }
             return;
         }
+        if (visible && [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"]) {
+            if (!weakSelf.inputTestScheduled) {
+                weakSelf.inputTestScheduled=YES;
+                [weakSelf performSelector:@selector(captureBaselines) withObject:nil afterDelay:0.1];
+            }
+            return;
+        }
         GCController *own=((AKPreviewGamepad *)weakSelf.gamepad).created.controller;
         if (visible) for (GCController *controller in own ? @[own] : @[]) {
             controller.extendedGamepad.valueChangedHandler=^(GCExtendedGamepad *pad, GCControllerElement *element) {
@@ -2850,6 +2873,7 @@ static void TestLifecycle(UIView *host) {
     // report Inactive, which would leave the preview pad unconnected for ever. The same goes
     // for the demonstration arrangements, which exist to be looked at.
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"] ||
         [NSProcessInfo.processInfo.arguments containsObject:@"--activate"])
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     [self.gamepad refresh];
@@ -2871,6 +2895,73 @@ static void TestLifecycle(UIView *host) {
     }
 }
 - (void)testInput { TestNativeInput(self.window.rootViewController.view,(id)self.gamepad); fflush(stdout); exit(0); }
+// The reviewed look of the on-screen controller, for the UI baselines: the controller at rest and
+// its settings panel in whichever interface this launch chose, and in the two phone interfaces
+// the floating arrangement too, at rest and with the camera stick held. Each state is drawn the
+// way the launcher fixture draws its pages: every animation stopped at its own time zero, so the
+// picture is the state rather than whatever frame a fade had reached.
+- (void)settle { for (int i=0; i<40; i++) Drain(); [self.window layoutIfNeeded]; }
+- (void)captureState:(NSString *)name into:(NSMutableArray<NSString *> *)names {
+    [self settle];
+    CALayer *root=self.window.layer;
+    CFTimeInterval savedSpeed=root.speed, savedOffset=root.timeOffset;
+    root.speed=0; root.timeOffset=0;
+    [self.window layoutIfNeeded];
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+    UIImage *image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        (void)context; [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+    }];
+    root.speed=savedSpeed; root.timeOffset=savedOffset;
+    NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSData *png=UIImagePNGRepresentation(image);
+    assert(png.length && [png writeToFile:[documents stringByAppendingPathComponent:name] atomically:YES]);
+    [names addObject:name];
+}
+- (void)captureBaselines {
+    UIView *host=self.window.rootViewController.view;
+    AKPreviewGamepad *manager=(id)self.gamepad;
+    NSString *mode=AKInterfaceModeName();
+    NSMutableArray<NSString *> *names=[NSMutableArray new];
+    NSString *(^named)(NSString *)=^NSString *(NSString *state) {
+        return [NSString stringWithFormat:@"gamepad-%@%@.png",mode,state.length?[@"-" stringByAppendingString:state]:@""];
+    };
+    assert(manager.visible);
+    [self captureState:named(@"") into:names];
+    [manager toggleSettings];
+    assert(Find(host,@"wolkaraforever.controls.settings"));
+    [self captureState:named(@"settings") into:names];
+    UISwitch *sticksOnly=(id)Find(host,@"wolkaraforever.controls.sticksOnly");
+    UISwitch *floating=(id)Find(host,@"wolkaraforever.controls.floatingSticks");
+    if ([mode isEqual:AKInterfaceModeIOS] || [mode isEqual:AKInterfaceModeIOSDuo]) {
+        // The phone interfaces offer the floating arrangement; it is switched on the way a
+        // player does, through the panel's own switches.
+        assert(sticksOnly && floating);
+        if (!sticksOnly.on) { sticksOnly.on=YES; [sticksOnly sendActionsForControlEvents:UIControlEventValueChanged]; }
+        if (!floating.on) { floating.on=YES; [floating sendActionsForControlEvents:UIControlEventValueChanged]; }
+        [manager toggleSettings];
+        [self captureState:named(@"floating") into:names];
+        // A floating stick is almost invisible until a thumb is on it, so the held state is the
+        // one that shows its ring: the camera stick, held where its half begins to be drawn.
+        UIControl *rightStick=(id)Find(host,@"tolkara.gamepad.rightStick");
+        assert(rightStick);
+        // Where a right thumb lands, in the overlay's own space, which is the space a floating
+        // stick reads a touch in (TestFloating's `at`): three quarters across, 60 % down.
+        UIView *overlay=rightStick.superview.superview;
+        assert(overlay);
+        CGRect b=overlay.bounds;
+        AKCaptureTouch *touch=[AKCaptureTouch new];
+        touch.space=overlay;
+        touch.point=CGPointMake(CGRectGetMinX(b)+b.size.width*0.75,CGRectGetMinY(b)+b.size.height*0.60);
+        touch.fixtureView=rightStick;
+        assert([rightStick beginTrackingWithTouch:touch withEvent:nil]);
+        [self captureState:named(@"floating-held") into:names];
+        [rightStick cancelTrackingWithEvent:nil];
+    } else {
+        [manager toggleSettings];
+    }
+    printf("TOUCH_GAMEPAD_CAPTURE_PASS: %s\n",[[names componentsJoinedByString:@" "] UTF8String]);
+    fflush(stdout); exit(0);
+}
 - (void)openSettings { [self.gamepad toggleSettings]; }
 - (void)report {
     NSLog(@"FIXTURE_GAMEPAD: active=%d key=%d hidden=%d visible=%d controllers=%lu",UIApplication.sharedApplication.applicationState==UIApplicationStateActive,self.window.isKeyWindow,self.window.hidden,self.gamepad.visible,(unsigned long)GCController.controllers.count);
@@ -2887,7 +2978,8 @@ static void TestLifecycle(UIView *host) {
 @end
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"])
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+            [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"])
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{
                 // Say how far it got before the process is taken out: a timeout with no
                 // passes listed is a fixture that cannot be diagnosed.

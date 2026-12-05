@@ -216,6 +216,18 @@ wolkaraforever/Touch/tests/test_touch_controls_app.m tests/test_touch_controls_a
 wolkaraforever/Touch/tests/test_touch_gamepad_app.m tests/test_touch_gamepad_app.m add
 wolkaraforever/Touch/tests/test_touch_text.m tests/test_touch_text.m add
 wolkaraforever/Touch/tests/test_touch_world.m tests/test_touch_world.m add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-floating-held.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-floating-held.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-floating.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-floating.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-settings.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios-settings.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ios.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ipados-settings.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ipados-settings.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ipados.png tests/ui-baselines/gamepad/ipad-pro-13-m5/gamepad-ipados.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-floating-held.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-floating-held.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-floating.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-floating.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-settings.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ios-settings.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ios.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ios.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ipados-settings.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ipados-settings.png add
+wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo/gamepad-ipados.png tests/ui-baselines/gamepad/iphone-duo/gamepad-ipados.png add
 #
 # Chat: the Composer, which is compiled into the same compatibility library as the
 # controls it draws from - the draft editor, the card and the guest's key path all
