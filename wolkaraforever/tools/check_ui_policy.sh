@@ -1,5 +1,6 @@
 #!/bin/bash
-# Enforce the reviewed launcher baseline and its review record.
+# Enforce the reviewed UI baselines - the launcher's pages and the on-screen controller - and
+# their review record.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -20,6 +21,8 @@ test -x wolkaraforever/tools/record_ui_baselines.sh
 test -f wolkaraforever/tools/compare_ui_baselines.swift
 test -d wolkaraforever/WoW/tests/ui-baselines/launcher/iphone-duo
 test -d wolkaraforever/WoW/tests/ui-baselines/launcher/ipad-pro-13-m5
+test -d wolkaraforever/Touch/tests/ui-baselines/gamepad/iphone-duo
+test -d wolkaraforever/Touch/tests/ui-baselines/gamepad/ipad-pro-13-m5
 grep -Eq 'WKPopupMaximumScreenFraction.*0\.85|0\.85' wolkaraforever/Shell/WolkaraForeverTheme.m
 
 if [ -n "$review" ]; then
@@ -39,5 +42,6 @@ fi
 # booting both simulators stopped responding there). Unset, both are checked here, in turn.
 for simulator in ${UI_POLICY_SIMULATORS:-iphone ipad}; do
     SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_wow_launcher_ui.sh
+    SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_touch_gamepad_ui.sh
 done
 echo "UI policy: PASS"
