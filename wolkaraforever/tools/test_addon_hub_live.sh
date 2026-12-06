@@ -208,3 +208,7 @@ echo "--- addon-hub events ---"
 grep -F "[addon-hub]" "$documents/wolkaraforever.log" | tail -40 || true
 echo "--- captures ---"
 ls -1 "$documents"/*.png 2>/dev/null || true
+# Last, so a report that keeps only the end of this output still says what a pass could not
+# measure and why: every check that was not run, the run's notes, and the verdict line.
+echo "--- not run, notes and verdict ---"
+grep -E "^LIVE (NOT RUN|INFO)|^ADDON HUB LIVE " "$console" || true

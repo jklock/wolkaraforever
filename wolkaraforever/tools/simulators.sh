@@ -12,7 +12,8 @@
 # report, not something to paper over.
 #
 # `simulator_udid [ipad|iphone|<name>|<udid>]` prints the UDID of that matrix
-# device, preferring an instance that is already booted. Anything off the matrix
+# device, preferring an instance that is already booted, then the newest iOS
+# runtime among those that are not. Anything off the matrix
 # is refused with exit 2, including a name or UDID passed in SIMULATOR.
 # `simulator_name <udid>` prints the display name, for the log line that says
 # which device actually ran.
@@ -28,14 +29,23 @@ simulator_udid() {
     # `-c`, not `-`: the program arrives on the command line so that stdin stays
     # free for simctl's JSON.
     xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 
 # Lower-case name prefixes, so "(16GB)" and any other suffix still matches.
 MATRIX = {"ipad": "ipad pro 13-inch (m5)", "iphone": "iphone duo"}
 LABELS = {"ipad": "iPad Pro 13-inch (M5)", "iphone": "iPhone Duo"}
 
 wanted = sys.argv[1].strip()
-devices = [d for group in json.load(sys.stdin)["devices"].values() for d in group]
+
+# Each device carries the iOS version of its runtime, so that when one name exists on
+# several runtimes (the GitHub image has the iPad on iOS 27.0 and 27.2) the newest
+# is chosen: the one the installed SDK builds for and the baselines were drawn on.
+devices = []
+for runtime, group in json.load(sys.stdin)["devices"].items():
+    version = tuple(int(n) for n in re.findall(r"\d+", runtime.rsplit(".", 1)[-1]))
+    for d in group:
+        d["runtime_version"] = version
+        devices.append(d)
 
 
 def on_matrix(name):
@@ -65,6 +75,8 @@ if not found:
     )
     raise SystemExit(2)
 
+# Newest runtime first, then a booted instance ahead of the rest (a stable sort).
+found.sort(key=lambda d: d["runtime_version"], reverse=True)
 found.sort(key=lambda d: d["state"] != "Booted")
 print(found[0]["udid"])' "$wanted"
 }

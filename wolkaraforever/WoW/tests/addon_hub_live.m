@@ -383,6 +383,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             BOOL pageRendered = web != nil && [web.URL.host hasSuffix:@"curseforge.com"] && web.title.length > 0;
             BOOL downloadClicked = NO;
             BOOL rendererWorks = NO;
+            BOOL challenged = NO;
             if (web) {
                 __block NSNumber *clickedDownload = nil;
                 // This is the visible download affordance on the project's page, the route a
@@ -396,6 +397,29 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 }];
                 LiveWait(20.0, ^BOOL { return clickedDownload != nil; });
                 downloadClicked = clickedDownload.boolValue;
+                if (!downloadClicked) {
+                    // What the page was instead, so a failure on another machine can be told
+                    // apart: a changed page, an interstitial, or a page that never finished.
+                    __block NSString *seen = nil;
+                    [web evaluateJavaScript:@"(function(){var v=Array.from(document.querySelectorAll('a[href],button,[role=button]')).filter(function(x){return x.offsetParent!==null;});var n=v.slice(0,12).map(function(x){return ((x.innerText||x.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim()).slice(0,30);}).filter(function(s){return s.length;});return 'path '+location.pathname+', '+v.length+' visible controls: '+n.join(' | ');})()"
+                          completionHandler:^(id value, NSError *error) {
+                        seen = [value isKindOfClass:NSString.class] ? value
+                            : [NSString stringWithFormat:@"(the page could not be read: %@)", error.localizedDescription ?: @"no text"];
+                    }];
+                    LiveWait(10.0, ^BOOL { return seen != nil; });
+                    LiveReport(@"INFO", [NSString stringWithFormat:@"no download control on the page titled \"%@\": %@",
+                                         web.title.length ? web.title : @"(none)", seen ?: @"(no answer)"]);
+                    // CurseForge sits behind Cloudflare, which answers some networks (hosted CI
+                    // machines among them) with its browser check instead of the page. That page
+                    // is not the project page, and getting past it is not this test's business.
+                    __block NSNumber *check = nil;
+                    [web evaluateJavaScript:@"(function(){return !!document.querySelector('#challenge-form,#cf-challenge-running,[name=cf-turnstile-response],script[src*=\"challenges.cloudflare.com\"]')||/^just a moment/i.test(document.title);})()"
+                          completionHandler:^(id value, NSError *error) {
+                        check = error ? @NO : @([value boolValue]);
+                    }];
+                    LiveWait(10.0, ^BOOL { return check != nil; });
+                    challenged = check.boolValue;
+                }
                 if (downloadClicked) {
                         NSUInteger before = store.records.count;
                         LiveWait(180.0, ^BOOL { return store.records.count > before; });
@@ -448,6 +472,8 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             if (pageRendered && downloadClicked) {
                 LiveCheck(YES, @"the in-app browser renders the real CurseForge project page");
                 LiveCheck(YES, @"the rendered project page exposes a clickable Download control");
+            } else if (challenged) {
+                LiveSkip(@"the in-app browser's CurseForge page and its Download control - Cloudflare answered this network with its browser check, so the project page was never shown");
             } else if (web == nil || rendererWorks) {
                 LiveCheck(pageRendered, @"the in-app browser renders the real CurseForge project page");
                 LiveCheck(downloadClicked, @"the rendered project page exposes a clickable Download control");
