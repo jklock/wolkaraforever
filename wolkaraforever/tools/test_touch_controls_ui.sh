@@ -12,6 +12,21 @@ cd build/platform
 # The matrix iPad, or the matrix iPhone with `SIMULATOR=iphone`; anything else is refused.
 simulator_use "${SIMULATOR:-ipad}"
 simulator_ui_lock test_touch_controls_ui
+# The validator retains only the last lines. Keep the failed synthetic fixture and
+# its own assertion visible after the simulator's verbose system-log output.
+touch_phase="fixture setup"
+touch_log=""
+touch_failure() {
+    local rc=$1 line=$2 f
+    printf 'TOUCH FIXTURE FAIL: %s (script line %s, exit %s)\n' "$touch_phase" "$line" "$rc" >&2
+    [ -n "$touch_log" ] || return 0
+    for f in "$touch_log.stdout" "$touch_log.stderr" "$touch_log"; do
+        [ -f "$f" ] || continue
+        grep -Em 3 'TOUCH_[A-Z_]*FAIL|CHAT_COMPOSER FAIL|[Aa]ssertion [Ff]ailed|[Ww]atchdog|time limit:|fixture_launch: no pid' "$f" >&2 || true
+    done
+    return 0
+}
+trap 'touch_failure "$?" "$LINENO"' ERR
 # A first boot on a fresh machine can take minutes, so this step gets longer than the rest.
 FIXTURE_STEP_LIMIT=900 fixture_step "boot of $SIM_NAME" xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
 APP=build/touch-controls-fixture/TouchControls.app
@@ -80,6 +95,7 @@ else
         -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -Itranslation/AppKit \
         translation/AppKit/TouchContract.m translation/AppKit/InterfaceMode.m tests/test_touch_contract.m \
         -framework Foundation -framework UIKit -framework CoreGraphics -o "$CONTRACT"
+    touch_phase="TouchPlay contract"; touch_log=build/touch-controls-fixture/contract.log
     fixture_step "touch contract" xcrun simctl spawn "$SIM_ID" "$PWD/$CONTRACT" "$PWD/tests/fixtures" 2>&1 | tee build/touch-controls-fixture/contract.log
     grep -q 'TOUCH_CONTRACT_PASS:' build/touch-controls-fixture/contract.log
     # TouchPlay's buttons played by the fingers (glow, tap on lift, hold, drag off, Jump): a bare UIKit
@@ -91,6 +107,7 @@ else
         translation/AppKit/AKHostLocalization.m tests/test_touch_areas.m \
         -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -o "$AREAS"
     cp -R launcher/App/en.lproj launcher/App/de.lproj launcher/App/fr.lproj "$(dirname "$AREAS")/"   # the notice reads the app's tables beside it
+    touch_phase="TouchPlay gesture areas"; touch_log=build/touch-controls-fixture/areas.log
     fixture_step "touch areas" xcrun simctl spawn "$SIM_ID" "$PWD/$AREAS" "$PWD/tests/fixtures" 2>&1 | tee build/touch-controls-fixture/areas.log
     grep -q 'TOUCH_AREAS_PASS:' build/touch-controls-fixture/areas.log
     # The chat keyboard and the password from Apple's Passwords app (no password is stored or logged): the bridge's field, with a recorder
@@ -101,6 +118,7 @@ else
         translation/AKSupport/AKSupport.m translation/AppKit/TouchTextBridge.m translation/AppKit/InterfaceMode.m \
         translation/AppKit/AKHostLocalization.m tests/test_touch_text.m \
         -framework Foundation -framework UIKit -framework CoreGraphics -o "$TEXT"
+    touch_phase="guest text bridge"; touch_log=build/touch-controls-fixture/text.log
     fixture_step "touch text" xcrun simctl spawn "$SIM_ID" "$PWD/$TEXT" 2>&1 | tee build/touch-controls-fixture/text.log
     grep -q 'TOUCH_TEXT_PASS:' build/touch-controls-fixture/text.log
     # The in-world gate: the add-on's secure-input pulses read on a fixture clock - one short pulse
@@ -112,6 +130,7 @@ else
         translation/AKSupport/AKSupport.m translation/AppKit/TouchWorldSignal.m translation/AppKit/TouchTextBridge.m \
         translation/AppKit/InterfaceMode.m translation/AppKit/AKHostLocalization.m tests/test_touch_world.m \
         -framework Foundation -framework UIKit -framework CoreGraphics -o "$WORLD"
+    touch_phase="world signal"; touch_log=build/touch-controls-fixture/world.log
     fixture_step "touch world" xcrun simctl spawn "$SIM_ID" "$PWD/$WORLD" 2>&1 | tee build/touch-controls-fixture/world.log
     grep -q 'TOUCH_WORLD_PASS:' build/touch-controls-fixture/world.log
     # The reader is compiled into the app and into the adapter library, and one process loads both.
@@ -139,11 +158,13 @@ SRC
     xcrun --sdk iphonesimulator clang "${CFLAGS[@]}" -Ilauncher/WoW launcher/WoW/TouchContract.m launcher/WoW/InterfaceMode.m "$DUP/main.m" \
         -framework Foundation -framework UIKit -framework CoreGraphics -o "$DUP/twoimages"
     codesign --force --sign - "$DUP/libadapter.dylib" "$DUP/twoimages" > /dev/null 2>&1
+    touch_phase="TouchPlay class isolation"; touch_log="$DUP/run.log"
     fixture_step "touch two images" xcrun simctl spawn "$SIM_ID" "$PWD/$DUP/twoimages" "$PWD/$DUP/libadapter.dylib" > "$DUP/run.log" 2>&1 || { cat "$DUP/run.log"; exit 1; }
     cat "$DUP/run.log"
     ! grep -q 'implemented in both' "$DUP/run.log"
     grep -q 'TOUCH_CONTRACT_TWO_IMAGES_PASS:' "$DUP/run.log"
     # ...and that the app loads it at game start (Shell/main.m has no test of its own; this reads it).
+    touch_phase="TouchPlay startup wiring"; touch_log=""
     ../../wolkaraforever/tools/test_touch_contract_wiring.sh
     # Both interfaces: the default (iPadOS, what every release through v1.0.7 has) and the
     # mobile one the launcher selects with WolkaraForeverInterfaceModeV1.
@@ -151,6 +172,7 @@ SRC
     for MODE in "" "--mobile-interface" "--mobile-interface iosduo" "--mobile-interface ipadtouch"; do
         LOG="build/touch-controls-fixture/self-test$(echo "${MODE:+ $MODE}" | tr -c 'A-Za-z0-9\n' '-').log"
         # simctl may report success even when the app aborts an assertion, so the log decides.
+        touch_phase="touch controls (${MODE:-default iPadOS})"; touch_log="$LOG"
         fixture_launch "$LOG" org.tolkara.tests.touch-controls "$@" $MODE
         grep -q 'TOUCH_UI_SELF_TEST_PASS:' "$LOG"
         # No password is stored or logged: the iPad touch run fills a password nothing else could hold by chance; it is in no log line.
@@ -162,12 +184,14 @@ SRC
         # The Composer's card and a real guest, in the same interface: the assertions the state
         # machine's own fixture cannot make because it has no window.
         CLOG="build/touch-controls-fixture/composer${MODE:+-mobile}.log"
+        touch_phase="Composer card (${MODE:-default iPadOS})"; touch_log="$CLOG"
         fixture_launch "$CLOG" org.tolkara.tests.touch-controls --composer-test $MODE
         grep -q 'TOUCH_UI_SELF_TEST_PASS: the Composer card' "$CLOG"
         # The same card at an accessibility text size: it has to grow rather than clip, and the
         # editor has to keep its height. UIKit reads the category from this launch argument, so
         # this is the player's own setting, not a stub.
         ALOG="build/touch-controls-fixture/composer${MODE:+-mobile}-dynamic-type.log"
+        touch_phase="Composer accessibility text (${MODE:-default iPadOS})"; touch_log="$ALOG"
         fixture_launch "$ALOG" org.tolkara.tests.touch-controls \
             --composer-test $MODE -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL
         grep -q 'TOUCH_UI_SELF_TEST_PASS: the Composer card' "$ALOG"
@@ -178,6 +202,7 @@ fi
 # The Composer's own state machine, in a process with no guest, no microphone and no window.
 # It is a separate app because it has its own main, and it runs on every invocation: the rules
 # it covers (generations, exactly-once send, terminal outcomes) are what the card depends on.
+touch_phase="Composer state-machine setup"; touch_log=""
 COMPOSER=build/touch-controls-fixture/ChatComposerTests.app
 mkdir -p "$COMPOSER"
 for LANGUAGE in en de fr; do
@@ -213,6 +238,7 @@ fixture_refuse_if_running org.tolkara.tests.chat-composer || exit 1
 xcrun simctl uninstall "$SIM_ID" org.tolkara.tests.chat-composer 2> /dev/null || true
 fixture_step "install of $COMPOSER" xcrun simctl install "$SIM_ID" "$COMPOSER"
 COMPOSER_LOG="build/touch-controls-fixture/chat-composer.log"
+touch_phase="Composer state machine"; touch_log="$COMPOSER_LOG"
 fixture_launch "$COMPOSER_LOG" org.tolkara.tests.chat-composer
 grep -q 'CHAT_COMPOSER PASS:' "$COMPOSER_LOG"
 # Structured events, asserted from outside the process that printed them: every terminal
