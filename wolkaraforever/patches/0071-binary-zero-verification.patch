@@ -134,10 +134,9 @@ index 192550333c5a0ac064efd0cda9d3c6b96e372bd3..cc6eaa097489b99982c0a3f2f9181e4b
          }
          return try send(texts,phase:.preflight,now:now)
 diff --git a/tests/test_debug_arena_peer.py b/tests/test_debug_arena_peer.py
-index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf40319e0eacb6 100644
 --- a/tests/test_debug_arena_peer.py
 +++ b/tests/test_debug_arena_peer.py
-@@ -16,7 +16,7 @@ REGIONS = {0x200000:130*PAGE,0x1000000:PAGE}
+@@ -16,7 +16,7 @@
  LAST = 0x1000000
  
  def frame(text,checksum=True):
@@ -146,7 +145,29 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
      encoded = b''.join(bytes([125,v^32]) if v in b'$#}*' else bytes([v]) for v in b)
      return b'$'+encoded+b'#'+(f'{sum(encoded)%256:02x}' if checksum else '00').encode()
  
-@@ -69,6 +69,9 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -42,6 +42,7 @@
+         self.p = subprocess.Popen([str(ROOT/'build/probe_debug_arena')],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+         self.now = 0
+         self.step = .001
++        self.deliveries = 0
+         return self
+     def __exit__(self,*args):
+         self.p.stdin.close(); self.p.wait(timeout=3); assert self.p.returncode == 0
+@@ -51,6 +52,7 @@
+         result = json.loads(self.p.stdout.readline()); assert 'error' not in result,result
+         return result
+     def send(self,wire):
++        self.deliveries += 1
+         self.now += self.step
+         return self.call(data=base64.b64encode(wire).decode())
+
+@@ -64,11 +66,14 @@
+         else: terminal.append(event)
+     return commands,terminal,controls
+
+-def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
++def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001,measure_deliveries=False):
+     read_next={base:0 for base in REGIONS}; writes=[]; readback=[]; batches=[]
      state={'noack':False,'process_queries':0,'challenge_reads':0,'detach':False}
      def region(address): return next(base for base,size in REGIONS.items() if base<=address<base+size)
      def respond(text):
@@ -156,7 +177,7 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
          if text == 'qSupported': return 'PacketSize='+packet_size+';qXfer:features:read+'
          if text == 'QStartNoAckMode': return '' if mode == 'unsupported_no_ack' else 'OK'
          if text == 'QSetDetachOnError:1': return '' if mode == 'unsupported_detach_policy' else 'OK'
-@@ -87,24 +90,37 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -87,24 +92,37 @@
              permission = 'rwx' if mode=='unsafe_last' and address==LAST else 'rx'
              response = f'start:{address:x};size:{REGIONS[address]:x};permissions:{permission};'
              return response+'name:2f6170702f62696e617279;' if mode=='file_backed' else response
@@ -197,7 +218,7 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
              if mode=='short_read': response=response[:-2]
              return response
          if text.startswith('M'):
-@@ -123,7 +139,7 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -123,7 +141,7 @@
          while commands:
              # Acknowledged commands go one at a time; detaching goes alone.
              assert len(commands)==1 or (state['noack'] and 'D' not in commands),(mode,commands)
@@ -206,16 +227,16 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
              acked=not state['noack']
              responses=[respond(text) for text in commands]
              if commands==['QStartNoAckMode'] and responses==['OK']: state['noack']=True
-@@ -144,7 +160,7 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -144,7 +162,7 @@
              terminal+=finished
          assert len(terminal)==1,(mode,terminal)
          result=terminal[0]
 -        if mode in ('success','no_ack_checksums'):
-+        if mode in ('success','no_ack_checksums','binary'):
++        if mode in ('success','no_ack_checksums','binary','sustained'):
              assert result.get('success') is True and result['pid']==1234 and result['regions']==2
              pages=[base+n*PAGE for base,size in REGIONS.items() for n in range(size//PAGE)]
              assert state['detach'] and writes==pages and readback==pages
-@@ -157,8 +173,16 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -157,8 +175,16 @@
              assert preflight and 8<=max(preflight)<=32,preflight
          else:
              assert 'failure' in result and not result.get('success')
@@ -233,7 +254,19 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
              if mode in ('write_error','verify_corrupt','final_pid','final_challenge'):
                  assert writes and state['detach'] and result['detached'] is True
              if mode in ('unsupported_no_ack','unsupported_detach_policy','attach_error','ack_without_ack_mode'):
-@@ -173,9 +197,12 @@ def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
+@@ -166,21 +192,30 @@
+             if mode in ('detach_error','detach_trailing'):
+                 assert result['detached'] is False
+             if mode=='detach_trailing': assert result['failure']=='protocolFailure' and state['detach']
+-        if time_step==.25: assert 900 < driver.now < 1800,driver.now
+-        if mode=='total_deadline': assert driver.now>=1800 and result['failure']=='timedOut'
++        if mode=='sustained': assert 900 < driver.now < 1800,driver.now
++        if mode=='total_deadline':
++            assert driver.now-time_step < 1800 <= driver.now,driver.now
++            assert result['failure']=='timedOut' and result['detached'] is False
+         assert driver.call(tick=True)['events']==[]
+-        return result
++        return driver.deliveries if measure_deliveries else result
  
  def main():
      for mode in ['success','wrong_pid','wrong_uid','wrong_arch','duplicate_pid','wrong_challenge','unsafe_last','file_backed',
@@ -241,9 +274,23 @@ index 943037c805a767d72265e65e4b3c479e3c99a46f..bec42236b5ae23b593b20f1eb3cf4031
 +                 'nonzero_last','short_read','malformed_zero','long_read','write_error','verify_corrupt','final_pid','final_challenge','detach_error','detach_trailing',
                   'attach_error','unsupported_no_ack','unsupported_detach_policy','ack_without_ack_mode']:
          exchange(mode,fragment=mode=='success')
+-    exchange(packet_size='8000'); exchange(packet_size='100')
+-    # Simulated time: sustained valid work beyond the former deadline succeeds,
+-    # but the new absolute bound still terminates progress. No wall-clock wait.
+-    exchange(packet_size='100',time_step=.25)
+-    exchange(mode='total_deadline',packet_size='100',time_step=.5)
 +    for mode in ('binary','binary_short','binary_empty','binary_long','binary_nonzero','binary_escaped','binary_console'):
 +        exchange(mode,fragment=True)
 +    exchange('binary',packet_size='8000')
-     exchange(packet_size='8000'); exchange(packet_size='100')
-     # Simulated time: sustained valid work beyond the former deadline succeeds,
-     # but the new absolute bound still terminates progress. No wall-clock wait.
++    exchange(packet_size='8000')
++    deliveries = exchange(packet_size='100',measure_deliveries=True)
++    # Derive pace from the same successful exchange: batching changes the count
++    # of deliveries, not the elapsed-time limits. Each delivery stays below the
++    # individual command deadline, isolating the absolute deadline under progress.
++    sustained_step, deadline_step = 1350/deliveries, 2000/deliveries
++    assert 0 < sustained_step < deadline_step < 10,(deliveries,deadline_step)
++    exchange(mode='sustained',packet_size='100',time_step=sustained_step)
++    exchange(mode='total_deadline',packet_size='100',time_step=deadline_step)
+     assert exchange('no_ack_checksums').get('success') is True
+     for mode in ('checksum','nack','deadline','disconnect','cancel','coalesced','response_without_ack'):
+         with Driver() as d:
