@@ -31,12 +31,11 @@
 #
 # Applies to: runtime/NativeGuest.m, tests/test_native_memory.c
 # Upstream: candidate.
-
 diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
-index a306b44..07bd17c 100644
+index ea818c0038274ee1cbd7f33cde6dd14068ef8250..45f856006860f9ef987398d9d6af518c16733c0d 100644
 --- a/runtime/NativeGuest.m
 +++ b/runtime/NativeGuest.m
-@@ -1724,7 +1724,7 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
+@@ -2119,7 +2119,7 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
          LOG("[native] the arena reserved earlier (%zu bytes) is not used; given back\n",reserved_arena.size);
          nc_destroy(&reserved_arena);
      }
@@ -45,8 +44,8 @@ index a306b44..07bd17c 100644
      startup_begin(signed_backend?"mapping the signed page container":"preparing execution memory",0);
      if (signed_backend)
          arena_ready=signed_image_prepare(guest.base+total,error,sizeof error);
-@@ -1733,17 +1733,25 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
-         arena_ready=nc_create_managed(&guest.arena,total,TKPrepareLocalArena,NULL,&local_quarantine);
+@@ -2159,12 +2159,12 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
+     }
  #endif
      else if(take_reserved) {
 -        guest.arena=reserved_arena; reserved_arena=(NativeCodeMemory){0}; arena_ready=true;
@@ -60,8 +59,10 @@ index a306b44..07bd17c 100644
          if(!arena_ready) arena_ready=nc_create_managed(&guest.arena,total,prepare_externally,NULL,&external_quarantine);
      }
      else
-         arena_ready=nc_create(&guest.arena,total,publish,NULL);
-     if (!arena_ready) { LOG("[native] arena preparation failed errno=%d %s; guest entry blocked\n",errno,signed_backend?error:""); goto done; }
+@@ -2174,6 +2174,14 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
+     LOG("[native] arena protection %#x\n",hd_protection(guest.arena.executable));
+     // Whichever route prepared it: nothing attached, really executable.
+     if (external && !da_entry_allowed(&guest.arena,guest.log)) { LOG("[native] guest entry blocked\n"); goto done; }
 +    if (enabler_arena) {
 +        // An enabler's region is not zero-filled memory: preparing a page writes
 +        // into it (StikDebug stores one byte, 0x69, at the start of every page),
@@ -70,16 +71,16 @@ index a306b44..07bd17c 100644
 +        memset(guest.arena.writable,0,total);
 +        LOG("[native] enabler arena cleared for %zu bytes\n",total);
 +    }
-     // A protection change can be reported and not granted.
-     LOG("[native] arena protection %#x\n",hd_protection(guest.arena.executable));
-     // Whichever route prepared it: nothing attached, really executable.
+     guest.slide=(uintptr_t)guest.arena.executable-guest.base;
+     for (size_t k=0;k<process_slots;k++) {
+         GuestLinkSet *set=slot_set(k);
 diff --git a/tests/test_native_memory.c b/tests/test_native_memory.c
-index f784a20..b4e4004 100644
+index 64259bcbdd12be2581860d7d06552da59d83fbc7..4d276e16be5557934a0b997f81d76b605757035d 100644
 --- a/tests/test_native_memory.c
 +++ b/tests/test_native_memory.c
-@@ -101,6 +101,24 @@ int main(void) {
-     // Adopted, the region is ours: teardown unmaps it with the alias.
-     assert(!mapped(foreign) && !mapped(alias));
+@@ -115,6 +115,24 @@ int main(void) {
+     assert((uintptr_t)bounded.executable+bounded.size<=((uintptr_t)1<<36));
+     nc_destroy(&bounded);
  
 +    // An enabler's region is not zero-filled: preparing a page writes into it
 +    // (StikDebug stores one byte, 0x69, at the start of every page). Clearing it
@@ -102,7 +103,7 @@ index f784a20..b4e4004 100644
      unsigned old_calls=calls;
      assert(!nc_create_managed(&memory,page,uncertain_pages,&calls,&quarantine) && errno==EINVAL);
      assert(calls==old_calls); // No second helper attempt or allocation.
-@@ -120,5 +138,5 @@ int main(void) {
+@@ -135,5 +153,5 @@ int main(void) {
      assert(!nc_create_managed(&large,(size_t)NC_MAX_ARENA+page,accept_without_reading,NULL,&spare) && errno==EINVAL);
      assert(!large.executable && !large.writable);
      puts("PASS: native alias coherence, bounds, rejection cleanup, uncertain quarantine, write/retry denial (no generated code executed)");

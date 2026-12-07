@@ -13,10 +13,10 @@
 # Upstream: candidate (not submitted).
 #
 diff --git a/authorization/App/LocalAuthorization.m b/authorization/App/LocalAuthorization.m
-index 525f894..1a22cff 100644
+index 6a00851a8196edecc99f1076ab80bd257c196ab7..bf86c6c2f893bd1029b8773fd3b335f2a7acc82d 100644
 --- a/authorization/App/LocalAuthorization.m
 +++ b/authorization/App/LocalAuthorization.m
-@@ -7,6 +7,7 @@
+@@ -8,6 +8,7 @@
  #import "AuthorizationBlockedState.h"
  #include "Control/ArenaControl.h"
  #import <NetworkExtension/NetworkExtension.h>
@@ -24,7 +24,7 @@ index 525f894..1a22cff 100644
  #import <QuartzCore/QuartzCore.h>
  #include <arpa/inet.h>
  #include <errno.h>
-@@ -35,8 +36,46 @@ @interface TKLocalAuthorization ()
+@@ -36,8 +37,46 @@ static void announceArena(NSNotificationName name, NSDictionary *info) {
  @property(nonatomic,readwrite,copy) NSString *localSessionBlockedState;
  @property(nonatomic,strong) TKLocalServiceRetry *serviceRetry;
  @property(nonatomic) NSUInteger serviceGeneration;
@@ -71,7 +71,7 @@ index 525f894..1a22cff 100644
  static void TKWaitForRoute(NETunnelProviderManager *manager,CFTimeInterval deadline,void (^completion)(BOOL)) {
      if(manager.connection.status==NEVPNStatusConnected) {completion(YES);return;}
      if(CACurrentMediaTime()>=deadline) {completion(NO);return;}
-@@ -78,6 +117,11 @@ - (void)startAndProbeLocalRoute:(NSUInteger)mode completion:(void (^)(NSString *
+@@ -79,6 +118,11 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
                  completion([NSString stringWithFormat:@"Route did not connect (status %ld). %@",(long)self.manager.connection.status,startResult]);return;
              }
              __weak TKLocalAuthorization *weakSelf=self;
@@ -81,9 +81,9 @@ index 525f894..1a22cff 100644
 +                fprintf(stderr,"[local-launch] %s\n",path.UTF8String);
 +            });
              __block __weak TKLocalServiceRetry *weakRetry;
-             // The most recent attempt's cause, so a refusal names the step that
-             // failed rather than only the report text.
-@@ -101,6 +145,8 @@ - (void)startAndProbeLocalRoute:(NSUInteger)mode completion:(void (^)(NSString *
+             // Resolve once per setup, not once per retry: a 30 s Bonjour browse
+             // must not become the cadence of the bounded TCP retry loop.
+@@ -107,6 +151,8 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
                          NSString *helper=valid?state[@"helperProbe"]:nil;
                          if([helper isKindOfClass:NSString.class] && helper.length<=1024)report=[report stringByAppendingFormat:@" Helper: %@",helper];
                          if(valid) report=[report stringByAppendingFormat:@" Route status: running=%d, reflected=%llu, dropped=%llu.",[state[@"routeRunning"] boolValue],[state[@"reflectedPackets"] unsignedLongLongValue],[state[@"droppedPackets"] unsignedLongLongValue]];

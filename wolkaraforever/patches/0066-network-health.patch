@@ -5,12 +5,13 @@
 # Applies after: 0065-audio-answer-the-hal-from-a-model.patch
 # Applies to: runtime/NativeGuest.h, runtime/NativeGuest.m
 # Upstream: product-layer diagnostic; off by default.
-
+diff --git a/runtime/NativeGuest.h b/runtime/NativeGuest.h
+index ed411e09dc97d8e2960b4b543cda7cd6645f52d9..fb28380708e9eeb206efb308155ab3dd2bb6cabc 100644
 --- a/runtime/NativeGuest.h
 +++ b/runtime/NativeGuest.h
-@@ -16,6 +16,9 @@
- // compatibility runtime started from a profile. Copied; at most 64 of 4096
- // bytes. Call before ng_initialize; default: none.
+@@ -18,6 +18,9 @@ NGStartupStep ng_startup_step(void);
+ // Profile identity for restricted, opt-in runtime experiments.
+ void ng_set_profile_identifier(const char *identifier);
  void ng_set_arguments(const char *const *arguments, size_t count);
 +// Enable bounded anonymous TCP health counters for this launch. The host consumes its
 +// one-launch preference before this call; default: disabled.
@@ -18,26 +19,29 @@
  // Host-only cleanup before a guest exits; never reads application memory.
  // Install before guest entry. A nonzero exit remains an error exit.
  typedef void (*NGExitObserver)(int code, void *context);
+diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
+index 72f3d6f1742eb5bec96224fb406d4d1033b8ce15..47c5607f8f867b2cf9f85262a7169bb425ad6999 100644
 --- a/runtime/NativeGuest.m
 +++ b/runtime/NativeGuest.m
-@@ -22,6 +22,7 @@
- #include "GuestWait.h"
+@@ -28,6 +28,7 @@ static NativeCodeMemory local_quarantine;
  #include "GuestWaitTrace.h"
+ #include "ProcessEnd.h"
  #include "SignedImage.h"
 +#include "NetworkHealth.h"
  #include <dlfcn.h>
+ #include <execinfo.h>
  #include <mach-o/loader.h>
- #import <objc/objc-exception.h>
-@@ -385,6 +386,8 @@
+@@ -468,6 +469,9 @@ void ng_set_arguments(const char *const *arguments, size_t count) {
          launch_arguments[launch_argument_count++]=strdup(arguments[i]);
      }
  }
-+static bool network_health;
-+void ng_set_network_health(bool enabled) { network_health=enabled; }
++// Hooks can outlive ng_initialize on a process-slot worker.
++static atomic_bool network_health;
++void ng_set_network_health(bool enabled) { atomic_store(&network_health,enabled); }
  // Libraries a profile names beside the executable's own list; see ng_set_libraries.
  static char *launch_root, *launch_libraries[GL_MAX_LIBRARIES];
  static size_t launch_library_count;
-@@ -734,6 +737,7 @@
+@@ -901,6 +905,7 @@ static bool case_insensitive_files;
  static DIR *guest_opendir(const char *);
  static struct dirent *guest_readdir(DIR *);
  static int guest_socket(int, int, int);
@@ -45,52 +49,52 @@
  static int guest_connect(int, const struct sockaddr *, socklen_t);
  static int guest_getsockopt(int, int, int, void *, socklen_t *);
  static int guest_setsockopt(int, int, int, const void *, socklen_t);
-@@ -825,8 +829,10 @@
+@@ -1057,8 +1062,10 @@ static void *hook(const char *name) {
          HOOK("realpath",guest_realpath); HOOK("realpath$DARWIN_EXTSN",guest_realpath_extsn);
          if (trace_guest) HOOK("readdir",guest_readdir);
      }
-+    if (trace_guest || network_health) HOOK("socket",guest_socket);
-+    if (network_health) HOOK("close",guest_close);
++    if (trace_guest || atomic_load(&network_health)) HOOK("socket",guest_socket);
++    if (atomic_load(&network_health)) HOOK("close",guest_close);
      if (trace_guest) { HOOK("mkdir",guest_mkdir); HOOK("getenv",guest_getenv);
 -        HOOK("socket",guest_socket); HOOK("connect",guest_connect);
 +        HOOK("connect",guest_connect);
          HOOK("getsockopt",guest_getsockopt); HOOK("setsockopt",guest_setsockopt);
          HOOK("shutdown",guest_shutdown); HOOK("poll",guest_poll);
          HOOK("sendto",guest_sendto); HOOK("recvfrom",guest_recvfrom);
-@@ -1194,7 +1200,7 @@
+@@ -1478,7 +1485,7 @@ static unsigned trace_tid(void);
  // Sockets, under --trace-guest: who the guest tries to talk to (a Galaxy
  // client's local socket, an HTTPS endpoint) says what a failed sign-in needed.
  static int guest_socket(int domain, int type, int protocol) {
 -    int fd=socket(domain,type,protocol);
-+    int fd=network_health ? nh_socket(domain,type,protocol) : socket(domain,type,protocol);
++    int fd=atomic_load(&network_health) ? nh_socket(domain,type,protocol) : socket(domain,type,protocol);
      int code=errno;
      if (trace_guest) {
          const char *family=domain==AF_UNIX?"AF_UNIX":domain==AF_INET?"AF_INET":domain==AF_INET6?"AF_INET6":"?";
-@@ -1202,6 +1208,7 @@
+@@ -1486,6 +1493,7 @@ static int guest_socket(int domain, int type, int protocol) {
      }
      return fd;
  }
-+static int guest_close(int fd) { return network_health ? nh_close(fd) : close(fd); }
++static int guest_close(int fd) { return atomic_load(&network_health) ? nh_close(fd) : close(fd); }
  static int guest_connect(int fd, const struct sockaddr *address, socklen_t size) {
      int result=connect(fd,address,size);
      int code=errno;
-@@ -1807,6 +1814,10 @@
+@@ -2292,6 +2300,10 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
      }
      trace_guest=[NSProcessInfo.processInfo.arguments containsObject:@"--trace-guest"];
      if (trace_guest) LOG("[native] tracing failed file access, created directories, getenv, sockets and the calls dlsym hands out (--trace-guest)\n");
-+    if (network_health) {
++    if (atomic_load(&network_health)) {
 +        nh_start(log,15*60);
 +        LOG("[native] network health: anonymous TCP counters, max 900 seconds\n");
 +    }
      if (trace_guest) {
          struct sigaction crash_registers={0};
          crash_registers.sa_sigaction=guest_crash_registers;
-@@ -2046,6 +2057,8 @@
+@@ -2621,6 +2633,8 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
      }
  done:
      LOG("[native] result %s=%s\n",full_startup?"startup_return":"first_initializer",ok?"PASS":"FAIL");
 +    nh_stop();
-+    network_health=false;
++    atomic_store(&network_health,false);
      // Retain live mappings and library handles: initializer-created pointers and
      // worker threads may outlive this call. Only one guest per app process.
      host_debugger_guest_complete(ok);
