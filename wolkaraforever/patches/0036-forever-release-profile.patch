@@ -17,31 +17,13 @@
 # Upstream: candidate.
 #
 diff --git a/profiles/wow-forever/README.md b/profiles/wow-forever/README.md
-index 7191afb..589e8ed 100644
+index d1b3127..8032703 100644
 --- a/profiles/wow-forever/README.md
 +++ b/profiles/wow-forever/README.md
-@@ -1,6 +1,6 @@
--# World of Warcraft Forever (Classic beta)
-+# World of Warcraft Forever
- 
--The macOS arm64 Classic beta client (1.60.1) from `_classic_beta_`. See
-+The macOS arm64 client (1.60.1) from `_forever_`. See
- [COMPATIBILITY.md](../../COMPATIBILITY.md) for what works.
- 
- It also logs in and plays on an iPhone (experimental); see
-@@ -12,7 +12,7 @@ account. Nothing from the game is included here.
- In `local.env`:
- 
- ```
--GUEST_EXE="/Applications/World of Warcraft/_classic_beta_/World of Warcraft Beta.app/Contents/MacOS/World of Warcraft"
-+GUEST_EXE="/Applications/World of Warcraft/_forever_/World of Warcraft.app/Contents/MacOS/World of Warcraft"
- ```
- 
- Build, install and set up your execution mode as described in
-@@ -22,15 +22,17 @@ Build, install and set up your execution mode as described in
+@@ -24,11 +24,13 @@ Build, install and set up your execution mode as described in
  python3 profiles/wow-forever/install.py
  ```
- 
+
 -The script copies the client and the `Data` folder unchanged (tens of
 +The script copies the client and the `Data` store unchanged (tens of
  gigabytes, so use a cable) and verifies the executable's hash before and after.
@@ -49,54 +31,77 @@ index 7191afb..589e8ed 100644
 -credentials or add-ons. Pass `--source` if the game is installed elsewhere, and
 -`--skip-data` to refresh the client without copying `Data` again.
 +It copies the store this product uses and this product's own index folder, so a
-+beta's index folder left in the same installation is not copied. It copies only
++beta's index folder left in the same installation is not copied. It refuses an incomplete Battle.net update. It copies only
 +your region and language settings, not account settings, saved credentials or
 +add-ons. Pass `--source` if the game is installed elsewhere, and `--skip-data` to
 +refresh the client without copying `Data` again.
- 
+
  **Start the game once on the Mac first.** The client needs the region and
  languages it saves the first time Battle.net starts it (`portal`, `textLocale`
--and `audioLocale` in `_classic_beta_/WTF/Config.wtf`). A copy that never started on the
-+and `audioLocale` in `_forever_/WTF/Config.wtf`). A copy that never started on the
- Mac has none, and on the device the game then asks for a region in a window the
- AppKit adapter cannot show yet, so it quits within a second. Before you copy:
- in Battle.net choose the game and your region, click Play, wait for the
+@@ -43,26 +45,8 @@ device stay. To change region or language later, start the game once on the
+ Mac again and run the script with `--skip-data` (in Tolkara Management:
+ Library, then **Copy Again**). Tolkara Management checks this on its Game step.
+
+-## Without a Mac (experimental)
+-
+-The whole route, with the sideloaded build and JIT, is in
+-[docs/NO_MAC.md](../../docs/NO_MAC.md). The download itself:
+-
+-In the launcher, **+** offers **Download World of Warcraft Forever…** while
+-the game is not in Tolkara's folder. After the notice about online games you
+-choose your region and language, and Tolkara fetches the game's application
+-(about 200 MB) from Blizzard's content servers, which need no account. It
+-writes the region and languages itself, so nothing has to be started on a
+-Mac. The game then downloads its data when it first starts and shows its
+-progress; World of Warcraft's data is tens of gigabytes, so use Wi-Fi and
+-keep Tolkara open. A download that was stopped continues where it left off.
+-
+-Tested so far: the fetched application is byte for byte the one Battle.net
+-installs on a Mac (build 1.60.1.70938, Europe, enUS, 2026-11-15), and a copy
+-with no data reached the login screen on an iPad Pro M5 after the game
+-fetched its own. Not yet tried: a start from files the launcher fetched and
+-wrote itself, logging in from such a copy, and any region or language but
+-those.
++WolkaraForever provides its own install, verify, and repair experience in the
++WoW Forever launcher. The generic Tolkara library downloader is not used.
+
+ Open Tolkara, choose an execution mode if it asks, tap World of Warcraft Forever
+ in the library (it appears once the files are copied), and log in inside the
 diff --git a/profiles/wow-forever/install.py b/profiles/wow-forever/install.py
-index e14a2a5..c052b9b 100644
+index 3bf2a35..7b99f2f 100644
 --- a/profiles/wow-forever/install.py
 +++ b/profiles/wow-forever/install.py
-@@ -1,5 +1,5 @@
- #!/usr/bin/env python3
--"""Copy your own installed WoW Forever (Classic beta) files into the Tolkara app's Documents.
-+"""Copy your own installed WoW Forever files into the Tolkara app's Documents.
- 
- The executable and bundle resources are copied unchanged. Of the settings, only
- the region and languages the game saved on this Mac are copied, never account
-@@ -16,6 +16,15 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+@@ -17,6 +17,16 @@ import build_info
  import first_run
  import localenv
  BUNDLE_ID=localenv.bundle_id()
 +# Battle.net's flavor directory for the released client, and the bundle it
 +# starts. While the game was in beta these were `_classic_beta_` and
 +# `World of Warcraft Beta.app`.
++PRODUCT='wowf'
 +EDITION=Path('_forever_')
 +CONTENTS=EDITION/'World of Warcraft.app/Contents'
 +EXECUTABLE=CONTENTS/'MacOS/World of Warcraft'
 +# The store every product in one installation shares, plus the product's own
 +# index folder, which `.flavor.info` names.
 +SHARED_DATA=('data','indices','config','ecache')
- 
- 
+
+
  def sha256(path):
-@@ -25,6 +34,22 @@ def sha256(path):
+@@ -26,45 +36,68 @@ def sha256(path):
      return digest.hexdigest()
- 
- 
+
+
 +def flavor(source):
 +    """The product flavor this installation is, e.g. 'wowf', or None."""
-+    try: lines=[line.strip() for line in (source/EDITION/'.flavor.info').read_text().splitlines() if line.strip()]
++    try: return build_info.product((source/EDITION/'.flavor.info').read_text(errors='replace'))
 +    except OSError: return None
-+    return lines[-1] if len(lines)>1 else None
++
++
++def finished_install_problem(source):
++    if flavor(source) != PRODUCT:
++        return 'Expected the released WoW Forever Battle.net product (wowf). ' + build_info.UPDATE
++    return build_info.check(source, EDITION, CONTENTS/'Info.plist')
 +
 +
 +def data_folders(source):
@@ -104,29 +109,38 @@ index e14a2a5..c052b9b 100644
 +    folder. Another product's index folder (a beta left behind, say) is not
 +    copied: the app's store belongs to the build that is being installed."""
 +    data=source/'Data'; own=flavor(source)
-+    wanted=list(SHARED_DATA)+([own] if own else [])
++    wanted=list(SHARED_DATA)+([PRODUCT] if own == PRODUCT else [])
 +    return [data/name for name in wanted if (data/name).is_dir()]
 +
 +
  def main():
      parser=argparse.ArgumentParser(description=__doc__)
      parser.add_argument('--device',default=localenv.load().get('DEVICE'),help='iPad UDID (default: DEVICE in local.env)')
-@@ -35,30 +60,33 @@ def main():
+     parser.add_argument('--source',type=Path,default=Path('/Applications/World of Warcraft'))
+     parser.add_argument('--skip-data',action='store_true')
+-    parser.add_argument('--skip-version-check',action='store_true',help='copy even when Battle.net has not finished an update')
+     args=parser.parse_args()
+     if not args.device: parser.error('set DEVICE in local.env or pass --device')
      os.chdir(localenv.ROOT)
      os.environ.setdefault('DEVELOPER_DIR','/Applications/Xcode.app/Contents/Developer')
      source=args.source.resolve(); stage=Path('build/game-data/World of Warcraft')
--    app=Path('_classic_beta_/World of Warcraft Beta.app/Contents')
+-    app=Path('_forever_/World of Warcraft.app/Contents')
 -    executable=app/'MacOS/World of Warcraft'
--    if not (source/executable).is_file(): parser.error('original Classic beta executable not found')
+-    if not (source/executable).is_file(): parser.error('original WoW Forever executable not found')
 +    if not (source/EXECUTABLE).is_file(): parser.error('original Forever executable not found')
      if not args.skip_data and not (source/'Data').is_dir(): parser.error('game Data directory not found')
+     # An executable and a .build.info that disagree (an update under way) make a
+     # copy the client cannot start from: stop before anything reaches the device.
+-    incomplete=None if args.skip_version_check else build_info.check(source,'_forever_',app/'Info.plist')
++    incomplete=finished_install_problem(source)
+     if incomplete: sys.exit(incomplete)
      # Region and languages saved by the game's first start on this Mac, merged
      # into the device's own settings (first_run.py); stops here when there are none.
      first_run.stage(source,stage,'World of Warcraft',Path(__file__).parent,args.device,BUNDLE_ID)
 -    (stage/app/'MacOS').mkdir(parents=True,exist_ok=True)
 +    (stage/EXECUTABLE).parent.mkdir(parents=True,exist_ok=True)
      for name in ['.build.info','.flavor.info']:
--        for parent in [Path('.'),Path('_classic_beta_')]:
+-        for parent in [Path('.'),Path('_forever_')]:
 +        for parent in [Path('.'),EDITION]:
              item=source/parent/name
              if item.is_file():
@@ -147,11 +161,11 @@ index e14a2a5..c052b9b 100644
 +    shutil.copy2(source/EXECUTABLE,stage/EXECUTABLE)
 +    if sha256(stage/EXECUTABLE)!=before or sha256(source/EXECUTABLE)!=before:
          raise RuntimeError('original executable changed while staging')
--    # Files beside the executable, unchanged: the Classic beta keeps its ICU
+-    # Files beside the executable, unchanged: WoW Forever keeps its ICU
 -    # data there (icudt78l.dat) and reports an error at every start without it.
 -    for item in sorted((source/executable).parent.iterdir()):
 -        if item.is_file() and item.name!=executable.name: shutil.copy2(item,stage/executable.parent/item.name)
--    for name in ['Logs','WTF','Cache']: (stage/'_classic_beta_'/name).mkdir(exist_ok=True)
+-    for name in ['Logs','WTF','Cache']: (stage/'_forever_'/name).mkdir(exist_ok=True)
 +    # Files beside the executable, unchanged: the client keeps its ICU data there
 +    # (icudt78l.dat) and reports an error at every start without it.
 +    for item in sorted((source/EXECUTABLE).parent.iterdir()):
@@ -160,8 +174,16 @@ index e14a2a5..c052b9b 100644
      def transfer(path,destination):
          subprocess.run(['xcrun','devicectl','device','copy','to','--device',args.device,
              '--domain-type','appDataContainer','--domain-identifier',BUNDLE_ID,
-@@ -66,7 +94,9 @@ def main():
-     transfer(stage,'Documents/World of Warcraft')
+@@ -72,12 +105,14 @@ def main():
+     # Only this game's folder and the install's own files: the stage is shared
+     # with the other World of Warcraft profile, whose older staged executable
+     # would otherwise go to the device beside a newer .build.info.
+-    for item in sorted(stage.iterdir()):
+-        if item.is_file(): transfer(item,'Documents/World of Warcraft/'+item.name)
+-    transfer(stage/'_forever_','Documents/World of Warcraft/_forever_')
++    for name in ['.build.info','.flavor.info']:
++        if (source/name).is_file(): transfer(stage/name,'Documents/World of Warcraft/'+name)
++    transfer(stage/EDITION,'Documents/World of Warcraft/'+EDITION.name)
      nibs=Path('build/guest-module/Nibs')
      if nibs.is_dir(): transfer(nibs,'Documents/GuestCompatibility/Nibs')
 -    if not args.skip_data: transfer(source/'Data','Documents/World of Warcraft/Data')
@@ -170,40 +192,73 @@ index e14a2a5..c052b9b 100644
 +            transfer(folder,'Documents/World of Warcraft/Data/'+folder.name)
      print('Original executable SHA-256:',before)
      print('Copied bundle resources'+(' and game Data' if not args.skip_data else '')+' into the iPad app container.')
- 
+
 diff --git a/profiles/wow-forever/profile.json b/profiles/wow-forever/profile.json
-index 183ff03..a83b895 100644
+index 3362550..021ac8e 100644
 --- a/profiles/wow-forever/profile.json
 +++ b/profiles/wow-forever/profile.json
-@@ -1,9 +1,9 @@
- {
-   "id": "wow-forever",
-   "name": "World of Warcraft Forever",
--  "workingDirectory": "World of Warcraft/_classic_beta_",
--  "executable": "World of Warcraft Beta.app/Contents/MacOS/World of Warcraft",
--  "tested": "Classic beta 1.60.1, macOS arm64 client, iPad Pro M5; iPhone 16 Pro Max (experimental)",
-+  "workingDirectory": "World of Warcraft/_forever_",
-+  "executable": "World of Warcraft.app/Contents/MacOS/World of Warcraft",
-+  "tested": "Forever 1.60.1, macOS arm64 client, iPad Pro M5; iPhone 16 Pro Max (experimental)",
+@@ -4,9 +4,6 @@
+   "workingDirectory": "World of Warcraft/_forever_",
+   "executable": "World of Warcraft.app/Contents/MacOS/World of Warcraft",
+   "tested": "Release 1.60.1, macOS arm64 client (earlier: Classic beta 1.60.1 on iPad Pro M5 and iPhone 16 Pro Max)",
+-  "environment": {
+-    "TOLKARA_TOUCH_MODE": "camera"
+-  },
    "notes": "Copy your own installed 'World of Warcraft' folder into the app's Documents. Log in inside the game. See profiles/README.md.",
    "setup": {
      "source": "/Applications/World of Warcraft",
-@@ -15,15 +15,15 @@
-       "path": "/Applications/Battle.net.app",
-       "steps": [
-         "Install the Battle.net app on this Mac and sign in with your Blizzard account.",
--        "In Battle.net, install World of Warcraft Forever (the Classic beta) for Mac in its usual place, the Applications folder.",
-+        "In Battle.net, install World of Warcraft Forever for Mac in its usual place, the Applications folder.",
-         "Start the game once on this Mac and log in, so that it saves your region. Then quit the game and Battle.net."
+@@ -83,54 +80,5 @@
+         }
        ]
-     },
-     "firstRun": {
--      "settings": "_classic_beta_/WTF/Config.wtf",
-+      "settings": "_forever_/WTF/Config.wtf",
-       "keys": ["portal", "textLocale", "audioLocale"],
-       "steps": [
--        "Open **Battle.net** on this Mac and select World of Warcraft. Choose **World of Warcraft Forever** (the Classic beta) and the region your account plays in.",
-+        "Open **Battle.net** on this Mac and select World of Warcraft. Choose **World of Warcraft Forever** and the region your account plays in.",
-         "For a language other than the default, set it in Battle.net's Settings, under Game Settings, before you play.",
-         "Click **Play** and wait for the character list. You don't need to enter the world.",
-         "Quit the game. It saves your region and language as it closes."
+     }
+-  },
+-  "download": {
+-    "service": "blizzard",
+-    "product": "wowf",
+-    "regions": [
+-      {
+-        "id": "us",
+-        "name": "Americas and Oceania",
+-        "portal": "US"
+-      },
+-      {
+-        "id": "eu",
+-        "name": "Europe",
+-        "portal": "EU"
+-      },
+-      {
+-        "id": "kr",
+-        "name": "Korea",
+-        "portal": "KR"
+-      },
+-      {
+-        "id": "tw",
+-        "name": "Taiwan",
+-        "portal": "TW"
+-      }
+-    ],
+-    "locales": [
+-      "enUS",
+-      "deDE",
+-      "esES",
+-      "esMX",
+-      "frFR",
+-      "koKR",
+-      "ptBR",
+-      "ruRU",
+-      "zhTW"
+-    ],
+-    "tags": [
+-      "OSX",
+-      "arm64"
+-    ],
+-    "folder": "World of Warcraft.app",
+-    "root": "World of Warcraft",
+-    "settings": {
+-      "file": "WTF/Config.wtf",
+-      "region": "portal",
+-      "text": "textLocale",
+-      "audio": "audioLocale"
+-    }
+   }
+ }
