@@ -22,8 +22,6 @@
 # Applies to: translation/AppKit/AppKit.m
 # Upstream: candidate (not submitted).
 #
-diff --git a/translation/AppKit/AppKit.m b/translation/AppKit/AppKit.m
-index 168bb71..9c3ef9a 100644
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
 @@ -4,6 +4,9 @@
@@ -36,23 +34,30 @@ index 168bb71..9c3ef9a 100644
  #import "AKPerformanceOverlay.h"
  #import <GameController/GameController.h>
  #import <objc/message.h>
-@@ -717,7 +720,14 @@ static BOOL AKIsRight(UIEvent *ev) { return (ev.buttonMask & UIEventButtonMaskSe
- @interface AKHostViewController : UIViewController
+@@ -1028,16 +1031,13 @@
+ @property (nonatomic, readonly) AKHostView *host;
  @end
  @implementation AKHostViewController
--- (void)loadView { self.view = [[AKHostView alloc] initWithFrame:UIScreen.mainScreen.bounds]; self.view.backgroundColor = UIColor.blackColor; }
-+- (void)loadView {
+-// The game's view sits in a container that also holds the on-screen controls,
+-// so that their side columns can take screen space from the game.
+ - (void)loadView {
+-    AKHostContainerView *container = [[AKHostContainerView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+-    container.backgroundColor = UIColor.blackColor;
+-    _host = [[AKHostView alloc] initWithFrame:container.bounds];
+-    _host.backgroundColor = UIColor.blackColor;
+-    container.host = _host;
+-    [container addSubview:_host];
+-    self.view = container;
 +    self.view = [[AKHostView alloc] initWithFrame:UIScreen.mainScreen.bounds];
 +    self.view.backgroundColor = UIColor.blackColor;
 +    // What the guest actually derives its surface from. NSScreen's answer alone
 +    // changes nothing: the drawable follows this view. One pixel per point, so the
 +    // guest draws 1366x1024 and UIKit stretches it to the 2732x2048 panel.
 +    self.view.contentScaleFactor = AKGuestBackingScale();
-+}
+ }
  - (BOOL)prefersStatusBarHidden { return YES; }
  // Ask UIKit to require a deliberate repeat of edge gestures while gaming.
- // This is an immersive preference, not a device-wide kiosk lock.
-@@ -1109,10 +1119,20 @@ static void logLayer(CALayer *layer,unsigned depth) {
+@@ -1569,10 +1569,20 @@
          }
          NSTimeInterval left = date ? date.timeIntervalSinceNow : 0;
          if (pumped && left <= 0) return nil;

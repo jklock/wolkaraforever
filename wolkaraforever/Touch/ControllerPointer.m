@@ -19,7 +19,7 @@ void AKControllerPointerUpdate(AKControllerPointer *pointer, unsigned fingers, d
                                double time, AKTrackpadEmit emit, void *context) {
     if (!pointer || !emit) return;
     AKControllerPointerSink sink = { emit, context };
-    AKTrackpadUpdate(&pointer->pad, fingers, x, y, time, AKControllerPointerMotionOnly, &sink);
+    AKWolkaraTrackpadUpdate(&pointer->pad, fingers, x, y, time, AKControllerPointerMotionOnly, &sink);
 }
 
 void AKControllerPointerClick(AKControllerPointer *pointer, bool pressed, AKTrackpadEmit emit,

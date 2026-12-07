@@ -32,21 +32,40 @@
  #import "TouchGamepadLayout.h"
  #import "InterfaceMode.h"
 +#import "TouchAreas.h"
--
-+
+
  // The guest screen's pixels per point, defined in Screens.m.
  CGFloat AKGuestBackingScale(void);
-@@ -283,7 +284,7 @@
+@@ -324,28 +325,7 @@
      return AKHeldFlags(held);
  }
+
+-static BOOL AKWindowInputDiagnostics(void) {
+-    static BOOL enabled; static dispatch_once_t once;
+-    dispatch_once(&once, ^{ enabled=[NSProcessInfo.processInfo.arguments containsObject:@"--window-input-diagnostics"]; });
+-    return enabled;
+-}
+-@interface AKGuestUIWindow : UIWindow
+-@end
+-@implementation AKGuestUIWindow
+-- (void)sendEvent:(UIEvent *)event {
+-    static unsigned reports;
+-    if(AKWindowInputDiagnostics() && reports++<24)
+-        AKLog(@"UIKit event type=%ld touches=%lu key=%d hidden=%d level=%g",(long)event.type,(unsigned long)event.allTouches.count,self.keyWindow,self.hidden,self.windowLevel);
+-    [super sendEvent:event];
+-}
+-@end
 -
-+
+-@class AKHostView;
+-@interface AKHostContainerView : UIView
+-@property (nonatomic, weak) AKHostView *host;
+-@end
+-
 -@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate>
 +@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate, AKTouchKeySink, UIGestureRecognizerDelegate>
  @property (nonatomic, weak) NSWindow *nsWindow;
  - (BOOL)ak_needsTrackingEvents;
  @end
-@@ -319,6 +320,10 @@
+@@ -382,6 +362,10 @@
      BOOL _directMulti;
      CGFloat _pinchScale, _pinchCarry;
      UIPinchGestureRecognizer *_pinch;
@@ -57,7 +76,7 @@
  }
  - (BOOL)ak_needsTrackingEvents { return _touchControls.configuring || _touchControls.keyboardVisible || _pressedLeft || _pressedRight || _pressedMiddle; }
  - (instancetype)initWithFrame:(CGRect)f {
-@@ -331,6 +336,13 @@
+@@ -394,6 +378,13 @@
              _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(directPinch:)];
              _pinch.cancelsTouchesInView = NO; _pinch.delaysTouchesEnded = NO;
              [self addGestureRecognizer:_pinch];
@@ -71,9 +90,7 @@
          } else {
              self.multipleTouchEnabled = NO;
          }
-@@ -396,11 +408,18 @@
- - (void)layoutSubviews {
-     [super layoutSubviews];
+@@ -599,9 +590,16 @@
      [self.nsWindow ak_hostBoundsChanged:self.bounds];
      // The dim layer covers the surface it was made for, at the surface's current size.
      [_batterySaver layoutDimView];
@@ -90,13 +107,10 @@
          _touchViewportSize = self.bounds.size;
          _last.x = MAX(0, MIN(self.bounds.size.width - 1, _last.x));
          _last.y = MAX(0, MIN(self.bounds.size.height - 1, _last.y));
-@@ -509,9 +528,51 @@
-     NSEvent *event = [NSEvent new];
-     event.type = pressed ? NSEventTypeKeyDown : NSEventTypeKeyUp;
-     event.window = self.nsWindow; event.keyCode = code; event.modifierFlags = 0;
-+    event.characters = characters; event.charactersIgnoringModifiers = characters;
-+    event.timestamp = NSProcessInfo.processInfo.systemUptime;
-+    [NSApp postEvent:event atStart:NO];
+@@ -778,6 +776,48 @@
+     event.characters = characters; event.charactersIgnoringModifiers = characters;
+     event.timestamp = NSProcessInfo.processInfo.systemUptime;
+     [NSApp postEvent:event atStart:NO];
 +}
 +// One key with modifiers, pressed or released - a TouchPlay button's CTRL-ALT-SHIFT key. Each modifier
 +// the key needs and is not already held goes down first, as its own key (a flags-changed event with its
@@ -118,7 +132,7 @@
 +    NSEvent *event = [NSEvent new];
 +    event.type = pressed ? NSEventTypeKeyDown : NSEventTypeKeyUp;
 +    event.window = self.nsWindow; event.keyCode = code; event.modifierFlags = _mods;
-     event.characters = characters; event.charactersIgnoringModifiers = characters;
++    event.characters = characters; event.charactersIgnoringModifiers = characters;
 +    event.timestamp = NSProcessInfo.processInfo.systemUptime;
 +    [NSApp postEvent:event atStart:NO];
 +    while (count > 0) {
@@ -131,8 +145,8 @@
 +    NSEvent *event = [NSEvent new];
 +    event.type = NSEventTypeFlagsChanged; event.window = self.nsWindow;
 +    event.keyCode = AKKeyCode(usage); event.modifierFlags = _mods;
-     event.timestamp = NSProcessInfo.processInfo.systemUptime;
-     [NSApp postEvent:event atStart:NO];
++    event.timestamp = NSProcessInfo.processInfo.systemUptime;
++    [NSApp postEvent:event atStart:NO];
 +}
 +// The pinch (two fingers zoom the camera) never takes a finger that is on a TouchPlay button: a spell
 +// and a walk are two fingers, not a pinch.
@@ -142,9 +156,7 @@
  }
  - (BOOL)usesRelativeMouse { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
  - (void)captureChanged:(NSNotification *)notification {
-@@ -741,8 +802,10 @@
- }
- - (BOOL)directGestureActive { return _directTouch != nil || _directMulti; }
+@@ -1059,6 +1099,8 @@
  - (void)touchesBegan:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
      if ([self ak_consumeBatterySaverInput:@"touch"]) return;
      [_batterySaver setHeld:YES reason:@"touch"];
@@ -153,7 +165,7 @@
      if ([self handleTrackpadTouches:t event:ev]) return;
      BOOL r = AKIsRight(ev);
      if (!r && AKMobileInterface() && AKIsFinger(t) && ![self usesRelativeMouse]) {
-@@ -766,6 +829,7 @@
+@@ -1091,6 +1133,7 @@
      [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];
  }
  - (void)touchesMoved:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
@@ -161,7 +173,7 @@
      if ([self handleTrackpadTouches:t event:ev]) return;
      if([self usesRelativeMouse])return;
      if ([self directGestureActive]) {
-@@ -789,13 +853,14 @@
+@@ -1114,13 +1157,14 @@
  // The direct gesture is over once no finger of it is left on this view.
  - (void)finishDirectGestureIfIdle:(NSSet<UITouch *> *)lifted event:(UIEvent *)ev {
      for (UITouch *touch in ev.allTouches) {
@@ -177,8 +189,7 @@
      if ([self handleTrackpadTouches:t event:ev]) return;
      if ([self directGestureActive]) {
          if (!_directMulti && [t containsObject:_directTouch]) {
-@@ -820,7 +885,8 @@
-     [self postMouse:_pressedRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:[self usesRelativeMouse]?_last:[t.anyObject locationInView:self] button:_pressedRight];
+@@ -1147,6 +1191,7 @@
  }
  - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
      [_batterySaver setHeld:NO reason:@"touch"];

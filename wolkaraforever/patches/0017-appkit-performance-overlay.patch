@@ -15,8 +15,8 @@
 # Upstream: candidate (not submitted) - the host-view hook is the part upstream
 # might want, with the HUD itself living in the layer.
 #
---- a/translation/AppKit/AppKit.m	2026-10-21 16:25:07
-+++ b/translation/AppKit/AppKit.m	2026-10-21 16:25:07
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
 @@ -3,6 +3,8 @@
  #import "Images.h"
  #import "TextInput.h"
@@ -26,17 +26,17 @@
  #import <GameController/GameController.h>
  #import <objc/message.h>
  #import <objc/runtime.h>
-@@ -281,6 +283,7 @@
- 
+@@ -364,6 +366,7 @@
+
  @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime; CGPoint _cursorHotSpot;
      AKTouchControls *_touchControls;
 +    AKPerformanceOverlay *_performanceOverlay;
      BOOL _touchCursorActive, _touchCursorInitialized, _pressedMiddle;
      NSTimeInterval _lastTouchClickTime;
      CGPoint _lastTouchClickPoint;
-@@ -311,9 +314,26 @@
+@@ -418,8 +421,25 @@
          // Optional on-screen keyboard and trackpad: on by default on iPhone,
-         // off on iPad, where they would cover part of the game.
+         // off on iPad, where their columns would take part of the screen.
          if (AKTouchControls.enabled) [self installTouchControls];
 +        // The optional performance HUD. It is attached here rather than to the
 +        // touch controls, so it also works on a device where those are off, and
@@ -50,14 +50,13 @@
 +            name:AKGamepadLayoutDidChangeNotification object:nil];
      }
      return self;
- }
++}
 +- (void)performanceOverlayLayoutChanged:(NSNotification *)note {
 +    (void)note;
 +    // Re-read the store rather than trust the notification's object: the
 +    // launcher writes the same preference without owning an AKGamepadLayout.
 +    AKGamepadLayout *layout = [[AKGamepadLayout alloc] initWithDefaults:NSUserDefaults.standardUserDefaults];
 +    _performanceOverlay.hidden = !layout.performanceOverlayEnabled;
-+}
+ }
  - (void)installTouchControls {
      _touchControls = [[AKTouchControls alloc] initWithFrame:CGRectZero];
-     _touchControls.delegate = self;

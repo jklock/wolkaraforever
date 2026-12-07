@@ -66,6 +66,20 @@ NSNotificationName const AKTouchDictationToggleNotification = @"AKTouchDictation
 // is the one the platform already stored, so an existing choice carries over.
 NSString *const AKTouchControlsDefaultsKey = @"AKTouchControls";
 
+// This preference affects the free physical mouse only. The established Wolkara camera
+// and controller-touchpad use the same user settings and relative motion as before.
+NSString *const AKPointerAccelerationDefaultsKey = @"AKPointerAcceleration";
+NSString *const AKPointerSpeedDefaultsKey = @"AKPointerSpeed";
+BOOL AKPointerAccelerationEnabled(void) {
+    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:AKPointerAccelerationDefaultsKey];
+    return ![saved isKindOfClass:NSNumber.class] || saved.boolValue;
+}
+double AKPointerSpeed(void) {
+    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:AKPointerSpeedDefaultsKey];
+    double speed = [saved isKindOfClass:NSNumber.class] ? saved.doubleValue : 1;
+    return isfinite(speed) && speed >= 0.1 && speed <= 10 ? speed : 1;
+}
+
 // The saved game password. See TouchControls.h, and WoW/BattleNetSavedPassword.h for the split:
 // the launcher owns the Keychain item and the setting, this file owns the key and asks.
 NSNotificationName const AKTouchSavedPasswordAvailabilityNotification = @"AKTouchSavedPasswordAvailability";
@@ -780,6 +794,7 @@ static void AKEmitTouch(void *context, AKTrackpadAction action, double x, double
         case AKTrackpadScroll: [controls.delegate touchScrollBy:CGPointMake(x, y)]; break;
         case AKTrackpadDown: [controls.delegate touchButton:button pressed:YES]; break;
         case AKTrackpadUp: [controls.delegate touchButton:button pressed:NO]; break;
+        case AKTrackpadPoint: break; // Only Tolkara's absolute camera emits this; our camera is relative.
     }
 }
 - (UIButton *)buttonWithSymbol:(NSString *)symbol label:(NSString *)label action:(SEL)action {
@@ -2700,7 +2715,7 @@ static const unsigned short AKKeyF12 = 111;
         center.x += point.x; center.y += point.y; count++;
     }
     if (count) { center.x /= count; center.y /= count; }
-    AKTouchCameraUpdate(&_camera, count, center.x, center.y, event.timestamp,
+    AKWolkaraTouchCameraUpdate(&_camera, count, center.x, center.y, event.timestamp,
                         self.superview.bounds.size, AKEmitTouch, (__bridge void *)self);
     [_holdTimer invalidate]; _holdTimer = nil;
     if (_camera.pad.fingers && !_camera.pad.blocked && !_camera.pad.lifting && !_camera.pad.dragging &&

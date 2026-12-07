@@ -15,9 +15,9 @@
 #
 --- a/tests/test_appkit_views.m
 +++ b/tests/test_appkit_views.m
-@@ -4,6 +4,11 @@
- #import "AppKit.h"
+@@ -5,6 +5,11 @@
  #import "TouchControls.h"
+ #import "Drawing.h"
  #include <assert.h>
 +// The host view's trackpad switch: the touch controls call it when the user turns the
 +// trackpad on or off, and this suite drives it directly to cover both interface modes.
@@ -27,7 +27,7 @@
  @interface NSScreen (FixtureBackingCoordinates)
  - (CGRect)convertRectToBacking:(CGRect)rect;
  - (CGRect)convertRectFromBacking:(CGRect)rect;
-@@ -173,12 +178,21 @@
+@@ -301,34 +306,21 @@
      // wolkaraforever/Touch/TouchControls.m and docs/TOUCH_INPUT.md.
      UIView *plainHost=[NSClassFromString(@"AKHostView") new];
      assert(AKTouchControls.enabled && !![plainHost valueForKey:@"_touchControls"]);
@@ -43,6 +43,28 @@
      [defaults setBool:NO forKey:AKTouchControlsDefaultsKey];
      plainHost=[NSClassFromString(@"AKHostView") new];
      assert(![plainHost valueForKey:@"_touchControls"] && !plainHost.multipleTouchEnabled);
+-    // Without the controls a finger is a left click where it lands, and the
+-    // pointer gets there first: a game's hover state (a login button's)
+-    // follows mouse-moved events. A pointer the game holds is not moved.
+-    [NSApplication sharedApplication];
+-    [plainHost setValue:window forKey:@"nsWindow"]; plainHost.frame=CGRectMake(0,0,200,100);
+-    FixtureTouch *finger=[FixtureTouch new]; finger.type=UITouchTypeDirect; finger.point=CGPointMake(120,30);
+-    FixtureTouchEvent *fingerEvent=[FixtureTouchEvent new];
+-    [plainHost touchesBegan:[NSSet setWithObject:(UITouch *)finger] withEvent:(UIEvent *)fingerEvent];
+-    NSEvent *arrive=[NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+-    NSEvent *down=[NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+-    assert(arrive && arrive.type==NSEventTypeMouseMoved && CGPointEqualToPoint(arrive.locationInWindow,CGPointMake(120,70)));
+-    assert(down && down.type==NSEventTypeLeftMouseDown && CGPointEqualToPoint(down.locationInWindow,CGPointMake(120,70)) && down.deltaX==0 && down.deltaY==0);
+-    [plainHost touchesEnded:[NSSet setWithObject:(UITouch *)finger] withEvent:(UIEvent *)fingerEvent];
+-    NSEvent *up=[NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+-    assert(up && up.type==NSEventTypeLeftMouseUp);
+-    AKMouseSetCaptured(true);
+-    [plainHost touchesBegan:[NSSet setWithObject:(UITouch *)finger] withEvent:(UIEvent *)fingerEvent];
+-    down=[NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+-    assert(down && down.type==NSEventTypeLeftMouseDown);
+-    [plainHost touchesEnded:[NSSet setWithObject:(UITouch *)finger] withEvent:(UIEvent *)fingerEvent];
+-    AKMouseSetCaptured(false);
+-    while([NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]) {}
 +    // Mobile (WolkaraForeverInterfaceModeV1 = ios): the direct gestures need a second finger
 +    // for their pinch, so the host takes several fingers whether or not the trackpad is on.
 +    [defaults setObject:@"ios" forKey:@"WolkaraForeverInterfaceModeV1"];
@@ -52,12 +74,13 @@
      [defaults setBool:YES forKey:AKTouchControlsDefaultsKey];
      id host=[NSClassFromString(@"AKHostView") new];
      [host setValue:window forKey:@"nsWindow"];
-@@ -276,7 +290,17 @@
-     [host touchButton:0 pressed:YES]; [host touchButton:0 pressed:NO];
-     assert(next_input().clickCount == 2); (void)next_input();
+@@ -668,7 +660,17 @@
+     [(id)controls quickKeyUp:quick[0]];
+     assert(![NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:NO]);
      controls.trackpadEnabled = NO;
+-    assert(!controls.stickEnabled && !hostView.multipleTouchEnabled);
 +    // Standard: the trackpad off is single-touch again, as it has always been.
-     assert(!hostView.multipleTouchEnabled);
++    assert(!hostView.multipleTouchEnabled);
 +    // Mobile: several fingers in both modes, and the pinch recognizer is what follows the
 +    // trackpad rather than multi-touch itself.
 +    [defaults setObject:@"ios" forKey:@"WolkaraForeverInterfaceModeV1"];
@@ -67,6 +90,6 @@
 +    [(id)mobileHost touchTrackpadChanged:YES];
 +    assert(((UIView *)mobileHost).multipleTouchEnabled && !pinch.enabled);
 +    [defaults removeObjectForKey:@"WolkaraForeverInterfaceModeV1"];
- 
+
      // Windows are numbered once each; with none on screen, none is found.
      assert(window.windowNumber > 0 && other.windowNumber != window.windowNumber && panel.windowNumber != other.windowNumber);

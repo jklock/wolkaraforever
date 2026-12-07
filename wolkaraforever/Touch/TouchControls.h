@@ -44,6 +44,13 @@ extern NSString *const AKTouchSpeechLanguageStoredKey;   // "stored"
 // choice under this key.
 extern NSString *const AKTouchControlsDefaultsKey;   // "AKTouchControls"
 
+// Tolkara's optional raw-physical-mouse preferences. With no choice, leave the
+// iPadOS pointer alone. Neither is a replacement for Wolkara's camera sensitivity.
+extern NSString *const AKPointerAccelerationDefaultsKey;
+extern NSString *const AKPointerSpeedDefaultsKey;
+BOOL AKPointerAccelerationEnabled(void);
+double AKPointerSpeed(void);
+
 // The saved game password, and only under the launcher's experimental Battle.net login. The
 // launcher owns the Keychain item and the setting (WoW/BattleNetSavedPassword.h); this library owns
 // the key on the keyboard's row and asks, which is why not one Keychain call is compiled in here.

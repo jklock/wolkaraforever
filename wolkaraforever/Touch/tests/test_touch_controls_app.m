@@ -4,6 +4,7 @@
 #import "AKPerformanceOverlay.h"
 #import "AKTouchEventPump.h"
 #import "TouchControls.h"
+#import "InterfaceMode.h"
 #import "TouchGamepad.h"
 #import "TouchGamepadLayout.h"
 #import "AKHostLocalization.h"
@@ -3728,6 +3729,15 @@ static NSTimeInterval gSelfTestStarted;
             UIView *host = [self.guest valueForKey:@"_host"];
             AKTouchControls *controls = [host valueForKey:@"_touchControls"];
             CGSize originalSize = host.bounds.size;
+            if (selfTest && [mobileMode isEqual:AKInterfaceModeIOSDuo] && mobileInterface) {
+                // Explicit Duo is not the device-dependent automatic mode. Its product toolbar
+                // remains over the untrimmed guest viewport; Tolkara's stock side columns are
+                // a different layout and must not silently narrow the guest or replace controls.
+                assert([AKInterfaceModeStoredName() isEqual:AKInterfaceModeIOSDuo]);
+                assert([AKInterfaceModeName() isEqual:AKInterfaceModeIOSDuo]);
+                assert(controls.superview == host && host.window);
+                assert(CGSizeEqualToSize(originalSize, host.window.bounds.size));
+            }
             if (nativeReference) {
                 UITextView *reference = [[UITextView alloc] initWithFrame:CGRectMake(48, 130, 360, 70)];
                 reference.backgroundColor = UIColor.whiteColor;
