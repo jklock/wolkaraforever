@@ -1,4 +1,4 @@
-# WolkaraForever layer patch 0007 - AudioToolbox: keep the audio session out of the adapter
+# WolkaraForever layer patch 0016 - AudioToolbox: keep the audio session out of the adapter
 #
 # Why: looking up an output audio unit set AVAudioSessionCategoryPlayback and activated the session
 # itself, with no coordination. Playback is an output-only category, so if the guest touched audio
@@ -10,9 +10,10 @@
 # Applies to: translation/AudioToolbox/Output.m
 # Upstream: candidate (not submitted).
 #
+diff --git a/translation/AudioToolbox/Output.m b/translation/AudioToolbox/Output.m
 --- a/translation/AudioToolbox/Output.m
 +++ b/translation/AudioToolbox/Output.m
-@@ -62,9 +62,17 @@
+@@ -76,9 +76,17 @@
      AudioComponentDescription mapped=*description;
      if(mapped.componentType==kAudioUnitType_Output && (mapped.componentSubType=='ahal' || mapped.componentSubType=='def ')) {
          mapped.componentSubType=kAudioUnitSubType_RemoteIO;

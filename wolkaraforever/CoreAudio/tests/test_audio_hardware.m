@@ -173,4 +173,5 @@ int main(void) { @autoreleasepool {
         assert(TKCoreAudioHALForwards() > 0);
         printf("audio with iOS's HAL (switch off): the same answers, %u calls handed to iOS's HAL: PASS\n", TKCoreAudioHALForwards());
     }
+    return 0;
 } }
