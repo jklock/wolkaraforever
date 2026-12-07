@@ -724,12 +724,22 @@ static void TestDirectCamera(void) {
     assert(!AKTouchCameraIsActive(&camera));
     // Returning within half a second to the first point does not make the
     // gesture a tap: Wolkara uses the whole path, not just maximum reach.
+    NSString *handoff = @"event=threshold outcome=handoff";
+    NSUInteger beforeOutAndBack = AKFixtureLogCount(handoff);
     [events removeAllObjects];
     AKWolkaraTouchCameraUpdate(&camera,1,100,100,1.3,surface,AKFixtureCameraEmit,context);
     AKWolkaraTouchCameraUpdate(&camera,1,106,100,1.4,surface,AKFixtureCameraEmit,context);
     AKWolkaraTouchCameraUpdate(&camera,1,100,100,1.5,surface,AKFixtureCameraEmit,context);
     AKWolkaraTouchCameraUpdate(&camera,0,0,0,1.6,surface,AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"move6.0,0.0",@"move-6.0,0.0"]]));
+    assert(!AKTouchCameraIsActive(&camera));
+    assert(AKFixtureLogCount(handoff) == beforeOutAndBack + 1);
+    // Finger lift leaves the diagnostic hand-off latched. Reset the idle camera,
+    // without clearing the log or emitting a button event, for the independent hold trace.
+    AKTouchCameraReset(&camera,@"fixture-scenario-boundary",AKFixtureCameraEmit,context);
+    assert(([events isEqual:@[@"move6.0,0.0",@"move-6.0,0.0"]]));
+    NSUInteger beforeHold = AKFixtureLogCount(handoff);
+    assert(beforeHold == beforeOutAndBack + 1);
     // Hold, then drag: one press, the motion, one release. The threshold hand-off is reported
     // once, and only once.
     [events removeAllObjects];
@@ -739,7 +749,7 @@ static void TestDirectCamera(void) {
     AKWolkaraTouchCameraUpdate(&camera,1,110,104,2.6,surface,AKFixtureCameraEmit,context);
     AKWolkaraTouchCameraUpdate(&camera,0,0,0,2.7,surface,AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"down0",@"move10.0,4.0",@"up0"]]));
-    assert(AKFixtureLogCount(@"event=threshold outcome=handoff") == 2);
+    assert(AKFixtureLogCount(handoff) == beforeHold + 1);
     // A centroid jump is a new gesture, not a drag: the held button is released exactly once,
     // nothing is moved by the jump, and the camera answers the very next movement - which is
     // what makes a recentered pointer survivable.
