@@ -11,7 +11,7 @@
 # Upstream: candidate (not submitted).
 #
 diff --git a/authorization/App/LocalAuthorization.h b/authorization/App/LocalAuthorization.h
-index e640e86..f9a49ae 100644
+index 1b1b6c6dc510b301efc3b7601bfb0f600f1e64c7..e9ad22a7eb894ab128569856f8553e0d5a91927d 100644
 --- a/authorization/App/LocalAuthorization.h
 +++ b/authorization/App/LocalAuthorization.h
 @@ -6,6 +6,8 @@
@@ -24,10 +24,10 @@ index e640e86..f9a49ae 100644
  @interface TKLocalAuthorization : NSObject
  @property(nonatomic,readonly) BOOL localSessionReady;
 diff --git a/authorization/App/LocalAuthorization.m b/authorization/App/LocalAuthorization.m
-index 6feb7b1..30984c8 100644
+index 5e6c163501ec0d44accd3a72de6822183cd6430b..791008b6d609f00469982a79f07bd99291e63e10 100644
 --- a/authorization/App/LocalAuthorization.m
 +++ b/authorization/App/LocalAuthorization.m
-@@ -3,6 +3,7 @@
+@@ -4,6 +4,7 @@
  #import "Protocol.h"
  #import "LocalArenaPublisher.h"
  #import "LocalArenaPoller.h"
@@ -35,7 +35,7 @@ index 6feb7b1..30984c8 100644
  #include "Control/ArenaControl.h"
  #import <NetworkExtension/NetworkExtension.h>
  #import <QuartzCore/QuartzCore.h>
-@@ -13,6 +14,8 @@
+@@ -14,6 +15,8 @@
  #include <sys/socket.h>
  #include <unistd.h>
  
@@ -44,7 +44,7 @@ index 6feb7b1..30984c8 100644
  NSNotificationName const TKLocalArenaWillPrepare = @"TKLocalArenaWillPrepare";
  NSNotificationName const TKLocalArenaDidPrepare = @"TKLocalArenaDidPrepare";
  
-@@ -28,6 +31,8 @@ static void announceArena(NSNotificationName name, NSDictionary *info) {
+@@ -29,6 +32,8 @@ static void announceArena(NSNotificationName name, NSDictionary *info) {
  @interface TKLocalAuthorization ()
  @property(nonatomic,strong) NETunnelProviderManager *manager;
  @property(nonatomic,readwrite) BOOL localSessionReady;
@@ -53,7 +53,7 @@ index 6feb7b1..30984c8 100644
  @end
  
  static void TKWaitForRoute(NETunnelProviderManager *manager,CFTimeInterval deadline,void (^completion)(BOOL)) {
-@@ -59,43 +64,56 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
+@@ -60,50 +65,68 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
      [self startAndProbeLocalRoute:3 completion:completion];
  }
  - (void)startAndProbeLocalRoute:(NSUInteger)mode completion:(void (^)(NSString *))completion {
@@ -67,7 +67,7 @@ index 6feb7b1..30984c8 100644
              if(!connected) {
                  completion([NSString stringWithFormat:@"Route did not connect (status %ld). %@",(long)self.manager.connection.status,startResult]);return;
              }
--            [TKLocalAuthorization probeLocalRouteService:^(NSString *result) {
+-            [TKLocalAuthorization findServicePort:^(uint16_t port,NSString *result) {
 -                __block BOOL delivered=NO;
 -                void (^finish)(NSString *,BOOL)=^(NSString *report,BOOL ready) {
 -                    void (^deliver)(void)=^{
@@ -75,40 +75,24 @@ index 6feb7b1..30984c8 100644
 -                        self.localSessionReady=ready;completion(report);
 -                    };
 -                    if(NSThread.isMainThread)deliver();else dispatch_async(dispatch_get_main_queue(),deliver);
--                };
--                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC),dispatch_get_main_queue(),^{
--                    if(delivered)return;
--                    finish(@"Local service setup timed out. Close and reopen the app to retry.",NO);
--                    [self.manager.connection stopVPNTunnel];
--                });
--                NSString *device=[NSUserDefaults.standardUserDefaults stringForKey:@"TKEnrolledDeviceIdentifier"]?:@"";
--                NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@TK_AUTH_PROTOCOL_VERSION,
--                    @"operation":mode==3?@"prepareAuthorization":mode==2?@"verifyTunnel":mode==1?@"verifyPairing":@"probeService",@"deviceIdentifier":device} options:0 error:NULL];
--                NSError *error=nil;
--                BOOL sent=[(NETunnelProviderSession *)self.manager.connection sendProviderMessage:request returnError:&error responseHandler:^(NSData *data) {
--                    // The provider replies nil when it declines or fails; nil.length is 0,
--                    // and JSON parsing of nil data raises inside this handler.
--                    id state=data && data.length<=4096?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
--                    NSString *report=result;
--                    NSString *helper=[state isKindOfClass:NSDictionary.class]?state[@"helperProbe"]:nil;
--                    if([helper isKindOfClass:NSString.class] && helper.length<=1024)report=[report stringByAppendingFormat:@" Helper: %@",helper];
--                    if([state isKindOfClass:NSDictionary.class])
--                        report=[report stringByAppendingFormat:@" Route status: running=%d, reflected=%llu, dropped=%llu.",[state[@"routeRunning"] boolValue],[state[@"reflectedPackets"] unsignedLongLongValue],[state[@"droppedPackets"] unsignedLongLongValue]];
--                    BOOL ready=[state isKindOfClass:NSDictionary.class] && [state[@"readyForPreparation"] isEqual:@YES];
--                    finish(report,ready);
 +            __weak TKLocalAuthorization *weakSelf=self;
 +            __block __weak TKLocalServiceRetry *weakRetry;
++            // Resolve once per setup, not once per retry: a 30 s Bonjour browse
++            // must not become the cadence of the bounded TCP retry loop.
++            __block uint16_t servicePort=0;
 +            self.serviceRetry=[[TKLocalServiceRetry alloc] initWithTimeout:mode==3?120:60 interval:2 attempt:^(TKLocalServiceReply reply) {
 +                TKLocalAuthorization *self=weakSelf;
 +                if(!self) {reply(TKLocalServiceFailed,@"Local authorization owner unavailable.");return;}
-+                [TKLocalAuthorization probeLocalRouteService:^(NSString *result) {
++                void (^probeComplete)(uint16_t,NSString *)=^(uint16_t port,NSString *result) {
 +                    if(!weakRetry || self.serviceRetry!=weakRetry || self.serviceGeneration!=generation)return;
 +                    if(self.manager.connection.status!=NEVPNStatusConnected) {
 +                        reply(TKLocalServiceFailed,@"Local route disconnected before service setup.");return;
 +                    }
++                    servicePort=port;
 +                    NSString *device=[NSUserDefaults.standardUserDefaults stringForKey:@"TKEnrolledDeviceIdentifier"]?:@"";
 +                    NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@TK_AUTH_PROTOCOL_VERSION,
-+                        @"operation":mode==3?@"prepareAuthorization":mode==2?@"verifyTunnel":mode==1?@"verifyPairing":@"probeService",@"deviceIdentifier":device} options:0 error:NULL];
++                        @"operation":mode==3?@"prepareAuthorization":mode==2?@"verifyTunnel":mode==1?@"verifyPairing":@"probeService",@"deviceIdentifier":device,
++                        @"servicePort":@(port)} options:0 error:NULL];
 +                    NSError *error=nil;
 +                    BOOL sent=[(NETunnelProviderSession *)self.manager.connection sendProviderMessage:request returnError:&error responseHandler:^(NSData *data) {
 +                        id state=data && data.length<=4096?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
@@ -124,8 +108,43 @@ index 6feb7b1..30984c8 100644
 +                        reply(ready || (mode!=3 && valid)?TKLocalServiceReady:retry?TKLocalServiceUnavailable:TKLocalServiceFailed,report);
 +                    }];
 +                    if(!sent)reply(TKLocalServiceFailed,[result stringByAppendingString:@" Provider status unavailable."]);
-                 }];
+                 };
+-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+-                    if(delivered)return;
+-                    finish(@"Local service setup timed out. Close and reopen the app to retry.",NO);
+-                    [self.manager.connection stopVPNTunnel];
+-                });
+-                // The enrolment is in the Keychain group both builds of Tolkara share, keyed by device; the
+-                // second build (docs/MULTIPROCESS.md) learns which device from the first through their App Group.
+-                NSString *groupName=[NSBundle.mainBundle objectForInfoDictionaryKey:@"TolkaraAppGroup"];
+-                NSUserDefaults *shared=[groupName isKindOfClass:NSString.class]?[[NSUserDefaults alloc] initWithSuiteName:groupName]:nil;
+-                NSString *device=[NSUserDefaults.standardUserDefaults stringForKey:@"TKEnrolledDeviceIdentifier"];
+-                if (device.length) [shared setObject:device forKey:@"TKEnrolledDeviceIdentifier"];
+-                else device=[shared stringForKey:@"TKEnrolledDeviceIdentifier"]?:@"";
+-                NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@TK_AUTH_PROTOCOL_VERSION,
+-                    @"operation":mode==3?@"prepareAuthorization":mode==2?@"verifyTunnel":mode==1?@"verifyPairing":@"probeService",@"deviceIdentifier":device,
+-                    @"servicePort":@(port)} options:0 error:NULL];
+-                NSError *error=nil;
+-                BOOL sent=[(NETunnelProviderSession *)self.manager.connection sendProviderMessage:request returnError:&error responseHandler:^(NSData *data) {
+-                    // The provider replies nil when it declines or fails; nil.length is 0,
+-                    // and JSON parsing of nil data raises inside this handler.
+-                    id state=data && data.length<=4096?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+-                    NSString *report=result;
+-                    NSString *helper=[state isKindOfClass:NSDictionary.class]?state[@"helperProbe"]:nil;
+-                    if([helper isKindOfClass:NSString.class] && helper.length<=1024)report=[report stringByAppendingFormat:@" Helper: %@",helper];
+-                    if([state isKindOfClass:NSDictionary.class])
+-                        report=[report stringByAppendingFormat:@" Route status: running=%d, reflected=%llu, dropped=%llu.",[state[@"routeRunning"] boolValue],[state[@"reflectedPackets"] unsignedLongLongValue],[state[@"droppedPackets"] unsignedLongLongValue]];
+-                    BOOL ready=[state isKindOfClass:NSDictionary.class] && [state[@"readyForPreparation"] isEqual:@YES];
+-                    finish(report,ready);
+-                }];
 -                if(!sent)finish([result stringByAppendingString:@" Provider status unavailable."],NO);
++                if(servicePort) {
++                    [TKLocalServiceProbe probeService:YES address:TK_AUTH_PEER port:servicePort completion:^(NSString *result,BOOL answered) {
++                        (void)answered;probeComplete(servicePort,result);
++                    }];
++                } else {
++                    [TKLocalAuthorization findServicePort:probeComplete];
++                }
 +            }];
 +            weakRetry=self.serviceRetry;
 +            [self.serviceRetry startWithWaiting:^{
@@ -140,7 +159,7 @@ index 6feb7b1..30984c8 100644
              }];
          });
      }];
-@@ -167,7 +185,7 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
+@@ -193,7 +216,7 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
          }];
      }];
  }
@@ -148,4 +167,4 @@ index 6feb7b1..30984c8 100644
 +- (void)stopLocalRoute { self.serviceGeneration++; [self.serviceRetry cancel]; self.localSessionReady=NO; [self.manager.connection stopVPNTunnel]; }
  @end
  
- NCPreparation TKPrepareLocalArena(void *address,size_t size,void *context) {
+ static TKLocalArenaPublisher *localArenaPublisher(void) {

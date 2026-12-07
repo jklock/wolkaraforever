@@ -33,27 +33,33 @@ private func reply(to packet: Data, sequence: UInt32, flags: UInt8) -> Data {
 }
 @main struct PacketRetryTests {
     static func main() {
-        for connected in [false,true] {
-            let probe = PacketServiceProbe(), done = DispatchSemaphore(value:0)
-            var resetSent = false
-            probe.start(output:{ packet in
-                let b = Array(packet), flags = b[Int(b[0] & 15)*4+13]
-                let response: Data
-                if flags & 2 != 0 {
-                    response = reply(to:packet,sequence:100,flags:connected ? 0x12 : 0x14)
-                } else if connected && !resetSent && flags & 4 == 0 {
-                    resetSent = true; response = reply(to:packet,sequence:101,flags:0x14)
-                } else { return true }
-                DispatchQueue.global().async { precondition(probe.consume(response)) }
-                return true
-            },completion:{ report in
-                precondition(report.contains("TCP connection failed (reset)"),report)
-                precondition(probe.serviceUnavailable == !connected)
-                precondition(!probe.authorizationReady)
-                done.signal()
-            })
-            precondition(done.wait(timeout:.now()+3) == .success,"Synthetic reset did not complete")
+        let servicePorts: [UInt16] = [49_152,54_059]
+        for port in servicePorts {
+            for connected in [false,true] {
+                let probe = PacketServiceProbe(), done = DispatchSemaphore(value:0)
+                var resetSent = false
+                probe.start(servicePort:port,output:{ packet in
+                    let b = Array(packet), header = Int(b[0] & 15)*4
+                    let flags = b[header+13]
+                    let destination = (UInt16(b[header+2]) << 8) | UInt16(b[header+3])
+                    precondition(destination == port,"the synthetic request must use the selected service port")
+                    let response: Data
+                    if flags & 2 != 0 {
+                        response = reply(to:packet,sequence:100,flags:connected ? 0x12 : 0x14)
+                    } else if connected && !resetSent && flags & 4 == 0 {
+                        resetSent = true; response = reply(to:packet,sequence:101,flags:0x14)
+                    } else { return true }
+                    DispatchQueue.global().async { precondition(probe.consume(response)) }
+                    return true
+                },completion:{ report in
+                    precondition(report.contains("TCP connection failed (reset)"),report)
+                    precondition(probe.serviceUnavailable == !connected)
+                    precondition(!probe.authorizationReady)
+                    done.signal()
+                })
+                precondition(done.wait(timeout:.now()+3) == .success,"Synthetic reset did not complete")
+            }
         }
-        print("PASS: initial connection reset permits retry; reset after SYN/ACK remains terminal; no native readiness")
+        print("PASS: default and discovered port tuples stay bound; initial reset permits retry; reset after SYN/ACK remains terminal; no native readiness")
     }
 }

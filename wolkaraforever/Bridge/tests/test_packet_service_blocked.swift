@@ -10,7 +10,7 @@ import Foundation
         var report = ""
         // The output sink is never used: the probe refuses before a single packet
         // is written, which is itself part of what this asserts.
-        probe.startAuthorization(deviceIdentifier:"fixture-device-with-no-enrollment",
+        probe.startAuthorization(deviceIdentifier:"fixture-device-with-no-enrollment", servicePort:54_059,
                                 output:{ _ in
             preconditionFailure("a helper with no enrollment must not reach the network")
         }, completion:{ text in
@@ -29,7 +29,7 @@ import Foundation
         // attach, so a stale session can never prepare memory later.
         let second = DispatchSemaphore(value:0)
         var secondReport = ""
-        probe.startAuthorization(deviceIdentifier:"fixture-device-with-no-enrollment",
+        probe.startAuthorization(deviceIdentifier:"fixture-device-with-no-enrollment", servicePort:54_059,
                                 output:{ _ in true }, completion:{ text in
             secondReport = text; second.signal()
         })
