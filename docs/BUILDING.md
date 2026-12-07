@@ -36,6 +36,21 @@ A command sequence, therefore, is always "prepare, then run the engine's own scr
 prepared tree". The wrappers in `wolkaraforever/tools/` do exactly that, which is why the engine
 scripts under `build/platform/tools/` are never called directly for a normal build.
 
+## Updating the vendored Tolkara source (maintainers)
+
+`wolkaraforever/tools/update_tolkara.sh --check` fetches the configured Tolkara branch and
+reports the tip, vendor trees, reachability, and changed-file summary without changing the
+checkout. For an approved import, use a clean, dedicated integration branch and pass the
+reviewed commit explicitly: `wolkaraforever/tools/update_tolkara.sh --commit <approved-SHA>`.
+It refuses dirty checkouts, a different upstream tip, or a tip that moves before commit.
+
+The import is a normal two-parent commit: the first parent is the prior product commit, the
+second is the actual Tolkara commit. The importer verifies that only `platform/` changed and its
+Git tree is exactly the second parent's root tree. The merge records the upstream commit and
+tree for verification; do not squash it. Reconcile patches and overlays separately and run the
+layer and behavior gates before integrating it into a release. The importer does not build,
+install, or publish anything.
+
 ## Execution modes
 
 The runtime can start an application's code in one of three ways. The mode is a device-side

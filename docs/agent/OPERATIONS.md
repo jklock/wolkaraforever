@@ -34,6 +34,15 @@ the mode chooser takes `external-jit` only in the `TolkaraDiagnostics` build, wh
 `package_ipa.sh` produces, and no post-install enrollment happens for it. [Build and run
 WolkaraForever](../BUILDING.md) is the human guide.
 
+For vendor updates, run `update_tolkara.sh --check` to fetch and compare without changing the
+checkout. Import only on a clean, named integration branch in a dedicated worktree with
+`update_tolkara.sh --commit <approved-SHA>`. It requires that exact upstream tip before the merge
+and again before committing. The resulting vendor-only merge has the prior product commit and
+actual upstream commit as its respective parents, and `HEAD:platform` equals the upstream root
+tree. The `git-subtree-dir` and `git-subtree-split` trailers remain CI-compatible;
+`tolkara-upstream-tree` records the exact tree. Run `check_layers.sh` separately, then reconcile
+and test the layer in separate commits. Never squash the vendor merge.
+
 Do not use raw device file operations. Do not uninstall or force-stop a user’s running app without explicit coordination. See [Installation](../INSTALLATION.md) for user-run setup.
 
 ## Refresh when

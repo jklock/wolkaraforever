@@ -1,154 +1,134 @@
 #!/bin/bash
-# Update the vendored Tolkara engine (platform/) from its source repository.
-#
-# WolkaraForever uses the most current Tolkara. The engine is a git subtree of
-# the Tolkara repository at platform/, kept byte-identical to upstream/main and
-# never edited by hand. This script fetches the source repo, reports what is new,
-# pulls it in with `git subtree pull --squash`, and then proves the layer still
-# fits with check_layers.sh (patches apply, overlay matches, no cross-module
-# reach-in).
-#
-# usage: wolkaraforever/tools/update_tolkara.sh [options]
-#
-#   --check, --dry-run   Report only: is platform/ current, and what changed.
-#                        Changes nothing and does not require a clean tree.
-#   --test               Run test_emulation.sh after the gate passes.
-#   --install            Run install.sh after the gate (and tests) pass.
-#   --allow-dirty        Proceed even with uncommitted changes (risky: the pull
-#                        commits the subtree merge, but your other edits stay
-#                        uncommitted and can conflict).
-#   --remote NAME        Git remote for Tolkara   (default: upstream)
-#   --branch NAME        Branch to take           (default: main)
-#
-# Environment: TOLKARA_REMOTE, TOLKARA_URL, TOLKARA_BRANCH.
-#
-# Exit status: 0 current/updated; 1 updated but the layer no longer fits; 2 error.
-set -uo pipefail
-cd "$(dirname "$0")/../.." || exit 2
-root=$PWD
+# Import a pinned Tolkara tip as the second parent of a vendor-only merge.
+# No product files, existing commits, or upstream commits are rewritten.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+usage() {
+    cat <<'USAGE'
+Usage: update_tolkara.sh --commit SHA [--remote NAME] [--branch NAME]
+       update_tolkara.sh --check [--commit SHA] [--remote NAME] [--branch NAME]
+--commit accepts an exact commit SHA or unambiguous SHA prefix at the fetched tip.
+--check (also --dry-run) fetches and reports without changing HEAD, index or files.
+Defaults: upstream/main; override with TOLKARA_REMOTE, TOLKARA_URL and TOLKARA_BRANCH.
+Exit 2 refuses the operation or signals an invariant failure; review any pending
+merge in the isolated worktree before proceeding. This tool never prepares,
+validates, builds, installs or publishes; run the layer gate separately.
+USAGE
+}
+die() { printf 'update_tolkara: %s\n' "$*" >&2; exit 2; }
 
 remote=${TOLKARA_REMOTE:-upstream}
 url=${TOLKARA_URL:-https://github.com/tolkara/tolkara.git}
 branch=${TOLKARA_BRANCH:-main}
-check=0; tests=0; install=0; allow_dirty=0
-
-while [ $# -gt 0 ]; do
+expected=
+check=0
+while [ "$#" -gt 0 ]; do
     case "$1" in
-        --check|--dry-run) check=1;;
-        --test) tests=1;;
-        --install) install=1;;
-        --allow-dirty) allow_dirty=1;;
-        --remote) shift; remote=${1:?--remote needs a name};;
-        --branch) shift; branch=${1:?--branch needs a name};;
-        -h|--help) sed -n '2,30p' "$0"; exit 0;;
-        *) printf 'update_tolkara: unknown option: %s\n' "$1" >&2; exit 2;;
+        --check|--dry-run) check=1; shift ;;
+        --commit|--remote|--branch)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 requires a value"
+            case "$1" in
+                --commit) [ -z "$expected" ] || die "specify --commit only once"; expected=$2 ;;
+                --remote) remote=$2 ;;
+                --branch) branch=$2 ;;
+            esac
+            shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "unknown option: $1" ;;
     esac
-    shift
 done
-
-say() { printf '%s\n' "$*"; }
-die() { printf 'update_tolkara: %s\n' "$*" >&2; exit 2; }
-
-# 1. git subtree must exist; it is a contributed git command.
-if [ ! -x "$(git --exec-path)/git-subtree" ] && ! command -v git-subtree >/dev/null 2>&1; then
-    die "git-subtree is not available. Install Git with subtree support (brew install git) and retry."
+[ "$check" = 1 ] || [ -n "$expected" ] || die "an import requires --commit SHA"
+if [ -n "$expected" ]; then
+    case "$expected" in *[!0-9a-fA-F]*) die "--commit must be a hexadecimal commit SHA";; esac
+    [ "${#expected}" -ge 7 ] && [ "${#expected}" -le 64 ] || die "--commit must be a hexadecimal commit SHA"
+    expected=$(printf "%s" "$expected" | tr A-F a-f)
 fi
+case "$remote" in ''|-*) die "invalid remote name";; esac
+source_ref="refs/heads/$branch"
+tracking_ref="refs/remotes/$remote/$branch"
+git check-ref-format "$source_ref" && git check-ref-format "$tracking_ref" || die "invalid upstream ref"
 
-# 2. The remote may not exist in a fresh clone; add it, but never overwrite one.
+ensure_import_ready() {
+    local dirty state
+    dirty=$(git status --porcelain --untracked-files=all) || die "cannot inspect worktree status"
+    [ -z "$dirty" ] || die "import requires a clean worktree, including untracked files"
+    git symbolic-ref -q HEAD >/dev/null || die "import requires a named integration branch"
+    for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge sequencer; do
+        [ ! -e "$(git rev-parse --git-path "$state")" ] || die "another Git operation is in progress ($state)"
+    done
+}
+if [ "$check" = 0 ]; then ensure_import_ready; fi
+before=$(git rev-parse --verify HEAD)
+old_tree=$(git rev-parse --verify 'HEAD:platform') || die "HEAD has no vendored platform tree"
+[ "$(git cat-file -t "$old_tree")" = tree ] || die "HEAD:platform is not a tree"
+
 if ! git remote get-url "$remote" >/dev/null 2>&1; then
-    say "no '$remote' remote; adding $url"
     git remote add "$remote" "$url" || die "cannot add remote '$remote'"
 fi
-
-# 3. Fetch the source repository.
-say "fetching $remote ($(git remote get-url "$remote"))"
-git fetch "$remote" || die "cannot fetch '$remote'"
-if ! git rev-parse --quiet --verify "$remote/$branch" >/dev/null; then
-    die "'$remote/$branch' does not exist after fetch"
+git fetch --no-tags "$remote" "$source_ref:$tracking_ref" || die "cannot fetch $remote/$branch"
+resolved=$(git rev-parse --verify "$tracking_ref^{commit}") || die "cannot resolve $remote/$branch"
+if [ -n "$expected" ]; then
+    specified=$(git rev-parse --verify "$expected^{commit}" 2>/dev/null) || die "cannot resolve --commit $expected unambiguously"
+    [ "$specified" = "$resolved" ] || die "fetched $remote/$branch does not match --commit $expected (found $resolved)"
 fi
-
-# 4. Compare the vendored tree with the source branch. Trees, not commit
-#    histories: a subtree squash drops the upstream history, so the tree is the
-#    honest comparison, and check_layers.sh uses the same one.
-old_tree=$(git rev-parse "HEAD:platform" 2>/dev/null) || die "platform/ is not vendored; run git subtree add --prefix=platform $remote $branch --squash"
-new_tree=$(git rev-parse "$remote/$branch^{tree}")
-new_commit=$(git rev-parse --short "$remote/$branch")
-say "platform/ tree:     ${old_tree:0:12}"
-say "$remote/$branch: ${new_commit}  $(git log -1 --format='%s' "$remote/$branch")"
-
-# 5. Say how far behind the vendored copy is, when the history is available.
-#    The vendored upstream commit is named in the newest subtree squash message.
-#    Path-filtered `git log -- platform` hides it behind the merge, so walk the
-#    full history instead.
-vendored=$(git log --format=%s HEAD 2>/dev/null \
-    | sed -n "s/^Squashed 'platform\/' content from commit \([0-9a-f][0-9a-f]*\).*/\1/p" \
-    | head -1)
-if [ -n "$vendored" ]; then
-    if git cat-file -e "${vendored}^{commit}" 2>/dev/null; then
-        behind=$(git rev-list --count "$vendored..$remote/$branch" 2>/dev/null || echo "?")
-        if [ "$behind" = "0" ]; then
-            say "vendored upstream commit: $vendored (current)"
-        else
-            say "vendored upstream commit: $vendored ($behind new commit(s) on $remote/$branch)"
-            git --no-pager log --oneline "$vendored..$remote/$branch" | sed 's/^/  /'
-        fi
-    else
-        say "vendored upstream commit: $vendored (not in this clone; fetch to see its history)"
-    fi
-fi
-
-# 6. Already current: nothing to do.
-if [ "$old_tree" = "$new_tree" ]; then
-    say "platform/ is the most current Tolkara ($new_commit). Nothing to update."
+target_tree=$(git rev-parse --verify "$resolved^{tree}")
+short=$(git rev-parse --short "$resolved")
+reachable=no
+if git merge-base --is-ancestor "$resolved" "$before"; then reachable=yes; fi
+printf 'upstream commit: %s\nupstream tree:   %s\nplatform tree:   %s\nupstream commit reachable from HEAD: %s\n' \
+    "$resolved" "$target_tree" "$old_tree" "$reachable"
+printf 'Changed vendor files:\n'
+git --no-pager diff --stat "$old_tree" "$target_tree"
+if [ "$check" = 1 ]; then exit 0; fi
+if [ "$reachable" = yes ]; then
+    [ "$old_tree" = "$target_tree" ] || die "target is already an ancestor but platform/ is not its tree"
+    printf 'Already integrated; nothing to commit.\n'
     exit 0
 fi
+git merge-base "$before" "$resolved" >/dev/null || die "upstream and product histories are unrelated"
 
-# 7. Report-only mode.
-if [ "$check" = 1 ]; then
-    say "update available: $new_commit"
-    say "engine files that would change:"
-    git --no-pager diff --stat "$old_tree" "$new_tree" | sed 's/^/  /'
-    exit 0
-fi
+ensure_tip_unchanged() {
+    local tip live
+    tip=$(git rev-parse --verify "$tracking_ref^{commit}") || die "upstream tracking ref disappeared"
+    [ "$tip" = "$resolved" ] || die "upstream tracking ref moved; expected $resolved, found $tip"
+    live=$(git ls-remote --exit-code --refs "$remote" "$source_ref") || die "cannot recheck upstream tip"
+    [ "$live" = "$(printf '%s\t%s' "$resolved" "$source_ref")" ] || die "upstream tip moved before commit"
+}
 
-# 8. Refuse to pull onto uncommitted work that could conflict.
-dirty=$(git status --porcelain -- . ':!build' ':!logs')
-if [ -n "$dirty" ] && [ "$allow_dirty" != 1 ]; then
-    printf '%s\n' "update_tolkara: the working tree has uncommitted changes. Commit them, or pass --allow-dirty:" >&2
-    printf '%s\n' "$dirty" | head -20 | sed 's/^/  /' >&2
-    exit 2
-fi
+# The upstream root has no platform/ prefix. Form a Git tree with HEAD's
+# root entries and the upstream tree in just that slot, then let a scoped
+# restore handle deletions, modes, symlinks and additions in the worktree.
+tab=$(printf '\t')
+replacement=$(
+    git ls-tree -z "$before" |
+        while IFS= read -r -d '' entry; do
+            if [[ "$entry" == *"$tab"platform ]]; then
+                printf '040000 tree %s\tplatform\0' "$target_tree"
+            else
+                printf '%s\0' "$entry"
+            fi
+        done | git mktree -z
+) || die "cannot build prefix-mapped Git tree"
+[ "$(git rev-parse "$replacement:platform")" = "$target_tree" ] || die "wrong tree at mapped platform path"
+git diff --quiet "$before" "$replacement" -- . ':!platform' || die "mapped Git tree changes non-platform paths"
 
-# 9. Pull the engine in. --squash keeps our single-vendored-copy shape; the
-#    pull creates its own merge commit, so platform/ ends up at the new tree.
-say "pulling $remote/$branch into platform/ (git subtree pull --squash)"
-if ! git subtree pull --prefix=platform "$remote" "$branch" --squash; then
-    die "subtree pull failed; platform/ was not updated. Resolve the conflict and retry."
-fi
+ensure_import_ready
+[ "$(git rev-parse HEAD)" = "$before" ] || die "HEAD changed during import preparation"
+ensure_tip_unchanged
+git -c rerere.enabled=false merge -s ours --no-ff --no-commit "$resolved" || die "cannot stage the two-parent merge"
+[ "$(git rev-parse --verify MERGE_HEAD)" = "$resolved" ] || die "wrong merge parent"
+git restore --source="$replacement" --staged --worktree -- platform/ || die "cannot restore the pinned platform tree"
+[ "$(git write-tree)" = "$replacement" ] || die "index differs from the verified vendor-only tree"
+[ "$(git rev-parse HEAD)" = "$before" ] || die "HEAD changed before import commit"
+ensure_tip_unchanged
+git commit -m "integrate(tolkara): merge upstream $short" \
+    -m "$(printf 'git-subtree-dir: platform\ngit-subtree-split: %s\ntolkara-upstream-tree: %s' "$resolved" "$target_tree")" \
+    || die "could not commit vendor merge"
 
-# 10. Prove the layer still fits. A failure here means the engine moved under a
-#     patch or an overlay entry; the engine is not edited by hand to fix it.
-if ! bash wolkaraforever/tools/check_layers.sh; then
-    cat >&2 <<'MSG'
-update_tolkara: platform/ is updated, but the layer no longer fits (see the FAIL lines above).
-  - Fix the named patch in wolkaraforever/patches/ so it applies to the new platform.
-  - Fix any overlay mismatch: regenerate with wolkaraforever/tools/overlay_map.sh,
-    then correct wolkaraforever/overlay.map.
-  - Re-run: wolkaraforever/tools/check_layers.sh
-  - To undo this update: git reset --hard HEAD^   (only if you have no other uncommitted work)
-MSG
-    exit 1
-fi
-say "check_layers: PASS"
-
-# 11. Optional follow-through.
-if [ "$tests" = 1 ]; then
-    say "running the suites (test_emulation.sh)"
-    bash wolkaraforever/tools/test_emulation.sh || die "test_emulation.sh failed"
-fi
-if [ "$install" = 1 ]; then
-    say "building and installing (install.sh)"
-    bash wolkaraforever/tools/install.sh || die "install.sh failed"
-fi
-
-say "done: platform/ is now $remote/$branch ($new_commit)"
+[ "$(git rev-list --parents -n 1 HEAD)" = "$(git rev-parse HEAD) $before $resolved" ] || die "vendor commit has unexpected parents"
+git merge-base --is-ancestor "$resolved" HEAD || die "vendor commit did not preserve upstream ancestry"
+[ "$(git rev-parse HEAD:platform)" = "$target_tree" ] || die "committed platform tree differs from upstream"
+[ "$(git rev-parse 'HEAD^{tree}')" = "$replacement" ] || die "committed root differs from the verified vendor-only tree"
+git diff --quiet "$before" HEAD -- . ':!platform' || die "vendor commit changed non-platform paths"
+printf 'Verified vendor merge %s (upstream parent %s, platform tree %s)\n' "$(git rev-parse HEAD)" "$resolved" "$target_tree"
