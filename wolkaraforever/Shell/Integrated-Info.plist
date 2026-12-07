@@ -14,6 +14,12 @@
 	<string>$(TOLKARA_MODE)</string>
 	<key>TKPairingKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(TOLKARA_KEYCHAIN_GROUP)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>WolkaraForever looks up this iPad’s developer service on the local network so it can prepare the game to start.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_remotepairing._tcp</string>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>WolkaraForever uses Face ID to unlock the game password you chose to save on this device, and to confirm it is you before using the Battle.net sign-in you chose to keep.</string>
 	<key>NSMicrophoneUsageDescription</key>

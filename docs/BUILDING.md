@@ -198,8 +198,8 @@ particular application), unsigned, and with External JIT preselected. Only our o
 no application code, no signing team, no provisioning profile. It carries everything a source
 build carries, including this Mac's public root certificates: the game validates Battle.net's
 certificate against macOS's system roots, so a package without them cannot log in in any mode.
-`package_ipa.sh` refuses `TOLKARA_SYSTEM_ROOTS=NO` and `verify_ipa.sh` refuses a package with no
-root list, which is what keeps a sideloaded build and a build from your own Mac the same. Your
+`package_ipa.sh` requires the source-build roots and `verify_ipa.sh` refuses a package with no root
+list. The package includes only the released Forever profile, never local development profiles. Your
 sideloading tool — or a JIT enabler it installs — signs the app with your own Apple ID and
 provides the memory that External JIT needs.
 
