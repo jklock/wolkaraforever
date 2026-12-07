@@ -7,33 +7,35 @@
  #import "TouchControls.h"
 +#import "AKTouchEventPump.h"
  #import "TouchGamepadLayout.h"
- 
+
  // The guest screen's pixels per point, defined in Screens.m.
-@@ -283,6 +284,7 @@
- 
+@@ -365,6 +366,7 @@
+
  @interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate>
  @property (nonatomic, weak) NSWindow *nsWindow;
 +- (BOOL)ak_needsTrackingEvents;
  @end
- 
+
  @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime; CGPoint _cursorHotSpot;
-@@ -295,6 +297,7 @@
-     NSInteger _touchClickCount;
-     CGSize _touchViewportSize;
+@@ -398,6 +400,7 @@
+     BOOL _rawPointer, _rawCursorActive;
+     double _rawSpeed;
  }
 +- (BOOL)ak_needsTrackingEvents { return _touchControls.configuring || _touchControls.keyboardVisible || _pressedLeft || _pressedRight || _pressedMiddle; }
  - (instancetype)initWithFrame:(CGRect)f {
      if ((self = [super initWithFrame:f])) {
          self.multipleTouchEnabled = NO;
-@@ -803,6 +806,7 @@
+@@ -1113,7 +1116,8 @@
+     AKLog(@"layer depth=%u ptr=%p class=%@ frame=%@ bounds=%@ hidden=%d opacity=%g super=%p",depth,layer,NSStringFromClass(layer.class),NSStringFromCGRect(layer.frame),NSStringFromCGRect(layer.bounds),layer.hidden,layer.opacity,layer.superlayer);
      for(CALayer *child in layer.sublayers) logLayer(child,depth+1);
  }
- @implementation NSWindow { UIWindow *_uiWindow; AKHostView *_host; NSRect _contentRect; NSResponder *_firstResponder; NSUInteger _collectionBehavior; }
+-@implementation NSWindow { UIWindow *_uiWindow; AKHostView *_host; NSRect _contentRect; NSResponder *_firstResponder; NSUInteger _collectionBehavior; id _backgroundColor; BOOL _opaque; size_t _processSlot; BOOL _processExited; }
++@implementation NSWindow { UIWindow *_uiWindow; AKHostView *_host; NSRect _contentRect; NSResponder *_firstResponder; NSUInteger _collectionBehavior; }
 +- (BOOL)ak_needsTrackingEvents { return [_host ak_needsTrackingEvents]; }
  - (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m backing:(NSUInteger)b defer:(BOOL)d {
      static _Atomic NSInteger numbers;
-     if ((self = [super init])) { _contentRect = r; _styleMask=m; self.nextResponder = NSApp; _windowNumber = ++numbers; }
-@@ -1106,6 +1110,8 @@
+     if ((self = [super init])) { _contentRect = r; _styleMask=m; _opaque=YES; self.nextResponder = NSApp; _windowNumber = ++numbers;
+@@ -1554,6 +1558,8 @@
      if(diagnostics<3 && now>=nextDiagnostic && [NSProcessInfo.processInfo.arguments containsObject:@"--sample-native"]) {
          diagnostics++; nextDiagnostic=now+15; [self.keyWindow ak_logLayers];
      }
@@ -42,7 +44,7 @@
      for (BOOL pumped = NO;; pumped = YES) {
          for (NSUInteger i = 0; i < _queue.count; i++) {
              NSEvent *e = _queue[i];
-@@ -1126,20 +1132,19 @@
+@@ -1574,20 +1580,19 @@
          }
          NSTimeInterval left = date ? date.timeIntervalSinceNow : 0;
          if (pumped && left <= 0) return nil;

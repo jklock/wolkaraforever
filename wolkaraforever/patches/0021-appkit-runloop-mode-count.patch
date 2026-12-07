@@ -18,22 +18,15 @@
 # Applies to: translation/AppKit/AppKit.m
 # Upstream: candidate (not submitted).
 #
-diff --git a/translation/AppKit/AppKit.m b/translation/AppKit/AppKit.m
-index 225efa2..168bb71 100644
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
-@@ -8,6 +8,7 @@
- #import <GameController/GameController.h>
- #import <objc/message.h>
- #import <objc/runtime.h>
-+#include <stdatomic.h>
- 
- NSApplication *NSApp;
- 
-@@ -734,6 +735,36 @@ static BOOL AKIsRight(UIEvent *ev) { return (ev.buttonMask & UIEventButtonMaskSe
+@@ -1056,9 +1056,35 @@
  // hidden here are shown again, once no guest window is visible. Not yet
  // validated on a device.
  static NSHashTable<UIWindow *> *guestUIWindows, *coveredWindows;
+-static BOOL guestWindowOption(NSString *argument, const char *name) {
+-    const char *value=getenv(name);
+-    return [NSProcessInfo.processInfo.arguments containsObject:argument] || (value && !strcmp(value,"1"));
 +
 +// Counts run loops entered with the common-modes set.
 +//
@@ -63,12 +56,11 @@ index 225efa2..168bb71 100644
 +        originalRunMode=(void *)method_getImplementation(method);
 +        class_replaceMethod(NSRunLoop.class,@selector(runMode:beforeDate:),(IMP)observedRunMode,method_getTypeEncoding(method));
 +    });
-+}
+ }
  static BOOL coversLauncher(void) {
      static BOOL enabled; static dispatch_once_t once;
-     dispatch_once(&once, ^{
-@@ -1052,6 +1083,7 @@ static void logLayer(CALayer *layer,unsigned depth) {
-     [(e.window ?: self.keyWindow) sendEvent:e];
+@@ -1517,6 +1543,7 @@
+     if (![NSWindow ak_hasExited:target]) [target sendEvent:e];
  }
  - (NSEvent *)nextEventMatchingMask:(NSUInteger)mask untilDate:(NSDate *)date inMode:(NSString *)mode dequeue:(BOOL)dq {
 +    AKWatchRunLoopModes();

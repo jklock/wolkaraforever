@@ -20,11 +20,10 @@
 #
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
-@@ -286,6 +286,15 @@
- @property (nonatomic, weak) NSWindow *nsWindow;
+@@ -369,6 +369,15 @@
  - (BOOL)ak_needsTrackingEvents;
  @end
-+
+
 +// The interface the user chose: "ios" is the mobile (iPhone/Duo) arrangement, anything
 +// else - including a missing or hand-edited value - is iPadOS, the interface every release
 +// through v1.0.7 has had. Read on each use, so a value written between two guests in one
@@ -33,13 +32,35 @@
 +    id value = [NSUserDefaults.standardUserDefaults objectForKey:@"WolkaraForeverInterfaceModeV1"];
 +    return [value isKindOfClass:NSString.class] && [(NSString *)value isEqualToString:@"ios"];
 +}
- 
++
  @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime; CGPoint _cursorHotSpot;
      AKTouchControls *_touchControls;
-@@ -296,11 +305,33 @@
+     AKPerformanceOverlay *_performanceOverlay;
+@@ -378,32 +387,33 @@
      unsigned _lastTouchButton;
      NSInteger _touchClickCount;
      CGSize _touchViewportSize;
+-    NSArray<NSLayoutConstraint *> *_touchRow, *_touchColumn;
+-    CGRect _touchStrip;
+-    CGSize _touchStripSize;
+-    // A touch drag with the right button held (a game's camera): what it
+-    // sent and when the game captured the pointer, for the log.
+-    BOOL _cameraDragging;
+-    CGPoint _cameraTotal;
+-    NSTimeInterval _cameraPressed, _cameraCaptured;
+-    CGFloat _cameraLargestStep;
+-    unsigned _cameraSteps, _cameraWarps, _cameraReports, _cameraEdgeSteps;
+-    // A touch step's own motion, for the event that carries it (postMouse).
+-    BOOL _motionGiven;
+-    CGPoint _motion;
+-    // Raw pointer (pointer acceleration switched off, AKPointerAccelerationEnabled):
+-    // with a mouse attached the iPadOS pointer stays locked, as it is while a
+-    // game captures it, and the free pointer too moves by the mouse's own
+-    // motion times _rawSpeed. iPadOS draws no pointer then; _cursorView does.
+-    // Where iPadOS grants no lock (a window that is not full screen), the
+-    // iPadOS pointer drives the game as before.
+-    BOOL _rawPointer, _rawCursorActive;
+-    double _rawSpeed;
 +    // Direct touch (trackpad off): where the finger came down, whether the gesture is still
 +    // undecided between a tap, a hold and a drag, whether a hold already right-clicked, and
 +    // the hold's timer.
@@ -71,7 +92,7 @@
          // Before the first pointer event the cursor rests mid-window, as a
          // Mac's would somewhere on screen: not in a corner, where a game that
          // polls the position would hover whatever sits there.
-@@ -375,7 +406,11 @@
+@@ -578,7 +588,11 @@
      }
  }
  - (void)touchTrackpadChanged:(BOOL)enabled {
@@ -84,11 +105,16 @@
      if (enabled && !_touchCursorInitialized && self.bounds.size.width > 0 && self.bounds.size.height > 0) {
          _last = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
          self.nsWindow.ak_mouseLocation = CGPointMake(_last.x, self.bounds.size.height - _last.y);
-@@ -634,26 +669,157 @@
-         return YES;
+@@ -942,16 +956,86 @@
      }
      return NO;
-+}
+ }
+-// With the raw pointer, the mouse reports its own buttons (rawButton) at the
+-// game's pointer. UIKit's pointer touches are at the locked iPadOS pointer,
+-// somewhere else, and are not used.
+-- (BOOL)rawPointerOwns:(NSSet<UITouch *> *)touches {
+-    return AKTouchesAreIndirect(touches) && [self rawPointerActive];
+-}
 +// Direct touch, with the trackpad off. A quick tap is a left click where the finger is. A
 +// finger held still for a moment is a right click there, with a tap of haptics so the hold
 +// is felt; sliding after that is a right drag, which turns the character. A finger that
@@ -145,10 +171,11 @@
 +        _pinchCarry -= direction * AKPinchNotch;
 +        [self postScrollNotch:direction];
 +    }
- }
++}
 +- (BOOL)directGestureActive { return _directTouch != nil || _directMulti; }
  - (void)touchesBegan:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
      if ([self handleTrackpadTouches:t event:ev]) return;
+-    if ([self rawPointerOwns:t]) return;
 -    BOOL r = AKIsRight(ev);if(r?_pressedRight:_pressedLeft)return; _last = [t.anyObject locationInView:self];
 +    BOOL r = AKIsRight(ev);
 +    if (!r && AKMobileInterface() && AKIsFinger(t) && ![self usesRelativeMouse]) {
@@ -171,8 +198,9 @@
 +    }
 +    if(r?_pressedRight:_pressedLeft)return; _last = [t.anyObject locationInView:self];
      [self reconcileModifiers:AKMods(ev.modifierFlags)];
-     [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];
- }
+     // A finger's pointer arrives where it landed before the button goes down.
+     // A game's hover state follows mouse-moved events (World of Warcraft's
+@@ -965,17 +1049,70 @@
  - (void)touchesMoved:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
      if ([self handleTrackpadTouches:t event:ev]) return;
      if([self usesRelativeMouse])return;
@@ -204,6 +232,7 @@
 +}
  - (void)touchesEnded:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
      if ([self handleTrackpadTouches:t event:ev]) return;
+-    if ([self rawPointerOwns:t]) return;
 +    if ([self directGestureActive]) {
 +        if (!_directMulti && [t containsObject:_directTouch]) {
 +            [self cancelDirectHold];
@@ -241,6 +270,6 @@
 +    }
 +    [self touchesEnded:t withEvent:ev];
 +}
- 
+
  // UIKit's modifiers at a key or pointer event: a modifier it no longer reports
  // is released, so the guest hears of that even when the key's own release was

@@ -64,13 +64,13 @@ void AKTouchCameraReset(AKTouchCameraGesture *camera, NSString *reason,
     camera->generation++;
     camera->handedOff = NO;
     if (playerCancel) {
-        // The platform's own rule, kept exactly: `AKTrackpadCancel` releases a held button
+        // The platform's own rule, kept exactly: `AKWolkaraTrackpadCancel` releases a held button
         // once and then *suppresses the rest of this gesture until every finger is lifted*, so
         // a cancelled touch cannot turn into a drag. Clearing the pad outright here would hand
         // those leftover fingers to the camera as motion - the jump `blocked` exists to
         // prevent - which is a change to behaviour this build has no reason to make.
         AKTouchCameraSink sink = { emit, context };
-        AKTrackpadCancel(&camera->pad, emit ? AKTouchCameraSinkEmit : NULL, emit ? &sink : NULL);
+        AKWolkaraTrackpadCancel(&camera->pad, emit ? AKTouchCameraSinkEmit : NULL, emit ? &sink : NULL);
         if (!camera->pad.fingers) memset(&camera->pad, 0, sizeof camera->pad);
     } else {
         // Every other exit is the app taking the gesture away - the background, a panel, a
@@ -93,7 +93,7 @@ BOOL AKTouchCameraIsActive(const AKTouchCameraGesture *camera) {
                       camera->pad.blocked);
 }
 
-void AKTouchCameraUpdate(AKTouchCameraGesture *camera, unsigned fingers, double x, double y,
+void AKWolkaraTouchCameraUpdate(AKTouchCameraGesture *camera, unsigned fingers, double x, double y,
                          double time, CGSize surface, AKTrackpadEmit emit, void *context) {
     if (!camera) return;
     camera->width = surface.width;
@@ -114,7 +114,7 @@ void AKTouchCameraUpdate(AKTouchCameraGesture *camera, unsigned fingers, double 
         }
     }
     AKTouchCameraSink sink = { emit, context };
-    AKTrackpadUpdate(&camera->pad, fingers, x, y, time, AKTouchCameraSinkEmit, &sink);
+    AKWolkaraTrackpadUpdate(&camera->pad, fingers, x, y, time, AKTouchCameraSinkEmit, &sink);
     if (!camera->handedOff && camera->pad.fingers > 0 && camera->pad.travelled > AKTouchCameraTapTravel) {
         camera->handedOff = YES;
         AKTouchControllerLog(AKTouchControllerEventThreshold, @"handoff", @{@"control": @"camera"});
@@ -124,7 +124,7 @@ void AKTouchCameraUpdate(AKTouchCameraGesture *camera, unsigned fingers, double 
 BOOL AKTouchCameraHold(AKTouchCameraGesture *camera, double time, AKTrackpadEmit emit, void *context) {
     if (!camera || camera->pad.dragging) return NO;
     AKTouchCameraSink sink = { emit, context };
-    AKTrackpadHold(&camera->pad, time, AKTouchCameraSinkEmit, &sink);
+    AKWolkaraTrackpadHold(&camera->pad, time, AKTouchCameraSinkEmit, &sink);
     // The press itself was logged by the sink, once, with the button it holds.
     return camera->pad.dragging;
 }

@@ -34,8 +34,20 @@ run = body(main, "- (void)runNativeGame:")
 begin = run.find("AKTouchCrashGuardBeginSession()")
 enter = run.find("ng_initialize(")
 check(0 <= begin < enter, "the session begins inside runNativeGame, before ng_initialize enters the guest")
-check(re.search(r"if\s*\(ok\)\s*AKTouchCrashGuardEndSession\(\);\s*else\s*AKTouchCrashGuardAbandonSession\(\);", run) is not None,
-      "a guest that returned ends the session, and one that did not start abandons it")
+initializer = re.search(r"\bBOOL\s+ok\s*=\s*ng_initialize\s*\([^;]+\);", run)
+guest_return = re.search(
+    r"\bBOOL\s+guestClosed\s*=\s*fullStartup\s*&&\s*ng_main_returned\s*\(\s*&guestCode\s*\)\s*;",
+    run,
+)
+check(initializer is not None and guest_return is not None and initializer.end() <= guest_return.start(),
+      "a full guest startup is checked for a completed main return only after initialization")
+closure = re.search(
+    r"\s*if\s*\(\s*ok\s*\|\|\s*guestClosed\s*\)\s*"
+    r"AKTouchCrashGuardEndSession\(\);\s*else\s*AKTouchCrashGuardAbandonSession\(\);",
+    run[guest_return.end():] if guest_return else "",
+)
+check(closure is not None,
+      "initialization success or a completed guest main ends the session; only all other outcomes abandon it")
 check(run.find("AKTouchCrashGuardEndSession()") > enter, "the end follows the guest's return")
 check("AKTouchCrashGuardEndSession()" in body(main, "- (void)closeAfterGuestRefusedToQuit:"),
       "the user's Leave game ends the session")

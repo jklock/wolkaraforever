@@ -60,10 +60,9 @@ else
     if [[ " $* " != *" --self-test "* && " $* " != *" --self-test-input "* ]]; then
         set -- --self-test "$@"
     fi
-    # Both interfaces: the default (iPadOS, what every release through v1.0.7 has) and the
-    # mobile one the launcher selects with WolkaraForeverInterfaceModeV1.
-    # and the iPad touch one (TouchPlay), which is mobile too and is gated on its own.
-    for MODE in "" "--mobile-interface" "--mobile-interface ipadtouch"; do
+    # Exercise all four product interfaces; the ordinary mobile case is not the Duo
+    # layout, and the iPad touch case also has its own TouchPlay contract.
+    for MODE in "" "--mobile-interface" "--mobile-interface iosduo" "--mobile-interface ipadtouch"; do
         LOG="build/touch-gamepad-fixture/self-test$(echo "${MODE:+ $MODE}" | tr -c 'A-Za-z0-9\n' '-').log"
         # simctl may report success even when the app aborts an assertion, so the log decides.
         fixture_launch "$LOG" org.tolkara.tests.touch-gamepad "$@" $MODE
