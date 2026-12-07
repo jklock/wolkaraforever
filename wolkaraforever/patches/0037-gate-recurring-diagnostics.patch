@@ -1,23 +1,23 @@
 # WolkaraForever layer patch 0037 - keep recurring diagnostics out of play
 #
 # Why: production runs must not spend CPU or I/O on instrumentation.  The audio
-# render probe wraps every audio callback and scans its buffers; legacy crypto
-# wrote one synchronous stderr line per decrypt.  Neither changes game behavior,
-# and both remain available only when explicitly requested.
+# render probe scans audio buffers only on request; the callback lease and
+# retired-process silence path stay active even without tracing. Legacy crypto
+# logging also remains available only when explicitly requested.
 #
 # Applies to: translation/AudioToolbox/Output.m
 #             translation/Security/LegacyCrypto.c
+#             tests/test_audio_callback_lifetime.m
 # Upstream: candidate.
 
 diff --git a/translation/AudioToolbox/Output.m b/translation/AudioToolbox/Output.m
 --- a/translation/AudioToolbox/Output.m
 +++ b/translation/AudioToolbox/Output.m
-@@ -3,6 +3,13 @@
- #import "AKSupport.h"
+@@ -4,33 +4,47 @@
+ #import "SessionAudio.h"
  #include <dlfcn.h>
  #include <stdatomic.h>
-+// The probe wraps every audio callback and scans its output.  Audio playback
-+// itself is required for background survival; this measurement is not.
++// Process lifetime protection is required even when diagnostics are off.
 +static BOOL renderProbeEnabled(void) {
 +    static BOOL enabled; static dispatch_once_t once;
 +    dispatch_once(&once, ^{ enabled=[NSProcessInfo.processInfo.arguments containsObject:@"--trace-audio-render"]; });
@@ -26,16 +26,270 @@ diff --git a/translation/AudioToolbox/Output.m b/translation/AudioToolbox/Output
  @interface AKAudioRenderProbe : NSObject {
  @public
      AURenderCallbackStruct original;
-@@ -83,7 +90,7 @@ OSStatus AudioUnitSetProperty(AudioUnit unit,AudioUnitPropertyID property,Audio
-         UInt32 requested=0,current=0;
+     size_t processSlot;
++    BOOL trace;
+     atomic_uint_fast64_t calls, frames, nonzeroBuffers, errors, silent;
+ }
+ @end
+ @implementation AKAudioRenderProbe @end
+-static NSMutableDictionary<NSValue *,NSMutableArray<AKAudioRenderProbe *> *> *renderProbes;
+-static void prepareProbes(void) {
++static NSMutableDictionary<NSValue *,NSMutableArray<AKAudioRenderProbe *> *> *registeredProbes(void) {
++    static NSMutableDictionary<NSValue *,NSMutableArray<AKAudioRenderProbe *> *> *probes;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ probes=[NSMutableDictionary new]; });
++    return probes;
++}
++static void startProbeLogging(void) {
+     static dispatch_once_t once;
+     dispatch_once(&once,^{
+-        renderProbes=[NSMutableDictionary new];
++        NSMutableDictionary *probes=registeredProbes();
+         static dispatch_source_t timer;
+         timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+         dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),5*NSEC_PER_SEC,NSEC_PER_SEC);
+         dispatch_source_set_event_handler(timer,^{
+             NSMutableArray *groups=[NSMutableArray new];
+-            @synchronized(renderProbes) { for(NSArray *group in renderProbes.allValues)[groups addObject:[group copy]]; }
++            @synchronized(probes) { for(NSArray *group in probes.allValues)[groups addObject:[group copy]]; }
+             for(NSArray *group in groups)for(AKAudioRenderProbe *probe in group) {
++                if(!probe->trace)continue;
+                 AKLogC("audio render calls=%llu frames=%llu nonzero_buffers=%llu errors=%llu silence_flags=%llu",(unsigned long long)atomic_load(&probe->calls),(unsigned long long)atomic_load(&probe->frames),(unsigned long long)atomic_load(&probe->nonzeroBuffers),(unsigned long long)atomic_load(&probe->errors),(unsigned long long)atomic_load(&probe->silent));
+             }
+         });dispatch_resume(timer);
+     });
+ }
+ static OSStatus observeRender(void *context,AudioUnitRenderActionFlags *flags,const AudioTimeStamp *time,UInt32 bus,UInt32 frames,AudioBufferList *buffers) {
+-    AKAudioRenderProbe *probe=(__bridge AKAudioRenderProbe *)context;
++    // The unit's successful registration owns this context until native dispose returns.
++    AKAudioRenderProbe *__unsafe_unretained probe=(__bridge AKAudioRenderProbe *)context;
+     if (!AKEnterProcessCallback(probe->processSlot)) {
+         if (buffers) for (UInt32 b=0; b<buffers->mNumberBuffers; b++)
+             if (buffers->mBuffers[b].mData)
+@@ -39,15 +53,18 @@
+         return noErr;
+     }
+     OSStatus status=probe->original.inputProc(probe->original.inputProcRefCon,flags,time,bus,frames,buffers);
++    if(probe->trace) {
++        atomic_fetch_add_explicit(&probe->calls,1,memory_order_relaxed);
++        atomic_fetch_add_explicit(&probe->frames,frames,memory_order_relaxed);
++        if(status)atomic_fetch_add_explicit(&probe->errors,1,memory_order_relaxed);
++        if(flags && (*flags&kAudioUnitRenderAction_OutputIsSilence))atomic_fetch_add_explicit(&probe->silent,1,memory_order_relaxed);
++        if(!status && buffers)for(UInt32 b=0;b<buffers->mNumberBuffers;b++) {
++            const uint8_t *bytes=buffers->mBuffers[b].mData;UInt32 size=buffers->mBuffers[b].mDataByteSize;
++            if(bytes)for(UInt32 i=0;i<size;i++)if(bytes[i]) { atomic_fetch_add_explicit(&probe->nonzeroBuffers,1,memory_order_relaxed);break; }
++        }
++    }
++    // If logging looked at the buffers, keep the process leased until that is done too.
+     AKLeaveProcessCallback(probe->processSlot);
+-    atomic_fetch_add_explicit(&probe->calls,1,memory_order_relaxed);
+-    atomic_fetch_add_explicit(&probe->frames,frames,memory_order_relaxed);
+-    if(status)atomic_fetch_add_explicit(&probe->errors,1,memory_order_relaxed);
+-    if(flags && (*flags&kAudioUnitRenderAction_OutputIsSilence))atomic_fetch_add_explicit(&probe->silent,1,memory_order_relaxed);
+-    if(!status && buffers)for(UInt32 b=0;b<buffers->mNumberBuffers;b++) {
+-        const uint8_t *bytes=buffers->mBuffers[b].mData;UInt32 size=buffers->mBuffers[b].mDataByteSize;
+-        if(bytes)for(UInt32 i=0;i<size;i++)if(bytes[i]) { atomic_fetch_add_explicit(&probe->nonzeroBuffers,1,memory_order_relaxed);break; }
+-    }
+     return status;
+ }
+ static void *native(const char *name) {
+@@ -106,16 +123,26 @@
          if(!data || size!=sizeof requested)s=kAudioUnitErr_InvalidPropertyValue;
          else { memcpy(&requested,data,sizeof requested);s=defaultOutput(&current);if(!s && requested!=current)s=kAudioUnitErr_InvalidPropertyValue; }
--    } else if(property==kAudioUnitProperty_SetRenderCallback && scope==kAudioUnitScope_Input && element==0 && data && size==sizeof(AURenderCallbackStruct) && remoteOutput(unit)) {
-+    } else if(property==kAudioUnitProperty_SetRenderCallback && scope==kAudioUnitScope_Input && element==0 && data && size==sizeof(AURenderCallbackStruct) && remoteOutput(unit) && renderProbeEnabled()) {
-         prepareProbes();AKAudioRenderProbe *probe=[AKAudioRenderProbe new];memcpy(&probe->original,data,size);
-         if(probe->original.inputProc) {
+     } else if(property==kAudioUnitProperty_SetRenderCallback && scope==kAudioUnitScope_Input && element==0 && data && size==sizeof(AURenderCallbackStruct) && remoteOutput(unit)) {
+-        prepareProbes();AKAudioRenderProbe *probe=[AKAudioRenderProbe new];memcpy(&probe->original,data,size);
+-        probe->processSlot=AKCallbackProcess((uintptr_t)probe->original.inputProc);
+-        if(probe->original.inputProc) {
++        AURenderCallbackStruct original;
++        memcpy(&original,data,size);
++        if(original.inputProc) {
++            AKAudioRenderProbe *probe=[AKAudioRenderProbe new];
++            probe->original=original;
++            probe->processSlot=AKCallbackProcess((uintptr_t)original.inputProc);
++            probe->trace=renderProbeEnabled();
              AURenderCallbackStruct observed={observeRender,(__bridge void *)probe};
-
+-            @synchronized(renderProbes) {
+-                NSValue *key=[NSValue valueWithPointer:unit];
+-                if(!renderProbes[key])renderProbes[key]=[NSMutableArray new];
+-                [renderProbes[key] addObject:probe];
++            s=f?f(unit,property,scope,element,&observed,sizeof observed):-4;
++            if(!s) {
++                // Keep previous contexts too: replacing or clearing a callback is not
++                // a guarantee that any in-flight invocation of the old one has returned.
++                NSMutableDictionary *probes=registeredProbes();
++                @synchronized(probes) {
++                    NSValue *key=[NSValue valueWithPointer:unit];
++                    if(!probes[key])probes[key]=[NSMutableArray new];
++                    [probes[key] addObject:probe];
++                }
++                if(probe->trace)startProbeLogging();
+             }
+-            s=f?f(unit,property,scope,element,&observed,sizeof observed):-4;
+         } else s=f?f(unit,property,scope,element,data,size):-4;
+     } else s=f?f(unit,property,scope,element,data,size):-4;
+     if(property==kAudioUnitProperty_StreamFormat && data && size==sizeof(AudioStreamBasicDescription)) {
+@@ -154,6 +181,9 @@
+ }
+ OSStatus AudioComponentInstanceDispose(AudioComponentInstance instance) {
+     OSStatus (*f)(AudioComponentInstance)=native(__func__);OSStatus s=f?f(instance):-4;
+-    if(!s && renderProbes)@synchronized(renderProbes) { [renderProbes removeObjectForKey:[NSValue valueWithPointer:instance]]; }
++    if(!s) {
++        NSMutableDictionary *probes=registeredProbes();
++        @synchronized(probes) { [probes removeObjectForKey:[NSValue valueWithPointer:instance]]; }
++    }
+     return s;
+ }
+diff --git a/tests/test_audio_callback_lifetime.m b/tests/test_audio_callback_lifetime.m
+--- a/tests/test_audio_callback_lifetime.m
++++ b/tests/test_audio_callback_lifetime.m
+@@ -1,31 +1,103 @@
+-// Synthetic callback and native buffers only; no application or audio device runs.
++// Synthetic native registration and buffers only: no game or device audio.
++#import <AudioToolbox/AudioToolbox.h>
++#import <AVFAudio/AVFAudio.h>
++#import <Foundation/Foundation.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <pthread.h>
++#include <string.h>
++
++static AURenderCallbackStruct installed;
++static OSStatus registrationResult, disposeResult;
++static AudioUnit const unit=(AudioUnit)(uintptr_t)1;
++static AudioComponent getComponent(AudioComponentInstance instance) {
++    assert(instance==unit);
++    return (AudioComponent)(uintptr_t)2;
++}
++static OSStatus getDescription(AudioComponent component,AudioComponentDescription *description) {
++    assert(component==(AudioComponent)(uintptr_t)2);
++    *description=(AudioComponentDescription){.componentType=kAudioUnitType_Output,.componentSubType=kAudioUnitSubType_RemoteIO};
++    return noErr;
++}
++static OSStatus setProperty(AudioUnit instance,AudioUnitPropertyID property,AudioUnitScope scope,
++                            AudioUnitElement element,const void *data,UInt32 size) {
++    assert(instance==unit && property==kAudioUnitProperty_SetRenderCallback && scope==kAudioUnitScope_Input && element==0);
++    assert(size==sizeof installed && data);
++    if(!registrationResult)memcpy(&installed,data,size);
++    return registrationResult;
++}
++static OSStatus disposeUnit(AudioComponentInstance instance) {
++    assert(instance==unit);
++    return disposeResult;
++}
++static void *testOpen(const char *path,int flags) {
++    (void)path; (void)flags;
++    return (void *)(uintptr_t)1;
++}
++static void *testSymbol(void *handle,const char *name) {
++    (void)handle;
++    if(!strcmp(name,"AudioUnitSetProperty"))return (void *)setProperty;
++    if(!strcmp(name,"AudioComponentInstanceDispose"))return (void *)disposeUnit;
++    return NULL;
++}
++#define AudioComponentInstanceGetComponent getComponent
++#define AudioComponentGetDescription getDescription
++#define dlopen testOpen
++#define dlsym testSymbol
+ #import "../translation/AudioToolbox/Output.m"
+-#include <assert.h>
+-#include <pthread.h>
++#undef AudioComponentInstanceGetComponent
++#undef AudioComponentGetDescription
++#undef dlopen
++#undef dlsym
++
+ static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t changed=PTHREAD_COND_INITIALIZER;
+ static bool entered, finish;
+ static unsigned calls;
+-static size_t owner(uintptr_t address) { (void)address; return 1; }
++static int guestContext;
++static const AudioTimeStamp timestamp={.mSampleTime=123};
+ static OSStatus render(void *context,AudioUnitRenderActionFlags *flags,const AudioTimeStamp *time,UInt32 bus,UInt32 frames,AudioBufferList *buffers) {
+-    (void)context; (void)flags; (void)time; (void)bus; (void)frames; (void)buffers;
++    assert(context==&guestContext && time==&timestamp && bus==0 && frames==4 && buffers);
++    assert(flags && *flags==kAudioUnitRenderAction_PreRender);
+     pthread_mutex_lock(&gate);
+     calls++; entered=true; pthread_cond_broadcast(&changed);
+     while(!finish) pthread_cond_wait(&changed,&gate);
+     pthread_mutex_unlock(&gate);
+-    return noErr;
++    return 91; // passed through exactly while the process is live
+ }
++static size_t owner(uintptr_t address) { return address==(uintptr_t)render?1:SIZE_MAX; }
++typedef struct { AURenderCallbackStruct callback; AudioUnitRenderActionFlags flags; AudioBufferList buffers; } Invocation;
+ static void *run(void *context) {
+-    @autoreleasepool { assert(!observeRender(context,NULL,NULL,0,0,NULL)); }
++    Invocation *call=context;
++    assert(call->callback.inputProc(call->callback.inputProcRefCon,&call->flags,&timestamp,0,4,&call->buffers)==91);
+     return NULL;
++}
++static OSStatus registerCallback(const AURenderCallbackStruct *callback) {
++    return AudioUnitSetProperty(unit,kAudioUnitProperty_SetRenderCallback,kAudioUnitScope_Input,0,callback,sizeof *callback);
+ }
+ int main(void) { @autoreleasepool {
+     AKConfigureProcessCallbacks(3,owner);
+-    AKAudioRenderProbe *probe=[AKAudioRenderProbe new];
+-    probe->original=(AURenderCallbackStruct){render,NULL};
+-    probe->processSlot=AKCallbackProcess((uintptr_t)render);
++    BOOL trace=[NSProcessInfo.processInfo.arguments containsObject:@"--trace-audio-render"];
++    NSValue *key=[NSValue valueWithPointer:unit];
++    AURenderCallbackStruct guest={render,&guestContext};
++    registrationResult=kAudioUnitErr_InvalidPropertyValue;
++    assert(registerCallback(&guest)==registrationResult && !registeredProbes()[key]);
++    registrationResult=noErr;
++    assert(!registerCallback(&guest));
++    AURenderCallbackStruct first=installed;
++    assert(first.inputProc==observeRender && first.inputProcRefCon!=guest.inputProcRefCon);
++    AKAudioRenderProbe *__unsafe_unretained probe=(__bridge AKAudioRenderProbe *)first.inputProcRefCon;
++    assert(probe->processSlot==1 && probe->trace==trace);
++    assert(!registerCallback(&guest) && registeredProbes()[key].count==2);
++    assert(first.inputProcRefCon!=installed.inputProcRefCon);
++    AURenderCallbackStruct clear={0};
++    assert(!registerCallback(&clear) && !installed.inputProc && registeredProbes()[key].count==2);
++
++    unsigned char samples[17]; memset(samples,0x7f,sizeof samples);
++    Invocation call={.callback=first,.flags=kAudioUnitRenderAction_PreRender,
++        .buffers={.mNumberBuffers=1,.mBuffers={{1,sizeof samples-1,samples}}}};
+     pthread_t thread;
+-    assert(!pthread_create(&thread,NULL,run,(__bridge void *)probe));
++    assert(!pthread_create(&thread,NULL,run,&call));
+     pthread_mutex_lock(&gate);
+     while(!entered) pthread_cond_wait(&changed,&gate);
+     AKRetireProcessCallbacks(1);
+@@ -34,14 +106,25 @@
+     finish=true; pthread_cond_broadcast(&changed); pthread_mutex_unlock(&gate);
+     assert(!pthread_join(thread,NULL));
+     assert(AKProcessCallbacksDrained(1));
+-    unsigned char samples[16]; memset(samples,0x7f,sizeof samples);
+-    AudioBufferList buffers={.mNumberBuffers=1,.mBuffers={{1,sizeof samples,samples}}};
+-    AudioUnitRenderActionFlags flags=0;
+-    assert(!observeRender((__bridge void *)probe,&flags,NULL,0,4,&buffers));
+-    assert(calls==1 && (flags & kAudioUnitRenderAction_OutputIsSilence));
+-    for(size_t i=0;i<sizeof samples;i++) assert(samples[i]==0);
++    assert(atomic_load(&probe->calls)==(trace?1:0));
++    assert(atomic_load(&probe->frames)==(trace?4:0));
++    assert(atomic_load(&probe->errors)==(trace?1:0));
++    assert(call.flags==kAudioUnitRenderAction_PreRender);
++    for(size_t i=0;i<sizeof samples;i++)assert(samples[i]==0x7f);
++    assert(!first.inputProc(first.inputProcRefCon,&call.flags,&timestamp,0,4,&call.buffers));
++    assert(calls==1 && (call.flags & kAudioUnitRenderAction_OutputIsSilence) && (call.flags & kAudioUnitRenderAction_PreRender));
++    for(size_t i=0;i<sizeof samples-1;i++)assert(samples[i]==0);
++    assert(samples[sizeof samples-1]==0x7f);
++    assert(!observeRender(first.inputProcRefCon,NULL,NULL,0,0,NULL));
++    assert(atomic_load(&probe->calls)==(trace?1:0));
+     assert(AKEnterProcessCallback(2)); AKLeaveProcessCallback(2);
+     assert(!AKProcessCallbacksDrained(2));
+     assert(!AKEnterProcessCallback(3));
+-    puts("PASS: in-flight audio drains; retired callbacks produce silence without guest entry");
++
++    disposeResult=kAudioUnitErr_InvalidPropertyValue;
++    assert(AudioComponentInstanceDispose(unit)==disposeResult && registeredProbes()[key].count==2);
++    disposeResult=noErr;
++    assert(!AudioComponentInstanceDispose(unit) && !registeredProbes()[key]);
++    printf("AUDIO_CALLBACK_LIFETIME_PASS: registration, retirement, drain, silence and disposal (trace %s)\n",
++        trace?"on":"off");
+ } }
 diff --git a/translation/Security/LegacyCrypto.c b/translation/Security/LegacyCrypto.c
 --- a/translation/Security/LegacyCrypto.c
 +++ b/translation/Security/LegacyCrypto.c

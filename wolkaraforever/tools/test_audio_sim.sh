@@ -5,7 +5,9 @@
 #     same answers from iOS's HAL;
 #   - a 440 Hz test tone through the game's whole path (tests/test_audio_tone.m: HAL default output -> the HAL output
 #     unit -> the AudioToolbox adapter's RemoteIO -> a render callback), both switch states: RemoteIO pulls about a
-#     second of tone, and with the switch on neither adapter hands a call to iOS's HAL.
+#     second of tone, and with the switch on neither adapter hands a call to iOS's HAL;
+#   - the duplex session model's shared identity and fallback; legacy and modern C API
+#     autorelease lifetime; render callback retirement with tracing disabled and enabled.
 # A simulator, not the iPad: the simulator never loads HAL plug-ins into a process, so whether BTAudioHALPlugin is
 # gone can only be seen in the game's process on an iPad.
 #
@@ -47,4 +49,25 @@ grep -q '\[ak\] audio: HAL avoided (RemoteIO)' "$OUT/tone-on.log"
 xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_tone" "${OFF[@]}" 2>&1 | tee "$OUT/tone-off.log"
 grep -q "calls handed to iOS's HAL: PASS" "$OUT/tone-off.log"
 grep -q '\[ak\] audio: HAL in use (WolkaraForeverAudioAvoidHAL is off)' "$OUT/tone-off.log"
-echo "AUDIO_SIM_PASS: the game's HAL calls and a test tone, with the HAL avoided (0 calls to iOS's HAL) and with it in use"
+# The imported audio fixtures exercise the product-patched adapters, using the same
+# simulator chosen above. Only the session-model fixture needs the generic profile flag,
+# to prove it cannot override the product policy.
+# shellcheck disable=SC2046
+"${CC[@]}" translation/AKSupport/AKSupport.m tests/test_audio_hardware_pool.m \
+    $(cat translation/CoreAudio/ldflags) -framework CoreAudio -o "$OUT/test_audio_hardware_pool"
+xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_hardware_pool" 2>&1 | tee "$OUT/hardware-pool.log"
+grep -q '^AUDIO_HARDWARE_POOL_PASS:' "$OUT/hardware-pool.log"
+
+"${CC[@]}" translation/AKSupport/AKSupport.m translation/CoreAudio/Hardware.m translation/AudioToolbox/Output.m \
+    tests/test_session_audio.m -framework Foundation -framework AVFAudio -framework AudioToolbox -framework CoreAudio \
+    -o "$OUT/test_session_audio"
+SIMCTL_CHILD_TOLKARA_SESSION_AUDIO_ONLY=1 xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_session_audio" 2>&1 | tee "$OUT/session-model.log"
+grep -q '^AUDIO_SESSION_MODEL_PASS:' "$OUT/session-model.log"
+
+"${CC[@]}" translation/AKSupport/AKSupport.m tests/test_audio_callback_lifetime.m \
+    -framework Foundation -framework AudioToolbox -framework AVFAudio -o "$OUT/test_audio_callback_lifetime"
+xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_callback_lifetime" 2>&1 | tee "$OUT/callback-off.log"
+grep -q '^AUDIO_CALLBACK_LIFETIME_PASS:.*(trace off)$' "$OUT/callback-off.log"
+xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_callback_lifetime" --trace-audio-render 2>&1 | tee "$OUT/callback-on.log"
+grep -q '^AUDIO_CALLBACK_LIFETIME_PASS:.*(trace on)$' "$OUT/callback-on.log"
+echo "AUDIO_SIM_PASS: HAL model, RemoteIO tone, session policy and callback lifetime"
