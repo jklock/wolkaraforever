@@ -246,6 +246,27 @@ static WKWebView *LiveOpenFixtureBrowser(TKWoWAddonManagerViewController *page, 
     return web;
 }
 
+// A presented alert is attached before its animation finishes. Dismissing it at
+// attachment time can be ignored by UIKit, leaving the next sheet blocked.
+static BOOL LiveDismissFixtureNotice(TKWoWAddonManagerViewController *page, NSString *title, NSString *message) {
+    __block UIAlertController *notice = nil;
+    BOOL ready = LiveWait(8.0, ^BOOL {
+        UIViewController *top = page.presentedViewController;
+        if (![top isKindOfClass:UIAlertController.class]) return NO;
+        UIAlertController *alert = (UIAlertController *)top;
+        if (![alert.title isEqual:title] || ![alert.message isEqual:message] ||
+            !alert.viewIfLoaded.window || alert.isBeingPresented || alert.isBeingDismissed) return NO;
+        notice = alert;
+        return YES;
+    });
+    if (!ready) return NO;
+    __block BOOL completed = NO;
+    [notice dismissViewControllerAnimated:NO completion:^{ completed = YES; }];
+    return LiveWait(8.0, ^BOOL {
+        return completed && !page.presentedViewController && !notice.viewIfLoaded.window;
+    });
+}
+
 static TKAddonRecord *LiveRecord(TKAddonStore *store, NSString *identifier) {
     for (TKAddonRecord *record in store.records)
         if ([record.identifier isEqual:identifier]) return record;
@@ -491,8 +512,14 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 if (fixtureMode) {
                     NSMutableDictionary *invalid = [provider mutableCopy];
                     invalid[TKAddonProviderProjectID] = @0;
-                    LiveCheck(![store linkRecord:handMade provider:invalid provenance:TKAddonProvenanceUnmanaged error:NULL] &&
-                              !LiveRecord(store, @"HandMade").linked, @"Link project refuses an invalid project without mutating the row");
+                    BOOL invalidProjectRefused = ![store linkRecord:handMade provider:invalid
+                        provenance:TKAddonProvenanceUnmanaged error:NULL];
+                    invalid[TKAddonProviderProjectID] = provider[TKAddonProviderProjectID];
+                    invalid[TKAddonProviderKind] = @"unsupported";
+                    BOOL invalidProviderRefused = ![store linkRecord:handMade provider:invalid
+                        provenance:TKAddonProvenanceUnmanaged error:NULL];
+                    LiveCheck(invalidProjectRefused && invalidProviderRefused && !LiveRecord(store, @"HandMade").linked,
+                              @"Link project refuses invalid project and provider identities without mutating the row");
                 }
                 BOOL linked = [store linkRecord:handMade provider:provider provenance:TKAddonProvenanceUnmanaged error:&linkError];
                 LiveCheck(linked, [NSString stringWithFormat:@"Link project records the project for the on-disk folder%@",
@@ -606,8 +633,9 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             }), @"the browser install presents its actual localized completion notice");
             LiveCheck(FixtureRequestsForPath(@"/v1/mods/search") == requestsBefore,
                       @"the browser acquisition does not perform provider search");
-            [page dismissViewControllerAnimated:NO completion:nil];
-            LivePump(0.25);
+            LiveCheck(LiveDismissFixtureNotice(page, WKLocalized(@"addons.action.installed"),
+                                             WKLocalizedFormat(@"addons.installedStatus", handoff.projectName)),
+                      @"the completed install notice is fully dismissed before reopening the browser");
 
             // Another browser route attempts a local archive outside the exact test
             // allowlist. Assert refusal on-screen and no second installation.
@@ -625,8 +653,9 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                     [((UIAlertController *)notice).message isEqual:WKLocalized(@"addons.browser.untrusted")];
             }), @"the browser rejects an archive from an untrusted host");
             LiveCheck(store.records.count == before, @"the refused archive leaves the store unchanged");
-            [page dismissViewControllerAnimated:NO completion:nil];
-            LivePump(0.25);
+            LiveCheck(LiveDismissFixtureNotice(page, WKLocalized(@"addons.browser.title"),
+                                             WKLocalized(@"addons.browser.untrusted")),
+                      @"the exact rejection notice is fully dismissed before the next workflow");
             liveKey = key;
         } else {
             TKAddonBrowserHandoff *handoff = [TKAddonBrowserHandoff new];
@@ -868,6 +897,14 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         TKAddonHubSetDiagnosticsEnabled(NO);
         TKAddonHubLogFlush();
 
+        // No externally optional branches count towards this deterministic scenario.
+        // In particular, an early prerequisite may not suppress the dependent checks
+        // and still produce a green verdict.
+        if (fixtureMode) {
+            NSInteger observed = livePassed + liveFailed;
+            LiveCheck(observed == 78, [NSString stringWithFormat:
+                @"the complete fixture executed every required assertion (%ld/78 before this guard)", (long)observed]);
+        }
         BOOL ok = liveFailed == 0 && (!fixtureMode || liveSkipped == 0);
         printf("ADDON HUB %s %s: %ld passed, %ld failed, %ld not run (%s)\n",
                fixtureMode ? "FIXTURE" : "LIVE", ok ? "PASS" : "FAIL",
