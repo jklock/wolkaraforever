@@ -49,6 +49,34 @@ static void testEndpointRefresh(void) {
         assert(attempts==2 && browses==2 && probes==(moved?4U:3U) && finished==1);
     }
 
+    // A successful preliminary probe does not override a provider-certified
+    // unavailable attempt. On retry, still browse for a moved advertisement,
+    // even if the original endpoint answers the preliminary probe again.
+    __block unsigned raceAttempts=0, raceBrowses=0, raceProbes=0, raceFinished=0;
+    __block uint16_t racePrevious=0;
+    TKLocalServiceRetry *race=[[TKLocalServiceRetry alloc] initWithTimeout:1 interval:0.01 attempt:^(TKLocalServiceReply reply) {
+        unsigned attempt=++raceAttempts;
+        assert(attempt<=2);
+        TKResolveLocalServicePort(defaultPort,racePrevious,^BOOL{return raceFinished==0;},
+                                  ^(uint16_t port,void (^done)(NSString *,BOOL)) {
+            raceProbes++;
+            assert(port==(raceProbes==3?movedPort:defaultPort));
+            done(@"answer",YES);
+        },^(NSTimeInterval timeout,void (^done)(uint16_t,NSString *)) {
+            assert(attempt==2 && timeout==2); raceBrowses++; done(movedPort,@"new port");
+        },^(uint16_t port,NSString *report) {
+            assert(report.length && port==(attempt==1?defaultPort:movedPort));
+            racePrevious=port;
+            reply(attempt==1?TKLocalServiceUnavailable:TKLocalServiceReady,@"provider result");
+        });
+    }];
+    [race startWithWaiting:nil completion:^(BOOL ready,NSString *report) {
+        assert(ready && [report isEqual:@"provider result"]);
+        raceFinished++;
+    }];
+    pumpUntil(^BOOL{return raceFinished!=0;});
+    assert(raceAttempts==2 && raceBrowses==1 && raceProbes==3 && raceFinished==1);
+
     // A reachable default needs no browse; absent advertisements on retries
     // can still fall back to the previous legitimate endpoint.
     for (unsigned defaultAnswers=0;defaultAnswers<2;defaultAnswers++) {
@@ -83,7 +111,7 @@ static void testEndpointRefresh(void) {
     current=NO;
     lateDiscovery(movedPort,@"late");
     assert(probes==1 && delivered==0);
-    puts("LOCAL-SERVICE ENDPOINT PASS: appearance, movement, default fast path, cached fallback and stale discovery (5 cases)");
+    puts("LOCAL-SERVICE ENDPOINT PASS: appearance, movement, default probe/provider disagreement, default fast path, cached fallback and stale discovery (6 cases)");
 }
 
 int main(void) { @autoreleasepool {

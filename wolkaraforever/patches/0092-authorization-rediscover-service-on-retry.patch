@@ -78,7 +78,7 @@ diff --git a/authorization/App/LocalAuthorization.m b/authorization/App/LocalAut
 -    }];
 +    [self findServicePortAfter:0 isCurrent:^BOOL{return YES;} completion:completion];
 +}
-+// Preserve the default-port fast path; only browse when it is not answering.
++// Preserve the fast path unless discovery must refresh an unavailable endpoint.
 ++ (void)findServicePortAfter:(uint16_t)previousPort isCurrent:(BOOL (^)(void))isCurrent
 +                  completion:(void (^)(uint16_t port,NSString *report))completion {
 +    TKResolveLocalServicePort(TK_AUTH_SERVICE_PORT,previousPort,isCurrent,

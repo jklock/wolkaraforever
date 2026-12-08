@@ -78,7 +78,10 @@ void TKResolveLocalServicePort(uint16_t defaultPort, uint16_t previousPort, BOOL
     if (!isCurrent()) return;
     probe(defaultPort, ^(NSString *first, BOOL answered) {
         if (!isCurrent()) return;
-        if (answered) { completion(defaultPort, first); return; }
+        // The probe and the provider attempt are independent. If the provider
+        // already found the default unavailable, a new probe response must not
+        // keep this retry pinned there: the service may be moving intermittently.
+        if (answered && previousPort!=defaultPort) { completion(defaultPort, first); return; }
         // Only the initial attempt waits for the Local Network prompt. Later
         // attempts refresh a failed endpoint without another long browse.
         discover(previousPort ? 2 : 30, ^(uint16_t advertised, NSString *note) {
