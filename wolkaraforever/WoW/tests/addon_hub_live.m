@@ -491,8 +491,14 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 if (fixtureMode) {
                     NSMutableDictionary *invalid = [provider mutableCopy];
                     invalid[TKAddonProviderProjectID] = @0;
-                    LiveCheck(![store linkRecord:handMade provider:invalid provenance:TKAddonProvenanceUnmanaged error:NULL] &&
-                              !LiveRecord(store, @"HandMade").linked, @"Link project refuses an invalid project without mutating the row");
+                    BOOL invalidProjectRefused = ![store linkRecord:handMade provider:invalid
+                        provenance:TKAddonProvenanceUnmanaged error:NULL];
+                    invalid[TKAddonProviderProjectID] = provider[TKAddonProviderProjectID];
+                    invalid[TKAddonProviderKind] = @"unsupported";
+                    BOOL invalidProviderRefused = ![store linkRecord:handMade provider:invalid
+                        provenance:TKAddonProvenanceUnmanaged error:NULL];
+                    LiveCheck(invalidProjectRefused && invalidProviderRefused && !LiveRecord(store, @"HandMade").linked,
+                              @"Link project refuses invalid project and provider identities without mutating the row");
                 }
                 BOOL linked = [store linkRecord:handMade provider:provider provenance:TKAddonProvenanceUnmanaged error:&linkError];
                 LiveCheck(linked, [NSString stringWithFormat:@"Link project records the project for the on-disk folder%@",
@@ -868,6 +874,14 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         TKAddonHubSetDiagnosticsEnabled(NO);
         TKAddonHubLogFlush();
 
+        // No externally optional branches count towards this deterministic scenario.
+        // In particular, an early prerequisite may not suppress the dependent checks
+        // and still produce a green verdict.
+        if (fixtureMode) {
+            NSInteger observed = livePassed + liveFailed;
+            LiveCheck(observed == 75, [NSString stringWithFormat:
+                @"the complete fixture executed every required assertion (%ld/75 before this guard)", (long)observed]);
+        }
         BOOL ok = liveFailed == 0 && (!fixtureMode || liveSkipped == 0);
         printf("ADDON HUB %s %s: %ld passed, %ld failed, %ld not run (%s)\n",
                fixtureMode ? "FIXTURE" : "LIVE", ok ? "PASS" : "FAIL",
