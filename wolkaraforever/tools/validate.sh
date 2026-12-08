@@ -114,12 +114,22 @@ mkdir -p "$(dirname "$out")"
 # this script - not each of the commands below. Without this, `pilot.sh cycle` recorded a
 # baseline in one directory and `pilot.sh log` looked in another, so the log step could not
 # tell a fresh launch from a stale log.
-export PILOT_SESSION=${PILOT_SESSION:-$(mktemp -d -t pilot-validation)}
+# Only the physical-device sequence calls Pilot. A directory provided by the
+# caller belongs to the caller and must be left intact, even after a failed run.
+owned_pilot_session=""
+if [ "$device" = 1 ] && [ -z "${PILOT_SESSION:-}" ]; then
+    owned_pilot_session=$(mktemp -d -t pilot-validation) || exit 2
+    export PILOT_SESSION="$owned_pilot_session"
+fi
 log=$(mktemp)
 # Written to a temporary file and moved into place at the end, so a run that is
 # interrupted leaves no half-manifest that reads like evidence.
 record=$(mktemp)
-trap 'rm -f "$log" "$record" "$details" "$known_failures"; rm -rf "$PILOT_SESSION"' EXIT
+cleanup() {
+    rm -f "$log" "$record" "${details:-}" "${known_failures:-}"
+    if [ -n "$owned_pilot_session" ]; then rm -rf -- "$owned_pilot_session"; fi
+}
+trap cleanup EXIT
 
 # What the iPad is, in words that can be committed. `devicectl`'s own summary carries
 # the model identifier and the OS version, and the device's UDID as well - which is the
