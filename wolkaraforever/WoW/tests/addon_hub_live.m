@@ -879,8 +879,8 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         // and still produce a green verdict.
         if (fixtureMode) {
             NSInteger observed = livePassed + liveFailed;
-            LiveCheck(observed == 75, [NSString stringWithFormat:
-                @"the complete fixture executed every required assertion (%ld/75 before this guard)", (long)observed]);
+            LiveCheck(observed == 76, [NSString stringWithFormat:
+                @"the complete fixture executed every required assertion (%ld/76 before this guard)", (long)observed]);
         }
         BOOL ok = liveFailed == 0 && (!fixtureMode || liveSkipped == 0);
         printf("ADDON HUB %s %s: %ld passed, %ld failed, %ld not run (%s)\n",
