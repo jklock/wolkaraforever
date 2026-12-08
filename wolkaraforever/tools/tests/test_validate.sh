@@ -61,6 +61,15 @@ cat > "$matrix/bin/xcrun" <<'STUB'
 printf 'unexpected xcrun\n' >> "$CALLS"
 exit 42
 STUB
+cat > "$matrix/bin/mktemp" <<'STUB'
+#!/bin/bash
+if [[ " $* " == *" pilot-validation "* ]]; then
+    printf 'unexpected pilot allocation\n' >> "$CALLS"
+    exit 42
+fi
+exec "$REAL_MKTEMP" "$@"
+STUB
+real_mktemp=$(command -v mktemp)
 chmod +x "$matrix/bin/"*
 cat > "$matrix/step" <<'STUB'
 #!/bin/bash
@@ -114,7 +123,8 @@ gate() {
     shift 3
     : > "$matrix/calls"
     env PATH="$matrix/bin:$PATH" SIMULATOR="$run_lane" UI_POLICY_SIMULATORS='not the lane' \
-        CALLS="$matrix/calls" SCENARIO="$scenario" PILOT_SESSION= \
+        CALLS="$matrix/calls" SCENARIO="$scenario" REAL_MKTEMP="$real_mktemp" \
+        PILOT_SESSION="${provided_pilot_session:-}" \
         "$tools/validate.sh" --group simulator-full --out "$matrix/report.md" "$@" \
         > "$matrix/stdout" 2>&1 || actual=$?
     if [ "$actual" != "$expected_rc" ]; then
@@ -146,8 +156,16 @@ gate '' refuse-missing-lane 2
 [ ! -s "$matrix/calls" ]
 gate off-matrix refuse-off-matrix 2
 [ ! -s "$matrix/calls" ]
+provided_pilot_session="$matrix/caller pilot session"
+mkdir -p "$provided_pilot_session"
+printf '%s\n' 'owned by the caller' > "$provided_pilot_session/sentinel"
+gate "$lane" inherited-pilot 0
+grep -Fxq 'owned by the caller' "$provided_pilot_session/sentinel"
+gate iphone skip 1
+grep -Fxq 'owned by the caller' "$provided_pilot_session/sentinel"
+unset provided_pilot_session
 rm "$tools/test_audio_sim.sh"
 gate iphone missing-fixture 1
 grep -Fq '| the game' "$matrix/report.md"
 grep -Fq 'FAIL (exit 127)' "$matrix/report.md"
-echo 'VALIDATION SIMULATOR MATRIX PASS: 10 cases (host stubs, no simulator or hardware)'
+echo 'VALIDATION SIMULATOR MATRIX PASS: 12 cases (host stubs, no simulator or hardware)'
