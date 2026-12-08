@@ -13,6 +13,15 @@ SIMULATOR=ipad wolkaraforever/tools/validate.sh --group simulator-full
 
 The report names the commit and selected simulator. Each lane includes voice and controller input, touch controls and gamepad (lifecycle and explicit input), TouchPlay wiring, audio, content sizing, background pacing, enrolment reference, translation, Battery Saver, Add-on Hub fixtures, and launcher assertions plus all reviewed screenshot comparisons. A deterministic row reporting skipped work fails the lane; the Add-on Hub must also print its completed fixture verdict. Its explicitly requested live-provider smoke test is separate: it is not a prerequisite, does not substitute for the deterministic suite, and is not a claim about provider availability. For a simulator-only run, do not pass `--device`; the simulator sweep refuses it.
 
+Run the live Add-on Hub separately with an approved Core API key made available to the process as `WK_LIVE_API_KEY`:
+
+```sh
+SIMULATOR=iphone wolkaraforever/tools/test_addon_hub_live.sh --live-provider
+SIMULATOR=ipad wolkaraforever/tools/test_addon_hub_live.sh --live-provider
+```
+
+Use the existing simulator only, never the physical device. The live API-install fixture selects a project that permits distribution and verifies the exact file the install flow will select. The browser drives the public Download control independently of the API install, with earlier alerts dismissed first. A provider refusal, TLS failure, browser challenge, or missing eligible update is not a pass; record the reason and do not bypass HTTPS validation.
+
 The existing `simulator`, `simulator-translation-addons`, and `launcher` groups are subsets intended for focused runs or separate hosted jobs. A green subset is not a full simulator pass. The Mac inventory lists network health explicitly. `test_install.sh` is a dispatcher, covered by `tools/tests/test_test_install.sh`; `test_emulation.sh` is a broader wrapper and would rerun rows; and `test_launcher_matrix.sh --check` repeats the launcher assertions and screenshots already driven by `check_ui_policy.sh`.
 
 `test_emulation.sh` prepares the tree and runs `check_layers.sh`, the platform's own sanitizer suite, and then every layer `test_*.sh` except the `*ui.sh` ones, the sweep itself, and the `test_install.sh` dispatcher. A layer suite failing fails the run; otherwise the platform suite's status is what it reports, and `validate.sh` judges that against `known_platform_failures.txt`.

@@ -3,7 +3,7 @@
 # Default: modeled provider API and downloadable fixture files served on loopback,
 # including a rendered project page and real WebKit download. No provider key.
 # Optional: --live-provider, with WK_LIVE_API_KEY in the invoking environment
-# forwarded to the app for the real provider smoke test. Can report NOT RUN.
+# forwarded to the app for the real provider smoke test. Any NOT RUN fails the smoke.
 set -euo pipefail
 mode=fixture
 case ${1:-} in
@@ -272,7 +272,8 @@ kill -INT "$record_pid" 2>/dev/null || true
 wait "$record_pid" 2>/dev/null || true
 unset record_pid
 cat "$console"
-if ! grep -q "ADDON HUB LIVE PASS" "$console"; then
+if ! grep -Eq '^ADDON HUB LIVE PASS: [1-9][0-9]* passed, 0 failed, 0 not run( |$)' "$console" ||
+   grep -Eq '^LIVE (FAIL|NOT RUN)( |$)' "$console"; then
     echo "add-on hub live: FAILED" >&2
     grep -E "^LIVE " "$console" || true
     exit 1
