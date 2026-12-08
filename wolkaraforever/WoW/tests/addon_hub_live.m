@@ -348,13 +348,69 @@ static NSString *LiveSlug(NSDictionary *project) {
     return [NSURL URLWithString:website].lastPathComponent;
 }
 
+// An HTTP response, even the expected unauthenticated 403, proves the TLS connection worked.
+static BOOL LiveProbeTLS(NSURLSession *session, NSString *label, NSString *address) {
+    __block BOOL done = NO;
+    __block NSInteger status = 0;
+    __block NSError *failure = nil;
+    NSURLSessionDataTask *task = [session dataTaskWithURL:[NSURL URLWithString:address]
+        completionHandler:^(NSData *body, NSURLResponse *response, NSError *error) {
+            (void)body;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([response isKindOfClass:NSHTTPURLResponse.class])
+                    status = ((NSHTTPURLResponse *)response).statusCode;
+                failure = error;
+                done = YES;
+            });
+        }];
+    [task resume];
+    BOOL settled = LiveWait(18.0, ^BOOL { return done; });
+    if (!settled) [task cancel];
+    if (settled && !failure && status > 0) {
+        printf("TRANSPORT %s HTTP %ld\n", label.UTF8String, (long)status);
+        return YES;
+    }
+    NSError *underlying = failure.userInfo[NSUnderlyingErrorKey];
+    printf("TRANSPORT %s FAIL %s/%ld underlying %s/%ld\n", label.UTF8String,
+           (failure.domain ?: @"timeout").UTF8String, (long)failure.code,
+           (underlying.domain ?: @"none").UTF8String, (long)underlying.code);
+    return NO;
+}
+
+static BOOL LiveTransportProbe(UIWindow *window) {
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForRequest = 12.0;
+    config.timeoutIntervalForResource = 15.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+    BOOL provider = LiveProbeTLS(session, @"CurseForge API", @"https://api.curseforge.com/v1/games/1");
+    BOOL control = LiveProbeTLS(session, @"HTTPS control", @"https://example.com/");
+    [session finishTasksAndInvalidate];
+
+    UIViewController *host = [UIViewController new];
+    window.rootViewController = host;
+    [window makeKeyAndVisible];
+    WKWebView *web = [[WKWebView alloc] initWithFrame:window.bounds];
+    [host.view addSubview:web];
+    [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.com/"]]];
+    BOOL webControl = LiveWait(20.0, ^BOOL {
+        return !web.isLoading && [web.URL.host isEqual:@"example.com"] && web.title.length > 0;
+    });
+    printf("TRANSPORT WebKit control %s\n", webControl ? "PASS" : "FAIL");
+    BOOL clean = provider && control && webControl;
+    printf("ADDON HUB TRANSPORT %s\n", clean ? "PASS" : "FAIL");
+    return clean;
+}
+
 BOOL TKAddonHubLiveRequested(void) {
-    return [NSProcessInfo.processInfo.arguments containsObject:@"--live-addons"] ||
+    return [NSProcessInfo.processInfo.arguments containsObject:@"--probe-addon-transport"] ||
+           [NSProcessInfo.processInfo.arguments containsObject:@"--live-addons"] ||
            [NSProcessInfo.processInfo.arguments containsObject:@"--fixture-addons"];
 }
 
 BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
     @autoreleasepool {
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--probe-addon-transport"])
+            return LiveTransportProbe(window);
         livePassed = liveFailed = liveSkipped = 0;
         NSString *documents = LiveDocuments();
         liveKey = [NSProcessInfo.processInfo.environment[@"WK_LIVE_API_KEY"]

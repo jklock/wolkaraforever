@@ -13,7 +13,10 @@ case ${1:-} in
             echo 'Add-on Hub live provider requires WK_LIVE_API_KEY and no other arguments' >&2; exit 2;
         }
         mode=live ;;
-    *) echo "usage: $0 [--live-provider]" >&2; exit 2 ;;
+    --probe-transport)
+        [ $# = 1 ] || { echo 'Use --probe-transport alone' >&2; exit 2; }
+        mode=transport ;;
+    *) echo "usage: $0 [--live-provider|--probe-transport]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 . wolkaraforever/tools/env.sh
@@ -168,6 +171,15 @@ fixture_refuse_if_running "$bundle" || exit 1
 simctl uninstall "$SIM_ID" "$bundle" > /dev/null 2>&1 || true
 simctl install "$SIM_ID" "$APP"
 echo "add-on hub $mode: $(simulator_name "$SIM_ID")"
+
+if [ "$mode" = transport ]; then
+    console="$OUT/console.log"
+    WK_LIVE_API_KEY= SIMCTL_CHILD_WK_LIVE_API_KEY= FIXTURE_STEP_LIMIT=85 \
+        fixture_launch "$console" "$bundle" --probe-addon-transport
+    cat "$console"
+    grep -qx 'ADDON HUB TRANSPORT PASS' "$console"
+    exit
+fi
 
 # Only this test's files are served and only the loopback interface is bound. The OS
 # assigns a port so an unrelated process is neither reused nor evicted.
