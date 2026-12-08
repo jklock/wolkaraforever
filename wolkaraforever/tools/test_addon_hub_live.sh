@@ -38,14 +38,32 @@ simctl() {
     wait "$child"
 }
 
+if [ "${ADDON_HUB_BUILD_ONLY:-0}" != 1 ]; then
+    simulator_use "${SIMULATOR:-ipad}"
+    simulator_ui_lock test_addon_hub_live
+    # Existing per-simulator lock plus this suite's children. Keep the helper's lock
+    # held while cleaning up so another suite cannot race the old recording.
+    cleanup() {
+        if [ -n "${server_pid:-}" ]; then
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+        fi
+        if [ -n "${record_pid:-}" ]; then
+            kill -INT "$record_pid" 2>/dev/null || true
+            wait "$record_pid" 2>/dev/null || true
+        fi
+        rm -rf "$SIM_UI_LOCK"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # A cold simulator can take minutes to start; use the other UI suites' boot budget.
+    FIXTURE_STEP_LIMIT=900 fixture_step "boot of $SIM_NAME" xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
+fi
+
 # An unchanged prepared tree is reused (prepare.sh), so a second suite does not rebuild it.
 WOLKARA_PREPARE_REUSE=1 wolkaraforever/tools/prepare.sh
 cd build/platform
-if [ "${ADDON_HUB_BUILD_ONLY:-0}" != 1 ]; then
-    simulator_use "${SIMULATOR:-ipad}"
-    simctl bootstatus "$SIM_ID" -b > /dev/null
-fi
-
 APP=build/addon-hub-live/AddonHubLive.app
 APP_ABS=$PWD/$APP
 OBJ=build/addon-hub-live/obj
@@ -203,8 +221,6 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as http:
     http.serve_forever()
 PY_SERVER
     server_pid=$!
-    stop_server() { kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; }
-    trap stop_server EXIT
     for _ in $(seq 1 50); do
         [ -s "$port_file" ] && break
         kill -0 "$server_pid" 2>/dev/null || break
@@ -254,6 +270,7 @@ done
 wait "$launch_pid" || true
 kill -INT "$record_pid" 2>/dev/null || true
 wait "$record_pid" 2>/dev/null || true
+unset record_pid
 cat "$console"
 if ! grep -q "ADDON HUB LIVE PASS" "$console"; then
     echo "add-on hub live: FAILED" >&2
