@@ -1842,9 +1842,11 @@ static void TestIPadM5RenderProfile(void) {
     // A session kept from an earlier sign-in, then Play, and the person cancels Face ID. The
     // simulator's own Face ID waits for a match nobody gives, so the answer is the fixture's.
     Method evaluate=class_getInstanceMethod(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:));
+    __block BOOL asked=NO;
     IMP original=method_setImplementation(evaluate, imp_implementationWithBlock(
         ^(__unused LAContext *context, __unused LAPolicy policy, __unused NSString *reason, void (^reply)(BOOL, NSError *)) {
         assert(reason.length);
+        asked=YES;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             reply(NO, [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
         });
@@ -1854,7 +1856,12 @@ static void TestIPadM5RenderProfile(void) {
     NSUInteger launches=self.launches;
     assert([self primary].enabled);
     [self tap];
-    Pump(3.0);
+    // Waited for, not paused for: Face ID was asked, and its cancel has come back and been acted
+    // on, which is when the launcher takes its own taps again. A fixed 3 s pause was enough on a
+    // Mac, but on a loaded hosted runner the answer came later, the login row's tap below was
+    // ignored while the sign-in was still in progress, and the sheet never came (2026-12-08;
+    // reproduced by answering 4 s late). The game would have started by then if it was going to.
+    assert(PumpUntil(^{ return (BOOL)(asked && [[self.controller valueForKey:@"browserLoginAllowed"] boolValue]); }, 20.0));
     assert(self.launches==launches);
     assert(self.controller.presentedViewController==nil);
     for (UIViewController *child in self.controller.childViewControllers)
