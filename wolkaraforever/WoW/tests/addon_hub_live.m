@@ -24,8 +24,6 @@
 @interface TKWoWAddonManagerViewController (LiveProbe)
 - (void)installMod:(NSDictionary *)entry;
 - (void)checkForUpdates;
-- (void)browse;
-- (void)fetchDiscover;
 - (void)startRowActionForRecord:(TKAddonRecord *)record;
 - (void)presentHandoff:(TKAddonBrowserHandoff *)handoff forRecord:(nullable TKAddonRecord *)record;
 - (void)cancelBulkUpdate;
@@ -200,6 +198,15 @@ static void FixtureInstallBoundaries(void) {
         @selector(fileIDFromCurseForgeURL:)), (IMP)FixtureFileIdentity);
 }
 
+static WKWebView *LiveFindBrowser(UIView *view) {
+    if ([view isKindOfClass:WKWebView.class]) return (WKWebView *)view;
+    for (UIView *child in view.subviews) {
+        WKWebView *web = LiveFindBrowser(child);
+        if (web) return web;
+    }
+    return nil;
+}
+
 static TKAddonRecord *LiveRecord(TKAddonStore *store, NSString *identifier) {
     for (TKAddonRecord *record in store.records)
         if ([record.identifier isEqual:identifier]) return record;
@@ -310,7 +317,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         LiveCheck(LiveWait(8.0, ^BOOL { return page.viewIfLoaded.window != nil; }),
                   @"the Add-on Hub is on screen over the fabricated installation");
         LiveCheck(page.tab == TKAddonHubTabMyAddOns, @"and it opens on My Add-ons");
-        TKAddonStore *store = [page valueForKey:@"_store"];
+        TKAddonStore *store = [page valueForKey:@"store"];
         LiveCheck([store isKindOfClass:TKAddonStore.class], @"the page owns a store for the installation's AddOns");
         LiveCheck(store.manifestFormat == 3, @"the manifest is format 3");
         capture(@"live-hub-myaddons");
@@ -335,7 +342,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                                        provenance:TKAddonProvenanceFiles error:&importError];
             LiveCheck(imported, [NSString stringWithFormat:@"the Files import installs the archive%@",
                                  imported ? @"" : [@" - " stringByAppendingString:importError.localizedDescription ?: @"no reason"]]);
-            [page performSelector:@selector(reloadAddons)];
+            [page reloadAddons];
             LiveCheck(store.records.count == before + 1, @"and adds one package");
             TKAddonRecord *item = nil;
             for (TKAddonRecord *record in store.records)
@@ -349,7 +356,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         // 6. A folder that appears on disk is discovered on the next read.
         LiveWrite([addons stringByAppendingPathComponent:@"HandMade/HandMade.toc"],
                   @"## Title: Hand Made\n## Version: 0.1\n## Author: Nobody\n## Interface: 16001\n");
-        [page performSelector:@selector(reloadAddons)];
+        [page reloadAddons];
         TKAddonRecord *handMade = nil;
         for (TKAddonRecord *record in store.records) if ([record.identifier isEqual:@"HandMade"]) handMade = record;
         LiveCheck(handMade != nil, @"a folder written on disk is discovered");
@@ -376,19 +383,21 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             LiveCheck(projects.count > 0, @"and returns projects for it");
 
             // Browse, drawn for real.
-            [page performSelector:@selector(browse)];
-            LiveWait(30.0, ^BOOL { return ((NSArray *)[page valueForKey:@"_results"]).count > 0; });
-            NSArray *results = [page valueForKey:@"_results"];
-            LiveCheck(results.count > 0, @"Browse draws the provider results");
+            [page selectTab:TKAddonHubTabBrowse];
+            LiveCheck(LiveWait(30.0, ^BOOL {
+                NSArray *results = [page valueForKey:@"results"];
+                return page.tab == TKAddonHubTabBrowse &&
+                    (fixtureMode ? results.count == 4 : results.count > 0);
+            }), @"the Browse control draws the expected provider results");
             capture(@"live-hub-browse");
 
             // Discover, drawn for real: three lists, fetched together.
             [page selectTab:TKAddonHubTabDiscover];
-            [page fetchDiscover];
-            LiveWait(45.0, ^BOOL { return ((NSArray *)[page valueForKey:@"_discoverSections"]).count > 0; });
-            LiveCheck(((NSArray *)[page valueForKey:@"_discoverSections"]).count == 3 || (!fixtureMode &&
-                      ((NSArray *)[page valueForKey:@"_discoverSections"]).count > 0),
-                      @"Discover draws the provider sections");
+            LiveCheck(LiveWait(45.0, ^BOOL {
+                NSArray *sections = [page valueForKey:@"discoverSections"];
+                return page.tab == TKAddonHubTabDiscover &&
+                    (fixtureMode ? sections.count == 3 : sections.count > 0);
+            }), @"the Discover control draws the expected provider sections");
             capture(@"live-hub-discover");
             [page selectTab:TKAddonHubTabMyAddOns];
 
@@ -442,7 +451,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 NSError *linkError = nil;
                 LiveCheck([store linkRecord:handMade provider:provider provenance:TKAddonProvenanceUnmanaged error:&linkError],
                           @"Link project records the project for the on-disk folder");
-                [page performSelector:@selector(reloadAddons)];
+                [page reloadAddons];
                 TKAddonRecord *relinked = nil;
                 for (TKAddonRecord *record in store.records) if ([record.identifier isEqual:@"HandMade"]) relinked = record;
                 LiveCheck(relinked && relinked.linked && !relinked.managed, @"and the linked row is not adopted until Update");
@@ -482,7 +491,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                         if (![top isKindOfClass:UINavigationController.class]) return NO;
                         UIViewController *browser = ((UINavigationController *)top).topViewController;
                         if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
-                        web = [browser valueForKey:@"_webView"];
+                        web = LiveFindBrowser(browser.viewIfLoaded);
                         return web != nil && !web.isLoading && web.title.length > 0;
                     });
                     LiveCheck(web != nil && web.title.length > 0, @"the in-app browser loads the real project page");
@@ -534,7 +543,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 if (![top isKindOfClass:UINavigationController.class]) return NO;
                 UIViewController *browser = ((UINavigationController *)top).topViewController;
                 if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
-                web = [browser valueForKey:@"_webView"];
+                web = LiveFindBrowser(browser.viewIfLoaded);
                 return !web.isLoading && [web.title isEqual:@"Fixture Add-on Project"];
             }), @"WebKit renders the offline project page without a provider credential");
             if (web) capture(@"fixture-hub-browser");
@@ -566,7 +575,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 if (![top isKindOfClass:UINavigationController.class]) return NO;
                 UIViewController *browser = ((UINavigationController *)top).topViewController;
                 if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
-                web = [browser valueForKey:@"_webView"];
+                web = LiveFindBrowser(browser.viewIfLoaded);
                 return !web.isLoading && [web.title isEqual:@"Fixture Add-on Project"];
             }), @"a second browser is ready to exercise rejection");
             NSUInteger before = store.records.count;
@@ -597,7 +606,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 if (![top isKindOfClass:UINavigationController.class]) return NO;
                 UIViewController *browser = ((UINavigationController *)top).topViewController;
                 if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
-                web = [browser valueForKey:@"_webView"];
+                web = LiveFindBrowser(browser.viewIfLoaded);
                 return web != nil && web.URL != nil && !web.isLoading && web.title.length > 0;
             });
             // Both browser verdicts are decided after the plain-page control below, so a WebKit
@@ -748,8 +757,9 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 LiveCheck(FixtureRequestsForPath(@"/v1/mods/903/files") == queuedRequests &&
                           !LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID],
                           @"cancellation prevents the queued row from starting or mutating");
-                [page runBulkUpdate:@[LiveRecord(store, @"CancelQueued")]];
-                LiveCheck(LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }) &&
+                TKAddonRecord *remaining = LiveRecord(store, @"CancelQueued");
+                if (remaining) [page runBulkUpdate:@[remaining]];
+                LiveCheck(remaining != nil && LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }) &&
                           [LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID] isEqual:@1303],
                           @"a subsequent Update All can complete and commit its queued row");
             }
@@ -770,13 +780,13 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             initWithAddOnsDirectory:addons edition:@"Forever"];
         [second loadViewIfNeeded];
         TKAddonRecord *reread = nil;
-        for (TKAddonRecord *record in ((TKAddonStore *)[second valueForKey:@"_store"]).records)
+        for (TKAddonRecord *record in ((TKAddonStore *)[second valueForKey:@"store"]).records)
             if ([record.identifier isEqual:@"HandMade"]) reread = record;
         LiveCheck(reread != nil, @"the package is still there on the next launch");
         LiveCheck((!fixtureMode && persistedBefore == nil) || (persistedBefore.length &&
                    [reread.lastUpdateState isEqual:persistedBefore]),
                   @"and its last update word came back with it");
-        LiveCheck(((TKAddonStore *)[second valueForKey:@"_store"]).manifestFormat == 3,
+        LiveCheck(((TKAddonStore *)[second valueForKey:@"store"]).manifestFormat == 3,
                   @"and the manifest is still format 3");
 
         // 10. Backup and restore, through the launcher's own archive, which carries Interface/.
@@ -796,7 +806,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             TKWoWAddonManagerViewController *third = [[TKWoWAddonManagerViewController alloc]
                 initWithAddOnsDirectory:addons edition:@"Forever"];
             [third loadViewIfNeeded];
-            TKAddonStore *reopened = [third valueForKey:@"_store"];
+            TKAddonStore *reopened = [third valueForKey:@"store"];
             LiveCheck(reopened.records.count > 1, @"and the store reads its packages again");
             LiveCheck(reopened.manifestFormat == 3, @"with its manifest intact");
         }
