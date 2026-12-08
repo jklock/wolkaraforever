@@ -24,8 +24,10 @@
 #               simulator                      the touch, voice, controller and audio
 #                                              fixtures, and the quick --full simulator suites
 #                                              (content view, Metal pacing, Keychain)
-#               simulator-translation-addons   the translation adapters and the add-on hub
-#             They are sized to take about as long as each other on a hosted runner.
+#               simulator-translation-addons   the translation adapters and the fixture add-on hub
+#               simulator-full                 every simulator group on one named lane;
+#                                              SIMULATOR=iphone or SIMULATOR=ipad is required
+#             The narrow groups can run on separate hosted runners.
 #             The device steps belong to no group: they need the iPad.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
@@ -45,16 +47,34 @@ while [ $# -gt 0 ]; do
         --device) device=1;;
         --ui-review) shift; ui_review=${1:-};;
         --out) shift; out=${1:-};;
-        --group) shift; group=${1:-};;
+        --group)
+            shift
+            case "${1:-}" in ""|-*) echo 'validate: --group requires a name' >&2; exit 2;; esac
+            group=$1
+            ;;
         *) echo "unknown option: $1" >&2; exit 2;;
     esac
     shift
 done
 
 case "$group" in
-    ""|mac|launcher|simulator|simulator-translation-addons) ;;
-    *) echo "unknown group: $group (mac, launcher, simulator, simulator-translation-addons)" >&2; exit 2;;
+    ""|mac|launcher|simulator|simulator-translation-addons|simulator-full) ;;
+    *) echo "unknown group: $group (mac, launcher, simulator, simulator-translation-addons, simulator-full)" >&2; exit 2;;
 esac
+if [ "$group" = simulator-full ]; then
+    if [ "$device" = 1 ]; then
+        echo 'validate: --group simulator-full cannot be combined with --device' >&2
+        exit 2
+    fi
+    case "${SIMULATOR:-}" in
+        iphone) lane="iPhone Duo" ;;
+        ipad) lane="iPad Pro 13-inch (M5)" ;;
+        *) echo 'validate: simulator-full requires SIMULATOR=iphone or SIMULATOR=ipad' >&2; exit 2 ;;
+    esac
+    # The screenshot workflow normally visits both devices. This lane must use the
+    # same simulator as every other row, even with a conflicting inherited setting.
+    export UI_POLICY_SIMULATORS="$SIMULATOR"
+fi
 # A group runs every step it holds, the --full ones included, and never the device.
 if [ -n "$group" ]; then full=1; device=0; fi
 
@@ -72,7 +92,11 @@ if [ -z "$out" ]; then
     else
         out="logs/validation/$short.md"
     fi
-    [ -z "$group" ] || out="${out%.md}-$group.md"
+    if [ "$group" = simulator-full ]; then
+        out="${out%.md}-$group-$SIMULATOR.md"
+    elif [ -n "$group" ]; then
+        out="${out%.md}-$group.md"
+    fi
 fi
 
 if [ -n "$dirty" ] && [ "$allow_dirty" != 1 ]; then
@@ -121,7 +145,11 @@ device_description() {
     echo
     echo "- Commit: \`$sha\` (branch \`$branch\`)"
     echo "- Recorded: $(date -u '+%Y-%m-%d %H:%M:%SZ')"
-    [ -z "$group" ] || echo "- Group: \`$group\` only - the other groups' steps are not in this file"
+    [ -z "$group" ] || echo "- Group: \`$group\`"
+    if [ "$group" = simulator-full ]; then
+        echo "- Simulator: $lane (\`SIMULATOR=$SIMULATOR\`)"
+        echo "- Scope: deterministic simulator fixtures only; no physical device or live provider run"
+    fi
     if [ -n "$dirty" ]; then
         echo "- **Working tree: dirty** - the results below are not this commit alone:"
         echo
@@ -172,16 +200,44 @@ declare -a step_bodies=()
 # Which group a step belongs to, by the command it runs (see --group above).
 step_group() {
     case "$*" in
-        *check_ui_policy.sh*|*test_wow_launcher_ui.sh*) echo launcher ;;
+        *check_ui_policy.sh*) echo launcher ;;
         *test_touch_*|*test_voice.sh*|*test_controller_input.sh*|*test_audio_sim.sh*|\
-        *test_appkit_content_view.sh*|*test_background_pacing_sim.sh*|*test_enrollment_reference_sim.sh*) echo simulator ;;
+        *test_appkit_content_view.sh*|*test_background_pacing_sim.sh*|*test_enrollment_reference_sim.sh*|\
+        *test_battery_saver.sh*) echo simulator ;;
         *test_translation_sim.sh*|*test_addon_hub_live.sh*) echo simulator-translation-addons ;;
         *tools/pilot.sh*|*device_matrix.sh*) echo device ;;
         *) echo mac ;;
     esac
 }
 # True when the step is to run: no group was asked for, or it is the step's group.
-in_group() { [ -z "${group:-}" ] || [ "$(step_group "$@")" = "$group" ]; }
+in_group() {
+    local step
+    step=$(step_group "$@")
+    case "${group:-}:$step" in
+        :*|simulator-full:simulator|simulator-full:simulator-translation-addons|simulator-full:launcher) return 0 ;;
+    esac
+    [ "$step" = "$group" ]
+}
+
+# A deterministic wrapper that reported incomplete work must never turn green just
+# because it returned zero. Prefixes matter: "is not running" in fixture logs and
+# "0 not run" in a completed summary are ordinary evidence, not a skipped case.
+simulator_row_verdict() {
+    local script=$1
+    if [ "$group" = simulator-full ] || [ "$script" = wolkaraforever/tools/test_addon_hub_live.sh ]; then
+        local skipped
+        if skipped=$(grep -Ei '^[[:space:]]*((FIXTURE|LIVE)[[:space:]]+)?(NOT RUN([^[:alpha:]]|$)|SKIP(PED)?([[:space:]:-]|$))' "$log"); then
+            printf '%s\n' "$skipped" >> "$log"
+            echo 'validate: deterministic simulator step reported skipped work' >> "$log"
+            return 1
+        fi
+    fi
+    if [ "$script" = wolkaraforever/tools/test_addon_hub_live.sh ] &&
+       ! grep -Eq '^ADDON HUB FIXTURE PASS: [1-9][0-9]* passed, 0 failed, 0 not run( |$)' "$log"; then
+        echo 'validate: missing completed Add-on Hub fixture verdict' >> "$log"
+        return 1
+    fi
+}
 
 run_step() {
     local name=$1; shift
@@ -190,6 +246,7 @@ run_step() {
     : > "$log"
     "$@" >> "$log" 2>&1
     local rc=$?
+    if [ "$rc" -eq 0 ] && ! simulator_row_verdict "$1"; then rc=1; fi
     step_names+=("$name")
     if [ $rc -eq 0 ]; then step_results+=("PASS"); else step_results+=("FAIL (exit $rc)"); fi
     step_bodies+=("$( { printf 'Command: %s\n' "$*"; tail -25 "$log"; } | scrub)")
@@ -260,11 +317,10 @@ if [ -n "$ui_review" ]; then
 else
     run_step "immutable launcher UI policy and matrix baselines" wolkaraforever/tools/check_ui_policy.sh || failures=$((failures+1))
 fi
-run_step "validation distinguishes known failures from incomplete suites" wolkaraforever/tools/tests/test_validate.sh || failures=$((failures+1))
+run_step "validation inventory and failure classification" wolkaraforever/tools/tests/test_validate.sh || failures=$((failures+1))
 run_step "install does the right thing per execution mode" wolkaraforever/tools/tests/test_after_install.sh || failures=$((failures+1))
 run_step "External-JIT diagnostics and termination classification" wolkaraforever/tools/test_external_jit_diagnostics.sh || failures=$((failures+1))
 run_step "pilot.sh fails closed and keeps its own session" wolkaraforever/tools/tests/test_pilot.sh || failures=$((failures+1))
-run_step "launcher pages (simulator fixture)" wolkaraforever/tools/test_wow_launcher_ui.sh || failures=$((failures+1))
 run_step "input, voice and config rules (simulator fixture)" wolkaraforever/tools/test_voice.sh || failures=$((failures+1))
 run_step "bounded controller command path (simulator fixture)" wolkaraforever/tools/test_controller_input.sh || failures=$((failures+1))
 # The app language is a product setting, not a build detail: it has its own suite,
@@ -280,6 +336,7 @@ run_step "the closing page ends the process without the game's exit-time teardow
 # mode), so they belong here.
 run_step "on-screen controls and the game text field (simulator fixture)" wolkaraforever/tools/test_touch_controls_ui.sh --self-test || failures=$((failures+1))
 run_step "the on-screen gamepad (simulator fixture)" wolkaraforever/tools/test_touch_gamepad_ui.sh --self-test || failures=$((failures+1))
+run_step "on-screen gamepad input (simulator fixture)" wolkaraforever/tools/test_touch_gamepad_ui.sh --self-test-input || failures=$((failures+1))
 run_step "TouchPlay's contract is loaded at game start (wiring)" wolkaraforever/tools/test_touch_contract_wiring.sh || failures=$((failures+1))
 run_step "iPad touch's crash fallback is wired at every exit (wiring)" wolkaraforever/tools/test_crash_guard_wiring.sh || failures=$((failures+1))
 # The game's sound with and without iOS's HAL (patch 0065): the game's HAL calls and a test tone through both audio
@@ -295,6 +352,8 @@ run_step "local service retry (patch 0006)" wolkaraforever/tools/test_local_serv
 # capability check and the preparation service's one permitted attach. Its probes
 # existed and nothing ran them, so these rows are new coverage, not new behaviour.
 run_step "developer-service handoff (synthetic peer)" wolkaraforever/tools/test_authorization_handoff.sh || failures=$((failures+1))
+run_step "network health policy and lifecycle" wolkaraforever/tools/test_network_health.sh || failures=$((failures+1))
+run_step "history-preserving Tolkara importer" wolkaraforever/tools/tests/test_update_tolkara.sh || failures=$((failures+1))
 run_step "CurseForge response and request contracts" wolkaraforever/tools/test_curseforge.sh || failures=$((failures+1))
 run_step "real ZIP extraction (Swift and pinned ZIPFoundation)" wolkaraforever/tools/test_addon_archive.sh || failures=$((failures+1))
 run_step "the app icon's assets and catalog" wolkaraforever/tools/test_icon_assets.sh || failures=$((failures+1))
@@ -336,12 +395,15 @@ if [ "$full" = 1 ]; then
     run_platform_suite "platform emulation suite" \
         bash -c 'WOLKARA_PREPARE_REUSE=1 wolkaraforever/tools/prepare.sh && bash build/platform/tools/test_emulation.sh' \
         || failures=$((failures+1))
-    run_platform_suite "translation adapters (simulator)" wolkaraforever/tools/test_translation_sim.sh || failures=$((failures+1))
+    # Translation is deterministic; it must pass outright, not get the Mac
+    # platform-emulation allowance for known, unrelated native failures.
+    run_step "translation adapters (simulator)" wolkaraforever/tools/test_translation_sim.sh || failures=$((failures+1))
     # The simulator suites that had no row. `test_launcher_matrix.sh --check` is deliberately
     # not listed: it runs test_wow_launcher_ui.sh on both matrix devices, which the
     # `check_ui_policy.sh` row above already does, and a second identical lane only doubles
     # the run. `test_emulation.sh` is the "run everything" wrapper and would re-run every row.
-    run_step "the add-on hub against the real page (simulator)" wolkaraforever/tools/test_addon_hub_live.sh || failures=$((failures+1))
+    run_step "the add-on hub user flows (simulator fixture)" wolkaraforever/tools/test_addon_hub_live.sh || failures=$((failures+1))
+    run_step "Battery Saver pacing, idle and wake (simulator fixture)" wolkaraforever/tools/test_battery_saver.sh || failures=$((failures+1))
     run_step "content-view sizing for patch 0054 (simulator)" wolkaraforever/tools/test_appkit_content_view.sh || failures=$((failures+1))
     run_step "inactive Metal submission (simulator)" wolkaraforever/tools/test_background_pacing_sim.sh || failures=$((failures+1))
     run_step "the enrolment reference in the Keychain (simulator)" wolkaraforever/tools/test_enrollment_reference_sim.sh || failures=$((failures+1))

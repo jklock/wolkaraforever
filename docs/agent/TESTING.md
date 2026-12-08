@@ -4,7 +4,16 @@
 
 Run the narrowest owning test first. `check_layers.sh` validates layer assembly; `check_docs.sh` validates documentation; source tests validate source behavior; simulator tests validate the project's UIKit fixtures. None substitutes for physical-device behavior.
 
-`validate.sh` is the inventory, not a sample: every suite under `wolkaraforever/tools/` and `wolkaraforever/tools/tests/` has a row there, always or with `--full`, except three. `test_install.sh` is a dispatcher for the separate test app rather than a suite — with no subcommand it prints its own usage and exits 2 — so the sweep skips it and `wolkaraforever/tools/tests/test_test_install.sh` is the row that covers it. `test_battery_saver.sh` and `test_network_health.sh` have no row of their own and are reached only by the `test_emulation.sh` sweep, so a `validate.sh`-only run does not cover Battery Saver or network health; name that when a change touches either. Two more scripts are deliberately not rows, and `validate.sh` says why beside its neighbours: `test_emulation.sh` is the run-everything wrapper and would re-run every row, and `test_launcher_matrix.sh` runs the same two lanes the `check_ui_policy.sh` row already runs.
+`validate.sh --group simulator-full` is the complete deterministic simulator sweep for **one** matrix device. Run both commands serially on the same clean candidate, without changing the reviewed screenshots:
+
+```sh
+SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-full
+SIMULATOR=ipad wolkaraforever/tools/validate.sh --group simulator-full
+```
+
+The report names the commit and selected simulator. Each lane includes voice and controller input, touch controls and gamepad (lifecycle and explicit input), TouchPlay wiring, audio, content sizing, background pacing, enrolment reference, translation, Battery Saver, Add-on Hub fixtures, and launcher assertions plus all reviewed screenshot comparisons. A deterministic row reporting skipped work fails the lane; the Add-on Hub must also print its completed fixture verdict. Its explicitly requested live-provider smoke test is separate: it is not a prerequisite, does not substitute for the deterministic suite, and is not a claim about provider availability. For a simulator-only run, do not pass `--device`; the simulator sweep refuses it.
+
+The existing `simulator`, `simulator-translation-addons`, and `launcher` groups are subsets intended for focused runs or separate hosted jobs. A green subset is not a full simulator pass. The Mac inventory lists network health explicitly. `test_install.sh` is a dispatcher, covered by `tools/tests/test_test_install.sh`; `test_emulation.sh` is a broader wrapper and would rerun rows; and `test_launcher_matrix.sh --check` repeats the launcher assertions and screenshots already driven by `check_ui_policy.sh`.
 
 `test_emulation.sh` prepares the tree and runs `check_layers.sh`, the platform's own sanitizer suite, and then every layer `test_*.sh` except the `*ui.sh` ones, the sweep itself, and the `test_install.sh` dispatcher. A layer suite failing fails the run; otherwise the platform suite's status is what it reports, and `validate.sh` judges that against `known_platform_failures.txt`.
 
