@@ -65,7 +65,7 @@ index dcfc9c6..2930ec5 100644
 +#import <objc/runtime.h>
  extern void AKGuestProcessDidExit(size_t slot);
  extern void AKSetWindowProcess(NSWindow *window,size_t slot);
- 
+
 @@ -68,6 +69,9 @@ extern void AKSetWindowProcess(NSWindow *window,size_t slot);
  - (void)postKeys:(NSSet *)presses down:(BOOL)down;
  - (void)postRelativeMouseX:(CGFloat)dx y:(CGFloat)dy;
@@ -79,7 +79,7 @@ index dcfc9c6..2930ec5 100644
 @@ -117,6 +121,82 @@ static NSEvent *next_input(void) {
      return event;
  }
- 
+
 +// Drive the real adapter handlers without a connected mouse, active scene or
 +// physical input. Fixture capture is independent of the free raw-pointer mode.
 +@interface FixtureMouseWindow : UIWindow
@@ -162,7 +162,7 @@ index dcfc9c6..2930ec5 100644
 @@ -482,6 +562,8 @@ int main(void) { @autoreleasepool {
      assert(((UIView *)mobileHost).multipleTouchEnabled && !pinch.enabled);
      [defaults removeObjectForKey:@"WolkaraForeverInterfaceModeV1"];
- 
+
 +    raw_mouse_button_tests();
 +
      // Windows are numbered once each; with none on screen, none is found.
