@@ -21,8 +21,15 @@
 + (NSNumber *)fileIDFromCurseForgeURL:(NSURL *)url;
 @end
 
+@interface TKCurseForgeClient (LiveFiles)
+- (void)fetchFilesForModID:(NSNumber *)modID completion:(void (^)(NSArray *files, NSError *error))completion;
+@end
+
 @interface TKWoWAddonManagerViewController (LiveProbe)
 - (void)installMod:(NSDictionary *)entry;
+- (void)installCandidate:(TKCurseForgeFileCandidate *)candidate project:(NSDictionary *)project
+               replacing:(TKAddonRecord *)record client:(TKCurseForgeClient *)client name:(NSString *)name
+              completion:(void (^)(BOOL ok, NSError *error))completion;
 - (void)checkForUpdates;
 - (void)startRowActionForRecord:(TKAddonRecord *)record;
 - (void)presentHandoff:(TKAddonBrowserHandoff *)handoff forRecord:(nullable TKAddonRecord *)record;
@@ -399,6 +406,78 @@ static BOOL LiveTransportProbe(UIWindow *window) {
     BOOL clean = provider && control && webControl;
     printf("ADDON HUB TRANSPORT %s\n", clean ? "PASS" : "FAIL");
     return clean;
+}
+
+static void LiveCancelWithOlderRelease(NSDictionary *project, NSString *documents) {
+    if (!liveKey.length || !project) {
+        LiveSkip(@"Update All cancellation - no distributable live project was verified");
+        return;
+    }
+    TKCurseForgeClient *client = [[TKCurseForgeClient alloc] initWithAPIKey:liveKey];
+    __block NSArray *files = nil;
+    __block BOOL received = NO;
+    [client fetchFilesForModID:project[@"id"] completion:^(NSArray *list, NSError *error) {
+        files = error ? nil : list;
+        received = YES;
+    }];
+    if (!LiveWait(12.0, ^BOOL { return received; }) || !files) {
+        LiveCheck(NO, @"live cancellation can read the selected project's file history");
+        return;
+    }
+    TKCurseForgeFileCandidate *current = TKCurseForgeChooseFile(files, @"1.60.1");
+    TKCurseForgeFileCandidate *older = nil;
+    for (id entry in files) {
+        TKCurseForgeFileCandidate *candidate = TKCurseForgeChooseFile(@[entry], @"1.60.1");
+        if ([candidate.file[@"id"] isEqual:current.file[@"id"]] ||
+            ![candidate.file[@"fileDate"] isKindOfClass:NSString.class] ||
+            ![current.file[@"fileDate"] isKindOfClass:NSString.class] ||
+            [candidate.file[@"fileDate"] compare:current.file[@"fileDate"]] != NSOrderedAscending ||
+            !LiveDirectArchive(client, project, candidate, 24u * 1024u * 1024u)) continue;
+        older = candidate;
+        break;
+    }
+    if (!older) {
+        LiveSkip(@"Update All cancellation - the verified project offers no older distributable archive");
+        return;
+    }
+    // Install the actual old archive in a second fixture-owned store, not a fabricated version
+    // label or a mutation of the preceding live/browser fixture.
+    NSString *directory = [[documents stringByAppendingPathComponent:@"LiveCancellation"]
+                            stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    LiveMakeDirectory(directory);
+    TKWoWAddonManagerViewController *bulk = [[TKWoWAddonManagerViewController alloc]
+        initWithAddOnsDirectory:directory edition:@"Forever"];
+    [bulk loadViewIfNeeded];
+    __block BOOL installed = NO, returned = NO;
+    [bulk installCandidate:older project:project replacing:nil client:client
+                      name:project[@"name"] ?: @"Live cancellation fixture"
+                completion:^(BOOL ok, NSError *error) { (void)error; installed = ok; returned = YES; }];
+    LiveCheck(LiveWait(40.0, ^BOOL { return returned; }) && installed,
+              @"an actual older provider archive installs in the cancellation fixture");
+    if (!installed) return;
+    TKAddonStore *bulkStore = [bulk valueForKey:@"store"];
+    TKAddonRecord *row = bulkStore.records.firstObject;
+    NSNumber *oldID = older.file[@"id"];
+    NSNumber *newID = current.file[@"id"];
+    BOOL oldCommitted = row.managed && [row.provider[TKAddonProviderFileID] isEqual:oldID];
+    LiveCheck(oldCommitted, @"the installed row records the real older release");
+    if (!oldCommitted) return;
+
+    [bulk checkForUpdates];
+    BOOL eligible = LiveWait(20.0, ^BOOL {
+        return [bulk updateResultForRecord:LiveRecord(bulkStore, row.identifier)] == TKAddonUpdateResultUpdateAvailable;
+    });
+    LiveCheck(eligible, @"the live provider makes the older installed release eligible for Update All");
+    if (!eligible) return;
+    [bulk runBulkUpdate:@[row]];
+    BOOL started = [[bulk valueForKey:@"bulkUpdating"] boolValue];
+    LiveCheck(started, @"live Update All entered the active state before cancellation");
+    if (!started) return;
+    [bulk cancelBulkUpdate];
+    LiveCheck([[bulk valueForKey:@"bulkCancelled"] boolValue], @"live Update All recorded the cancellation");
+    BOOL settled = LiveWait(45.0, ^BOOL { return ![[bulk valueForKey:@"bulkUpdating"] boolValue]; });
+    LiveCheck(settled && [LiveRecord(bulkStore, row.identifier).provider[TKAddonProviderFileID] isEqual:newID],
+              @"the in-flight live update settled and committed the current release");
 }
 
 BOOL TKAddonHubLiveRequested(void) {
@@ -872,16 +951,8 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                           [LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID] isEqual:@1303],
                           @"a subsequent Update All can complete and commit its queued row");
             }
-        } else if (handMade && [page updateResultForRecord:handMade] == TKAddonUpdateResultUpdateAvailable) {
-            [page runBulkUpdate:@[handMade]];
-            BOOL started = [[page valueForKey:@"bulkUpdating"] boolValue];
-            LiveCheck(started, @"Update All enters the active state");
-            if (started) [page cancelBulkUpdate];
-            LiveCheck(started && LiveWait(15.0, ^BOOL {
-                return ![[page valueForKey:@"bulkUpdating"] boolValue];
-            }), @"Update All settles after cancellation");
         } else {
-            LiveSkip(@"Update All cancellation - nothing was eligible to update");
+            LiveCancelWithOlderRelease(installProject, documents);
         }
 
         // 9. Relaunch: a second page over the same directory reads the same words back.

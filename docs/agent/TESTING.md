@@ -20,7 +20,7 @@ SIMULATOR=iphone wolkaraforever/tools/test_addon_hub_live.sh --live-provider
 SIMULATOR=ipad wolkaraforever/tools/test_addon_hub_live.sh --live-provider
 ```
 
-Use the existing simulator only, never the physical device. The live API-install fixture selects a project that permits distribution and verifies the exact file the install flow will select. The browser drives the public Download control independently of the API install, with earlier alerts dismissed first. A provider refusal, TLS failure, browser challenge, or missing eligible update is not a pass; record the reason and do not bypass HTTPS validation.
+Use the existing simulator only, never the physical device. The live API-install fixture selects a project that permits distribution and verifies the exact file the install flow will select. The browser drives the public Download control independently of the API install, with earlier alerts dismissed first. Live Update All cancellation installs an actual older provider archive in a separate fixture store. A provider refusal, TLS failure, browser challenge, or missing eligible update is not a pass; record the reason and do not bypass HTTPS validation.
 
 To diagnose HTTPS reachability without a credential, run `SIMULATOR=ipad wolkaraforever/tools/test_addon_hub_live.sh --probe-transport` (or `SIMULATOR=iphone` for comparison). It separately reports API transport, a plain HTTPS control, and the same control in WebKit. An HTTP refusal confirms only that TLS connected; it is not an authenticated or end-to-end green result.
 
