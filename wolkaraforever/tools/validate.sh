@@ -276,8 +276,8 @@ run_step "the closing page ends the process without the game's exit-time teardow
 # The two touch fixtures are ours and nothing ran them: not this script, and not either
 # platform suite. That is how a fixture asserting whole-field replacement sat failing for a
 # day while every recorded run said PASS - the assertions were about behaviour the adapter
-# had stopped having, and no step asked. They are bounded (a 30 s watchdog in self-test
-# mode), so they belong here.
+# had stopped having, and no step asked. They are bounded (a watchdog in self-test mode),
+# so they belong here.
 run_step "on-screen controls and the game text field (simulator fixture)" wolkaraforever/tools/test_touch_controls_ui.sh --self-test || failures=$((failures+1))
 run_step "the on-screen gamepad (simulator fixture)" wolkaraforever/tools/test_touch_gamepad_ui.sh --self-test || failures=$((failures+1))
 run_step "TouchPlay's contract is loaded at game start (wiring)" wolkaraforever/tools/test_touch_contract_wiring.sh || failures=$((failures+1))
