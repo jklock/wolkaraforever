@@ -11,6 +11,81 @@ static void settle(void) {
     NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:0.06];
     while(limit.timeIntervalSinceNow>0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
 }
+// Endpoint selection is tested with injected advertisements, not with a
+// real service, transport, identity, or production credentials.
+static void testEndpointRefresh(void) {
+    const uint16_t defaultPort=49152, firstPort=50001, movedPort=50002;
+    for (unsigned moved=0;moved<2;moved++) {
+        __block unsigned attempts=0, browses=0, probes=0, finished=0;
+        __block uint16_t previousPort=0;
+        TKLocalServiceRetry *retry=[[TKLocalServiceRetry alloc] initWithTimeout:1 interval:0.01 attempt:^(TKLocalServiceReply reply) {
+            unsigned attempt=++attempts;
+            assert(attempt<=2);
+            TKResolveLocalServicePort(defaultPort,previousPort,^BOOL{return finished==0;},
+                                      ^(uint16_t port,void (^done)(NSString *,BOOL)) {
+                probes++;
+                assert(port==defaultPort || port==(attempt==1?firstPort:movedPort));
+                // The default service has not appeared. An initial advertised
+                // port can also disappear before the provider checks it.
+                done(@"probe",port==movedPort);
+            },^(NSTimeInterval timeout,void (^done)(uint16_t,NSString *)) {
+                browses++;
+                assert(timeout==(attempt==1?30:2));
+                done(attempt==1?(moved?firstPort:0):movedPort,@"synthetic browse");
+            },^(uint16_t port,NSString *report) {
+                assert([report containsString:@"synthetic browse"]);
+                assert(port==(attempt==1?(moved?firstPort:defaultPort):movedPort));
+                previousPort=port;
+                // Only the synthetic provider's result decides whether to retry,
+                // not the report string or the existence of an endpoint.
+                reply(attempt==1?TKLocalServiceUnavailable:TKLocalServiceReady,@"provider result");
+            });
+        }];
+        [retry startWithWaiting:nil completion:^(BOOL ready,NSString *report) {
+            assert(ready && [report isEqual:@"provider result"]);
+            finished++;
+        }];
+        pumpUntil(^BOOL{return finished!=0;});
+        assert(attempts==2 && browses==2 && probes==(moved?4U:3U) && finished==1);
+    }
+
+    // A reachable default needs no browse; absent advertisements on retries
+    // can still fall back to the previous legitimate endpoint.
+    for (unsigned defaultAnswers=0;defaultAnswers<2;defaultAnswers++) {
+        __block unsigned probes=0, browses=0, delivered=0;
+        TKResolveLocalServicePort(defaultPort,firstPort,^BOOL{return YES;},
+                                  ^(uint16_t port,void (^done)(NSString *,BOOL)) {
+            probes++;
+            assert(port==(probes==1?defaultPort:firstPort));
+            done(@"probe",defaultAnswers!=0);
+        },^(NSTimeInterval timeout,void (^done)(uint16_t,NSString *)) {
+            assert(timeout==2); browses++; done(0,@"no new advertisement");
+        },^(uint16_t port,NSString *report) {
+            assert(report.length && port==(defaultAnswers?defaultPort:firstPort));
+            delivered++;
+        });
+        assert(delivered==1 && probes==(defaultAnswers?1U:2U) && browses==(defaultAnswers?0U:1U));
+    }
+
+    // A late discovery callback must not probe a new port or hand it to the
+    // provider after the original setup has stopped.
+    __block BOOL current=YES;
+    __block void (^lateDiscovery)(uint16_t,NSString *);
+    __block unsigned probes=0, delivered=0;
+    TKResolveLocalServicePort(defaultPort,firstPort,^BOOL{return current;},
+                              ^(uint16_t port,void (^done)(NSString *,BOOL)) {
+        assert(port==defaultPort); probes++; done(@"unavailable",NO);
+    },^(NSTimeInterval timeout,void (^done)(uint16_t,NSString *)) {
+        assert(timeout==2); lateDiscovery=[done copy];
+    },^(uint16_t port,NSString *report) {
+        (void)port; (void)report; delivered++;
+    });
+    current=NO;
+    lateDiscovery(movedPort,@"late");
+    assert(probes==1 && delivered==0);
+    puts("LOCAL-SERVICE ENDPOINT PASS: appearance, movement, default fast path, cached fallback and stale discovery (5 cases)");
+}
+
 int main(void) { @autoreleasepool {
     // Unavailable twice, then ready. Duplicated/stale replies cannot start a
     // second attempt or finish the new one, even when delivered off-main.
@@ -68,5 +143,6 @@ int main(void) { @autoreleasepool {
     pumpUntil(^BOOL{return waiting>0;}); [retry cancel]; settle();
     assert(attempts==1 && completed==1);
     assert(![[TKLocalServiceRetry alloc] initWithTimeout:0 interval:1 attempt:^(TKLocalServiceReply r){(void)r;}]);
+    testEndpointRefresh();
     puts("PASS: local service recovery, sequential retries, terminal proof failure, deadlines, cancellation and stale callbacks");
 } }
