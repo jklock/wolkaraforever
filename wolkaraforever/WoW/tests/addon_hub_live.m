@@ -12,9 +12,15 @@
 #import "../launcher/App/WKLocalization.h"
 #import <objc/message.h>
 #import <WebKit/WebKit.h>
+#import <stdatomic.h>
 
 // The page's own enter points. A fixture drives the controls a person presses; these are the
 // selectors behind them, declared here because they are private to the page.
+@interface TKWoWAddonBrowserViewController (FixturePolicy)
++ (BOOL)isTrustedArchiveURL:(NSURL *)url;
++ (NSNumber *)fileIDFromCurseForgeURL:(NSURL *)url;
+@end
+
 @interface TKWoWAddonManagerViewController (LiveProbe)
 - (void)installMod:(NSDictionary *)entry;
 - (void)checkForUpdates;
@@ -28,9 +34,10 @@
 @end
 
 static NSInteger livePassed, liveFailed, liveSkipped;
+static BOOL fixtureMode;
 
 static void LiveReport(NSString *state, NSString *what) {
-    printf("LIVE %-7s %s\n", state.UTF8String, what.UTF8String);
+    printf("%s %-7s %s\n", fixtureMode ? "FIXTURE" : "LIVE", state.UTF8String, what.UTF8String);
     fflush(stdout);
 }
 
@@ -79,6 +86,126 @@ static NSString *LiveStoredKey(id self, SEL _cmd, NSError **error) {
     return liveKey.length ? liveKey : nil;
 }
 
+// Test-only boundaries. Keep the real API client (serialization, metadata, policy),
+// production UI, URLSession download, WebKit download, and archive transactions. Replace
+// only provider responses and redirect the known synthetic assets to a loopback fixture.
+static NSString *fixtureOrigin;
+static NSString *const SyntheticKey = @"addon-hub-fixture-key";
+static _Atomic(BOOL) fixtureAPIUpdate;
+static NSMutableDictionary<NSString *, NSNumber *> *fixtureRequests;
+static NSDictionary *FixtureProject(NSNumber *projectID) {
+    NSDictionary *metadata = @{
+        @901: @[@"APIInstalled", @"api", @1001],
+        @902: @[@"HandMade", @"handmade", @1202],
+        @903: @[@"CancelQueued", @"cancel", @1303],
+        @904: @[@"BrowserInstalled", @"fixture-browser", @1404],
+    };
+    NSArray *entry = metadata[projectID];
+    if (!entry) return nil;
+    NSNumber *release = [projectID isEqual:@901] && atomic_load(&fixtureAPIUpdate) ? @1002 : entry[2];
+    NSDictionary *file = @{
+        @"id": release, @"fileDate": @"2026-01-01T00:00:00Z", @"fileName": @"Fixture.zip",
+        @"displayName": @"Fixture release", @"isAvailable": @YES, @"gameVersions": @[@"1.60.1"],
+        @"downloadUrl": [NSString stringWithFormat:@"https://fixture.forgecdn.net/assets/%@.zip",
+                         [projectID isEqual:@904] ? @"browser" : entry[1]],
+        @"fileLength": @1024,
+    };
+    return @{@"id": projectID, @"name": entry[0], @"slug": entry[1], @"latestFiles": @[file]};
+}
+static NSUInteger FixtureRequestsForPath(NSString *path) {
+    @synchronized (fixtureRequests) { return [fixtureRequests[path] unsignedIntegerValue]; }
+}
+
+@interface TKAddonFixtureProtocol : NSURLProtocol
+@end
+@implementation TKAddonFixtureProtocol
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { (void)request; return YES; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    // Deny unexpected calls rather than accidentally using the network. A thumbnail or
+    // provider URL absent from this fixture should not fall back to a real request.
+    NSURLRequest *request = self.request;
+    NSString *path = request.URL.path ?: @"";
+    @synchronized (fixtureRequests) { fixtureRequests[path] = @([fixtureRequests[path] unsignedIntegerValue] + 1); }
+    BOOL API = [request.URL.host isEqual:@"api.curseforge.com"] &&
+        [[request valueForHTTPHeaderField:@"x-api-key"] isEqual:SyntheticKey];
+    NSArray *projects = @[FixtureProject(@901), FixtureProject(@902), FixtureProject(@903), FixtureProject(@904)];
+    id data = nil;
+    if (API && [path isEqual:@"/v1/mods/search"]) data = projects;
+    else if (API && [path isEqual:@"/v1/categories"]) data = @[];
+    else if (API && [path isEqual:@"/v1/mods"] && [request.HTTPMethod isEqual:@"POST"]) data = projects;
+    else if (API && [path hasPrefix:@"/v1/mods/"]) {
+        NSArray *parts = request.URL.pathComponents;
+        if (parts.count >= 4) {
+            NSDictionary *project = FixtureProject(@([parts[3] integerValue]));
+            NSArray *files = project[@"latestFiles"];
+            if (parts.count == 4) data = project;
+            else if (parts.count == 5 && [parts[4] isEqual:@"files"]) data = files;
+            else if (parts.count == 7 && [parts[6] isEqual:@"download-url"])
+                data = [files.firstObject objectForKey:@"downloadUrl"];
+        }
+    }
+    NSInteger status = data ? 200 : 404;
+    NSDictionary *body = data ? @{@"data": data, @"pagination": @{@"totalCount": @(projects.count)}} : @{};
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL
+        statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Type": @"application/json"}];
+    [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [self.client URLProtocol:self didLoadData:bytes];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
+@end
+
+static IMP originalConfiguration, originalAssetRequest, originalProjectURL, originalArchiveTrust, originalFileIdentity;
+static NSURLSessionConfiguration *FixtureConfiguration(id receiver, SEL sel) {
+    NSURLSessionConfiguration *configuration = ((NSURLSessionConfiguration *(*)(id, SEL))originalConfiguration)(receiver, sel);
+    configuration.protocolClasses = @[TKAddonFixtureProtocol.class];
+    return configuration;
+}
+static NSURLRequest *FixtureAssetRequest(id receiver, SEL sel, NSString *URL, NSError **error) {
+    NSURLRequest *original = ((NSURLRequest *(*)(id, SEL, NSString *, NSError **))originalAssetRequest)(receiver, sel, URL, error);
+    if (!original || ![original.URL.host isEqual:@"fixture.forgecdn.net"] ||
+        ![@[@"/assets/api.zip", @"/assets/handmade.zip", @"/assets/cancel.zip"] containsObject:original.URL.path]) return nil;
+    return [NSURLRequest requestWithURL:[NSURL URLWithString:[fixtureOrigin stringByAppendingString:original.URL.path]]];
+}
+static NSURL *FixtureProjectURL(TKAddonBrowserHandoff *handoff, SEL sel) {
+    NSURL *original = ((NSURL *(*)(id, SEL))originalProjectURL)(handoff, sel);
+    if (original && [handoff.projectSlug isEqual:@"fixture-browser"])
+        return [NSURL URLWithString:[fixtureOrigin stringByAppendingString:@"/project"]];
+    return original;
+}
+static BOOL FixtureBrowserArchiveURL(NSURL *URL) {
+    return [URL.absoluteString isEqual:[fixtureOrigin stringByAppendingString:@"/project/download/1404"]];
+}
+static BOOL FixtureArchiveTrust(id receiver, SEL sel, NSURL *URL) {
+    return FixtureBrowserArchiveURL(URL) || ((BOOL (*)(id, SEL, NSURL *))originalArchiveTrust)(receiver, sel, URL);
+}
+static NSNumber *FixtureFileIdentity(id receiver, SEL sel, NSURL *URL) {
+    if (FixtureBrowserArchiveURL(URL))
+        URL = [NSURL URLWithString:@"https://www.curseforge.com/wow/addons/fixture-browser/download/1404"];
+    return ((NSNumber *(*)(id, SEL, NSURL *))originalFileIdentity)(receiver, sel, URL);
+}
+static void FixtureInstallBoundaries(void) {
+    fixtureRequests = [NSMutableDictionary new];
+    originalConfiguration = method_setImplementation(class_getClassMethod(NSURLSessionConfiguration.class,
+        @selector(ephemeralSessionConfiguration)), (IMP)FixtureConfiguration);
+    originalAssetRequest = method_setImplementation(class_getInstanceMethod(TKCurseForgeClient.class,
+        @selector(assetRequestForURL:error:)), (IMP)FixtureAssetRequest);
+    originalProjectURL = method_setImplementation(class_getInstanceMethod(TKAddonBrowserHandoff.class,
+        @selector(projectURL)), (IMP)FixtureProjectURL);
+    originalArchiveTrust = method_setImplementation(class_getClassMethod(TKWoWAddonBrowserViewController.class,
+        @selector(isTrustedArchiveURL:)), (IMP)FixtureArchiveTrust);
+    originalFileIdentity = method_setImplementation(class_getClassMethod(TKWoWAddonBrowserViewController.class,
+        @selector(fileIDFromCurseForgeURL:)), (IMP)FixtureFileIdentity);
+}
+
+static TKAddonRecord *LiveRecord(TKAddonStore *store, NSString *identifier) {
+    for (TKAddonRecord *record in store.records)
+        if ([record.identifier isEqual:identifier]) return record;
+    return nil;
+}
+
 // The installation a player's own folder is. Every directory the client, the launcher and an
 // add-on manager touch exists; only the game's code is a placeholder, because this run reads the
 // installation's shape, not its data.
@@ -122,7 +249,8 @@ static NSString *LiveSlug(NSDictionary *project) {
 }
 
 BOOL TKAddonHubLiveRequested(void) {
-    return [NSProcessInfo.processInfo.arguments containsObject:@"--live-addons"];
+    return [NSProcessInfo.processInfo.arguments containsObject:@"--live-addons"] ||
+           [NSProcessInfo.processInfo.arguments containsObject:@"--fixture-addons"];
 }
 
 BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
@@ -131,6 +259,22 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         NSString *documents = LiveDocuments();
         liveKey = [NSProcessInfo.processInfo.environment[@"WK_LIVE_API_KEY"]
                    stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+
+        NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+        NSUInteger fixtureIndex = [arguments indexOfObject:@"--fixture-addons"];
+        fixtureMode = fixtureIndex != NSNotFound;
+        if (fixtureMode) {
+            NSString *port = fixtureIndex + 1 < arguments.count ? arguments[fixtureIndex + 1] : @"";
+            if (!port.length || port.integerValue < 1 || port.integerValue > 65535 ||
+                [port rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) {
+                fprintf(stderr, "ADDON HUB FIXTURE FAIL: missing valid loopback port\n");
+                return NO;
+            }
+            fixtureOrigin = [@"http://127.0.0.1:" stringByAppendingString:port];
+            LiveCheck(liveKey.length == 0, @"the deterministic lane receives no real credential");
+            liveKey = SyntheticKey;
+            FixtureInstallBoundaries();
+        }
 
         // The hub's log is off in the shipped default, which is the state a player has. This run
         // turns it on so its privacy boundary can be read afterwards, and off again at the end.
@@ -227,7 +371,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                 search = [value isKindOfClass:NSDictionary.class] ? value : nil;
             }];
             LiveWait(30.0, ^BOOL { return search != nil || searchError != nil; });
-            LiveCheck(searchError == nil && search != nil, @"the live API answers a search with the stored key");
+            LiveCheck(searchError == nil && search != nil, @"the provider API answers a search with the configured key");
             NSArray *projects = [search[@"data"] isKindOfClass:NSArray.class] ? search[@"data"] : @[];
             LiveCheck(projects.count > 0, @"and returns projects for it");
 
@@ -235,14 +379,16 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             [page performSelector:@selector(browse)];
             LiveWait(30.0, ^BOOL { return ((NSArray *)[page valueForKey:@"_results"]).count > 0; });
             NSArray *results = [page valueForKey:@"_results"];
-            LiveCheck(results.count > 0, @"Browse draws the live results");
+            LiveCheck(results.count > 0, @"Browse draws the provider results");
             capture(@"live-hub-browse");
 
             // Discover, drawn for real: three lists, fetched together.
             [page selectTab:TKAddonHubTabDiscover];
             [page fetchDiscover];
             LiveWait(45.0, ^BOOL { return ((NSArray *)[page valueForKey:@"_discoverSections"]).count > 0; });
-            LiveCheck(((NSArray *)[page valueForKey:@"_discoverSections"]).count > 0, @"Discover draws live sections");
+            LiveCheck(((NSArray *)[page valueForKey:@"_discoverSections"]).count == 3 || (!fixtureMode &&
+                      ((NSArray *)[page valueForKey:@"_discoverSections"]).count > 0),
+                      @"Discover draws the provider sections");
             capture(@"live-hub-discover");
             [page selectTab:TKAddonHubTabMyAddOns];
 
@@ -282,79 +428,90 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                     return result != TKAddonUpdateResultChecking;
                 });
                 LiveCheck(installed && [page updateResultForRecord:installed] == TKAddonUpdateResultUpToDate,
-                          @"the freshly installed package reads Up to date against the live API");
+                          @"the freshly installed package reads Up to date against the provider API");
                 (void)before;
             }
 
             // Link the on-disk folder to a real project, then update it for real.
             if (installProject && handMade) {
+                NSDictionary *linkProject = fixtureMode ? FixtureProject(@902) : installProject;
                 NSDictionary *provider = @{ TKAddonProviderKind: @"curseforge",
-                                            TKAddonProviderProjectID: installProject[@"id"],
-                                            TKAddonProviderProjectSlug: LiveSlug(installProject) ?: @"",
-                                            TKAddonProviderProjectName: installProject[@"name"] ?: @"" };
+                                            TKAddonProviderProjectID: linkProject[@"id"],
+                                            TKAddonProviderProjectSlug: LiveSlug(linkProject) ?: @"",
+                                            TKAddonProviderProjectName: linkProject[@"name"] ?: @"" };
                 NSError *linkError = nil;
                 LiveCheck([store linkRecord:handMade provider:provider provenance:TKAddonProvenanceUnmanaged error:&linkError],
                           @"Link project records the project for the on-disk folder");
                 [page performSelector:@selector(reloadAddons)];
                 TKAddonRecord *relinked = nil;
                 for (TKAddonRecord *record in store.records) if ([record.identifier isEqual:@"HandMade"]) relinked = record;
-                LiveCheck(relinked && relinked.linked, @"and the row is linked afterwards");
-                [page checkForUpdates];
-                LiveWait(60.0, ^BOOL {
-                    return [page updateResultForRecord:relinked] != TKAddonUpdateResultChecking;
-                });
-                LiveCheck([page updateResultForRecord:relinked] == TKAddonUpdateResultUpdateAvailable,
-                          @"a linked folder with no recorded release shows a real update");
-                capture(@"live-hub-update-available");
+                LiveCheck(relinked && relinked.linked && !relinked.managed, @"and the linked row is not adopted until Update");
+                if (fixtureMode) {
+                    [page startRowActionForRecord:relinked];
+                    LiveCheck(LiveWait(12.0, ^BOOL {
+                        return [LiveRecord(store, @"HandMade").provider[TKAddonProviderFileID] isEqual:@1202];
+                    }), @"the row Update commits the new release identity");
+                    LiveCheck([LiveRecord(store, @"HandMade").provenance isEqual:TKAddonProvenanceAPI],
+                              @"the formerly unmanaged row retains the API update provenance");
+                    NSString *toc = [NSString stringWithContentsOfFile:[addons stringByAppendingPathComponent:@"HandMade/HandMade.toc"]
+                                                            encoding:NSUTF8StringEncoding error:NULL];
+                    LiveCheck([toc containsString:@"Version: 2.0"], @"the row Update replaces the actual installed archive");
+                } else {
+                    LiveCheck([page updateResultForRecord:relinked] == TKAddonUpdateResultNotChecked,
+                              @"the linked unmanaged row makes no claim about an unchecked release");
+                }
             }
 
-            // The in-app browser: a real page, then a real download through WKDownload.
-            NSString *slug = browserProject ? LiveSlug(browserProject) : nil;
-            TKAddonBrowserHandoff *handoff = [TKAddonBrowserHandoff new];
-            handoff.projectID = browserProject[@"id"] ?: @0;
-            handoff.projectSlug = slug;
-            handoff.projectName = browserProject[@"name"];
-            TKCurseForgeFileCandidate *browserCandidate = browserProject ? TKCurseForgeChooseFile(browserProject[@"latestFiles"], @"1.60.1") : nil;
-            NSString *archiveURL = [browserCandidate.file[@"downloadUrl"] isKindOfClass:NSString.class]
-                ? browserCandidate.file[@"downloadUrl"] : nil;
-            LiveCheck(handoff.projectURL != nil, @"the handoff names a real project page");
-            if (handoff.projectURL) {
-                [page presentHandoff:handoff forRecord:nil];
-                __block WKWebView *web = nil;
-                LiveWait(8.0, ^BOOL {
-                    UIViewController *top = page.presentedViewController;
-                    if (![top isKindOfClass:UINavigationController.class]) return NO;
-                    UIViewController *browser = ((UINavigationController *)top).topViewController;
-                    if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
-                    web = [browser valueForKey:@"_webView"];
-                    return web != nil && !web.isLoading && web.title.length > 0;
-                });
-                LiveCheck(web != nil && web.title.length > 0, @"the in-app browser loads the real project page");
-                capture(@"live-hub-browser");
-                if (web && archiveURL.length) {
-                    NSUInteger before = store.records.count;
-                    [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:archiveURL]]];
-                    LiveWait(180.0, ^BOOL {
-                        if (store.records.count > before) return YES;
-                        for (TKAddonRecord *record in store.records)
-                            if ([record.provenance isEqual:TKAddonProvenanceBrowser]) return YES;
-                        return NO;
+
+            if (!fixtureMode) {
+                // The in-app browser: a real page, then a real download through WKDownload.
+                NSString *slug = browserProject ? LiveSlug(browserProject) : nil;
+                TKAddonBrowserHandoff *handoff = [TKAddonBrowserHandoff new];
+                handoff.projectID = browserProject[@"id"] ?: @0;
+                handoff.projectSlug = slug;
+                handoff.projectName = browserProject[@"name"];
+                TKCurseForgeFileCandidate *browserCandidate = browserProject ? TKCurseForgeChooseFile(browserProject[@"latestFiles"], @"1.60.1") : nil;
+                NSString *archiveURL = [browserCandidate.file[@"downloadUrl"] isKindOfClass:NSString.class]
+                    ? browserCandidate.file[@"downloadUrl"] : nil;
+                LiveCheck(handoff.projectURL != nil, @"the handoff names a real project page");
+                if (handoff.projectURL) {
+                    [page presentHandoff:handoff forRecord:nil];
+                    __block WKWebView *web = nil;
+                    LiveWait(8.0, ^BOOL {
+                        UIViewController *top = page.presentedViewController;
+                        if (![top isKindOfClass:UINavigationController.class]) return NO;
+                        UIViewController *browser = ((UINavigationController *)top).topViewController;
+                        if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
+                        web = [browser valueForKey:@"_webView"];
+                        return web != nil && !web.isLoading && web.title.length > 0;
                     });
-                    LiveCheck(store.records.count > before,
-                              @"a real archive downloaded in the in-app browser is installed");
-                    BOOL browserProvenance = NO;
-                    for (TKAddonRecord *record in store.records)
-                        if ([record.provenance isEqual:TKAddonProvenanceBrowser]) browserProvenance = YES;
-                    LiveCheck(browserProvenance, @"and recorded as an in-app browser install");
-                } else {
-                    LiveSkip(@"the in-app browser download - that project hands no archive URL to the API");
-                }
-                // The host boundary, live: an archive from anywhere else is refused, not installed.
-                if (web) {
-                    NSUInteger before = store.records.count;
-                    [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.com/evil.zip"]]];
-                    LivePump(3.0);
-                    LiveCheck(store.records.count == before, @"an archive from an untrusted host installs nothing");
+                    LiveCheck(web != nil && web.title.length > 0, @"the in-app browser loads the real project page");
+                    capture(@"live-hub-browser");
+                    if (web && archiveURL.length) {
+                        NSUInteger before = store.records.count;
+                        [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:archiveURL]]];
+                        LiveWait(180.0, ^BOOL {
+                            if (store.records.count > before) return YES;
+                            for (TKAddonRecord *record in store.records)
+                                if ([record.provenance isEqual:TKAddonProvenanceBrowser]) return YES;
+                            return NO;
+                        });
+                        LiveCheck(store.records.count > before,
+                                  @"a real archive downloaded in the in-app browser is installed");
+                        BOOL browserProvenance = NO;
+                        for (TKAddonRecord *record in store.records)
+                            if ([record.provenance isEqual:TKAddonProvenanceBrowser]) browserProvenance = YES;
+                        LiveCheck(browserProvenance, @"and recorded as an in-app browser install");
+                    } else {
+                        LiveSkip(@"the in-app browser download - that project hands no archive URL to the API");
+                    }
+                    // The host boundary, live: an archive from anywhere else is refused, not installed.
+                    if (web) {
+                        NSUInteger before = store.records.count;
+                        [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.com/evil.zip"]]];
+                        LivePump(3.0);
+                        LiveCheck(store.records.count == before, @"an archive from an untrusted host installs nothing");
+                    }
                 }
             }
         }
@@ -362,7 +519,72 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         // 7b. The in-app browser is its own acquisition route. It must find an archive from the
         //     public project page without an API credential, install it as managed, and return a
         //     visible completion state in My Add-ons.
-        {
+        if (fixtureMode) {
+            NSString *key = liveKey;
+            liveKey = nil;
+            NSUInteger requestsBefore = FixtureRequestsForPath(@"/v1/mods/search");
+            TKAddonBrowserHandoff *handoff = [TKAddonBrowserHandoff new];
+            handoff.projectID = @904;
+            handoff.projectSlug = @"fixture-browser";
+            handoff.projectName = @"Fixture Add-on Project";
+            [page presentHandoff:handoff forRecord:nil];
+            __block WKWebView *web = nil;
+            LiveCheck(LiveWait(12.0, ^BOOL {
+                UIViewController *top = page.presentedViewController;
+                if (![top isKindOfClass:UINavigationController.class]) return NO;
+                UIViewController *browser = ((UINavigationController *)top).topViewController;
+                if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
+                web = [browser valueForKey:@"_webView"];
+                return !web.isLoading && [web.title isEqual:@"Fixture Add-on Project"];
+            }), @"WebKit renders the offline project page without a provider credential");
+            if (web) capture(@"fixture-hub-browser");
+            __block BOOL clicked = NO;
+            [web evaluateJavaScript:@"(()=>{const a=document.querySelector('#download');if(!a||!a.getClientRects().length)return false;a.click();return true;})()"
+                  completionHandler:^(id value, NSError *error) { clicked = !error && [value boolValue]; }];
+            LiveCheck(LiveWait(8.0, ^BOOL { return clicked; }), @"the rendered Download affordance is visible and clickable");
+            LiveCheck(LiveWait(15.0, ^BOOL { return LiveRecord(store, @"BrowserInstalled") != nil; }),
+                      @"a real WKDownload archive is installed into My Add-ons");
+            TKAddonRecord *record = LiveRecord(store, @"BrowserInstalled");
+            LiveCheck(record.managed && record.linked && [record.provenance isEqual:TKAddonProvenanceBrowser],
+                      @"the browser installed a managed, linked package with browser provenance");
+            LiveCheck([record.provider[TKAddonProviderFileID] isEqual:@1404] && record.digest.length == 64,
+                      @"the download keeps the rendered file identity and archive digest");
+            LiveCheck(LiveWait(5.0, ^BOOL {
+                return [page.presentedViewController isKindOfClass:UIAlertController.class];
+            }), @"the browser install presents its completion notice");
+            LiveCheck(FixtureRequestsForPath(@"/v1/mods/search") == requestsBefore,
+                      @"the browser acquisition does not perform provider search");
+            [page dismissViewControllerAnimated:NO completion:nil];
+            LivePump(0.25);
+
+            // Another browser route attempts a local archive outside the exact test
+            // allowlist. Assert refusal on-screen and no second installation.
+            [page presentHandoff:handoff forRecord:nil];
+            web = nil;
+            LiveCheck(LiveWait(12.0, ^BOOL {
+                UIViewController *top = page.presentedViewController;
+                if (![top isKindOfClass:UINavigationController.class]) return NO;
+                UIViewController *browser = ((UINavigationController *)top).topViewController;
+                if (![browser isKindOfClass:TKWoWAddonBrowserViewController.class]) return NO;
+                web = [browser valueForKey:@"_webView"];
+                return !web.isLoading && [web.title isEqual:@"Fixture Add-on Project"];
+            }), @"a second browser is ready to exercise rejection");
+            NSUInteger before = store.records.count;
+            LiveCheck(![TKWoWAddonBrowserViewController isTrustedArchiveURL:
+                         [NSURL URLWithString:@"https://example.invalid/untrusted.zip"]],
+                      @"the production policy refuses an external untrusted archive URL");
+            [web loadRequest:[NSURLRequest requestWithURL:
+                [NSURL URLWithString:[fixtureOrigin stringByAppendingString:@"/untrusted.zip"]]]];
+            LiveCheck(LiveWait(8.0, ^BOOL {
+                UIViewController *notice = page.presentedViewController;
+                return [notice isKindOfClass:UIAlertController.class] &&
+                    [((UIAlertController *)notice).message isEqual:WKLocalized(@"addons.browser.untrusted")];
+            }), @"the browser rejects an archive from an untrusted host");
+            LiveCheck(store.records.count == before, @"the refused archive leaves the store unchanged");
+            [page dismissViewControllerAnimated:NO completion:nil];
+            LivePump(0.25);
+            liveKey = key;
+        } else {
             TKAddonBrowserHandoff *handoff = [TKAddonBrowserHandoff new];
             handoff.projectID = @61284;
             handoff.projectSlug = @"details";
@@ -495,7 +717,43 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         }
 
         // 8. Update All: started and cancelled by the player.
-        if (handMade && [page updateResultForRecord:handMade] == TKAddonUpdateResultUpdateAvailable) {
+        if (fixtureMode) {
+            LiveWrite([addons stringByAppendingPathComponent:@"CancelQueued/CancelQueued.toc"],
+                      @"## Title: CancelQueued\n## Version: 0.1\n## Interface: 16001\n");
+            [page reloadAddons];
+            TKAddonRecord *queued = LiveRecord(store, @"CancelQueued");
+            NSDictionary *provider = @{ TKAddonProviderKind: @"curseforge", TKAddonProviderProjectID: @903,
+                TKAddonProviderProjectSlug: @"cancel", TKAddonProviderProjectName: @"CancelQueued" };
+            LiveCheck(queued && [store linkRecord:queued provider:provider provenance:TKAddonProvenanceUnmanaged error:NULL],
+                      @"the second bulk row is linked and eligible");
+            [page reloadAddons];
+            TKAddonRecord *first = LiveRecord(store, @"APIInstalled");
+            TKAddonRecord *second = LiveRecord(store, @"CancelQueued");
+            LiveCheck(first != nil && second.linked, @"both real rows exist before the bulk action");
+            if (first && second.linked) {
+                atomic_store(&fixtureAPIUpdate, YES);
+                [page checkForUpdates];
+                LiveCheck(LiveWait(10.0, ^BOOL {
+                    return [page updateResultForRecord:LiveRecord(store, @"APIInstalled")] == TKAddonUpdateResultUpdateAvailable;
+                }), @"a managed package sees the newly available release during Check for Updates");
+                capture(@"fixture-hub-update-available");
+                NSUInteger queuedRequests = FixtureRequestsForPath(@"/v1/mods/903/files");
+                [page runBulkUpdate:@[first, second]];
+                LiveCheck([[page valueForKey:@"bulkUpdating"] boolValue], @"Update All enters the active state with two rows");
+                [page cancelBulkUpdate];
+                LiveCheck(LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }),
+                          @"Update All settles after cancellation");
+                LiveCheck([LiveRecord(store, @"APIInstalled").provider[TKAddonProviderFileID] isEqual:@1002],
+                          @"the already in-flight transaction is allowed to finish");
+                LiveCheck(FixtureRequestsForPath(@"/v1/mods/903/files") == queuedRequests &&
+                          !LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID],
+                          @"cancellation prevents the queued row from starting or mutating");
+                [page runBulkUpdate:@[LiveRecord(store, @"CancelQueued")]];
+                LiveCheck(LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }) &&
+                          [LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID] isEqual:@1303],
+                          @"a subsequent Update All can complete and commit its queued row");
+            }
+        } else if (handMade && [page updateResultForRecord:handMade] == TKAddonUpdateResultUpdateAvailable) {
             [page runBulkUpdate:@[handMade]];
             LivePump(0.4);
             BOOL wasUpdating = [[page valueForKey:@"bulkUpdating"] boolValue];
@@ -507,7 +765,7 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         }
 
         // 9. Relaunch: a second page over the same directory reads the same words back.
-        NSString *persistedBefore = handMade ? handMade.lastUpdateState : nil;
+        NSString *persistedBefore = LiveRecord(store, @"HandMade").lastUpdateState;
         TKWoWAddonManagerViewController *second = [[TKWoWAddonManagerViewController alloc]
             initWithAddOnsDirectory:addons edition:@"Forever"];
         [second loadViewIfNeeded];
@@ -515,7 +773,8 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         for (TKAddonRecord *record in ((TKAddonStore *)[second valueForKey:@"_store"]).records)
             if ([record.identifier isEqual:@"HandMade"]) reread = record;
         LiveCheck(reread != nil, @"the package is still there on the next launch");
-        LiveCheck(persistedBefore == nil || [reread.lastUpdateState isEqual:persistedBefore],
+        LiveCheck((!fixtureMode && persistedBefore == nil) || (persistedBefore.length &&
+                   [reread.lastUpdateState isEqual:persistedBefore]),
                   @"and its last update word came back with it");
         LiveCheck(((TKAddonStore *)[second valueForKey:@"_store"]).manifestFormat == 3,
                   @"and the manifest is still format 3");
@@ -560,9 +819,11 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
         TKAddonHubSetDiagnosticsEnabled(NO);
         TKAddonHubLogFlush();
 
-        printf("ADDON HUB LIVE %s: %ld passed, %ld failed, %ld not run (%s)\n",
-               liveFailed == 0 ? "PASS" : "FAIL", (long)livePassed, (long)liveFailed, (long)liveSkipped,
-               liveKey.length ? "API key supplied" : "no API key");
-        return liveFailed == 0;
+        BOOL ok = liveFailed == 0 && (!fixtureMode || liveSkipped == 0);
+        printf("ADDON HUB %s %s: %ld passed, %ld failed, %ld not run (%s)\n",
+               fixtureMode ? "FIXTURE" : "LIVE", ok ? "PASS" : "FAIL",
+               (long)livePassed, (long)liveFailed, (long)liveSkipped,
+               fixtureMode ? "offline provider and loopback browser" : "real provider");
+        return ok;
     }
 }
