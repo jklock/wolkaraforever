@@ -88,6 +88,17 @@ If a phone call interrupts Forever, returning to the game restores its active au
 
 ## Get help safely
 
+**Game closed** means the game started and then exited. In an External JIT
+diagnostic, `native-return-guest-exit-nonzero` means it exited with an error code;
+it is not the same as a failed start (`native-return-stopped`). Keep the log
+if the game closed unexpectedly.
+
+With **Developer service**, WolkaraForever can look again for the device’s
+service during a short, bounded retry if the service is unavailable. Give it
+time to finish, and allow **Local Network** access if prompted so it can find
+a changed port. Finding the service does not verify enrollment. Authentication
+failures still stop startup; check **Technical details** for the reason.
+
 When something fails, send a log — it takes a few taps and needs no computer:
 [Send us a log](SENDING_LOGS.md) shows where **Settings → Diagnostics and logs → Logs and
 reports** is, which file to pick, and how to share it.
