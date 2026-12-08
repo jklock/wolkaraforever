@@ -21,7 +21,7 @@ else
     upstream_tree=$(git rev-parse "upstream/main^{tree}" 2>/dev/null)
     platform_tree=$(git rev-parse "HEAD:platform" 2>/dev/null)
     if [ -z "$platform_tree" ]; then
-        bad "platform/ is not vendored yet (git subtree add --prefix=platform upstream main --squash)"
+        bad "HEAD has no platform tree; switch to a verified revision containing the vendored tree before running update_tolkara.sh"
     elif [ "$platform_tree" = "$upstream_tree" ]; then
         ok "platform/ is byte-identical to upstream/main ($pinned, $platform_tree)"
     else

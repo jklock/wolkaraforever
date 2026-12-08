@@ -12,9 +12,14 @@ static NSString *WKExternalJITPath;
 NSString *WKExternalJITDiagnosticsPath(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+#if defined(WOLKARA_EXTERNAL_JIT_DIAGNOSTICS_FIXTURE)
+        // The offline test must never read or overwrite the normal diagnostics log.
+        WKExternalJITPath = NSProcessInfo.processInfo.environment[@"WOLKARA_FIXTURE_LOG"];
+#else
         NSString *documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
         [[NSFileManager defaultManager] createDirectoryAtPath:documents withIntermediateDirectories:YES attributes:nil error:NULL];
         WKExternalJITPath = [documents stringByAppendingPathComponent:@"external-jit-diagnostics.log"];
+#endif
     });
     return WKExternalJITPath;
 }
@@ -62,6 +67,10 @@ void WKExternalJITDiagnosticsMemory(NSString *checkpoint) {
         info.phys_footprint, info.resident_size, info.virtual_size, info.internal, info.compressed, available]);
 }
 
-void WKExternalJITDiagnosticsFinish(BOOL success) {
-    WKExternalJITWrite(success ? @"native-return success" : @"native-return stopped");
+void WKExternalJITDiagnosticsFinish(BOOL success, BOOL guestClosed, int guestCode) {
+    if (guestClosed) {
+        WKExternalJITWrite([NSString stringWithFormat:@"native-return guest-exit code=%d", guestCode]);
+    } else {
+        WKExternalJITWrite(success ? @"native-return success" : @"native-return stopped");
+    }
 }

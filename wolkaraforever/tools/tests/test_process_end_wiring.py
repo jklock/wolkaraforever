@@ -29,6 +29,9 @@ check("fullStartup && ng_main_returned(&guestCode)" in main and
 check('guestClosed?WKLocalized(@"shell.session.gameClosed")' in main and
       ': WKLocalized(@"shell.didNotStart")' in main,
       "the product distinguishes main returning from a failed entry on the closing path")
+check("WKExternalJITDiagnosticsFinish(ok, guestClosed, guestCode)" in main and
+      'guestClosed ? [app.name stringByAppendingString:WKLocalized(@"shell.hasClosed")]' in main,
+      "diagnostics and closing UI use the same guest-return result")
 check('#import "ProcessEnd.h"' in main, "main.m imports ProcessEnd.h")
 
 raise SystemExit(bool(failures))
