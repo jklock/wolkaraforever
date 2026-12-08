@@ -60,7 +60,7 @@ if [ "$classify_termination" = 1 ]; then
     outcome=$(python3 wolkaraforever/tools/classify_external_jit.py --native "$native" --host "$host")
     echo "verify_external_jit: termination=$outcome"
     case "$outcome" in
-        native-return-success|native-return-stopped) ;;
+        native-return-success|native-return-stopped|native-return-guest-exit-nonzero) ;;
         *) echo "verify_external_jit: collect both files with the source SHA and report this outcome before retrying" >&2; exit 1;;
     esac
 fi

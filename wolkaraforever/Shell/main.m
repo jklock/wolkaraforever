@@ -1631,7 +1631,7 @@ static void EndClosingProcess(void) {
     WKHostLifetimeDiagnosticsFinish(ok);
     if (externalJIT) {
         WKExternalJITDiagnosticsMemory(@"native-return");
-        WKExternalJITDiagnosticsFinish(ok);
+        WKExternalJITDiagnosticsFinish(ok, guestClosed, guestCode);
     }
     NSString *guestDamage=[NSUserDefaults.standardUserDefaults stringForKey:@"WolkaraForever.GuestFailure.DamagedInstallation"];
     NSString *guestAlert=[NSUserDefaults.standardUserDefaults stringForKey:@"WolkaraForever.GuestAlert.Last"];
