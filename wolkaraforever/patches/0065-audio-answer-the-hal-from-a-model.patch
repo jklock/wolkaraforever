@@ -420,18 +420,30 @@ diff --git a/translation/AudioToolbox/Output.m b/translation/AudioToolbox/Output
 diff --git a/tests/test_audio_hardware_pool.m b/tests/test_audio_hardware_pool.m
 --- a/tests/test_audio_hardware_pool.m
 +++ b/tests/test_audio_hardware_pool.m
-@@ -12,32 +12,60 @@
+@@ -1,5 +1,5 @@
+-// A native HAL implementation may autorelease even through a C API. The caller
+-// deliberately has no pool: every adapter call must drain native temporaries.
++// Native HAL can autorelease even through a C API. The caller has no pool:
++// each adapter entry point must drain native temporaries before returning.
+ #import <Foundation/Foundation.h>
+ #import <AVFAudio/AVFAudio.h>
+ #include <dlfcn.h>
+@@ -7,37 +7,217 @@
+ #include <stdatomic.h>
+ #include <assert.h>
+ static atomic_uint released;
++static _Thread_local OSStatus expected;
+ @interface AudioTemporary : NSObject @end
+ @implementation AudioTemporary
  - (void)dealloc { atomic_fetch_add(&released,1); }
  @end
  extern void *objc_autorelease(void *);
-+static void autoreleaseTemporary(void) {
-+    (void)objc_autorelease((__bridge_retained void *)[AudioTemporary new]);
-+}
- static OSStatus fakeInfo(UInt32 property,UInt32 *size,Boolean *writable) {
--    (void)objc_autorelease((__bridge_retained void *)[AudioTemporary new]);
-+    autoreleaseTemporary();
-     *size=123;*writable=false;
-     return property ? 0 : -4;
+-static OSStatus fakeInfo(UInt32 property,UInt32 *size,Boolean *writable) {
++static OSStatus temporary(void) {
+     (void)objc_autorelease((__bridge_retained void *)[AudioTemporary new]);
+-    *size=123;*writable=false;
+-    return property ? 0 : -4;
++    return expected;
  }
  static void *testOpen(const char *path,int flags) { (void)path;(void)flags;return (void *)1; }
 -static void *testSymbol(void *handle,const char *name) {
@@ -443,50 +455,210 @@ diff --git a/tests/test_audio_hardware_pool.m b/tests/test_audio_hardware_pool.m
  #include "../translation/CoreAudio/Hardware.m"
  #undef dlopen
  #undef dlsym
-+static OSStatus fakeData(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,
-+                         const void *qualifier,UInt32 *size,void *data) {
-+    assert(object==42 && address->mSelector=='lnam' && !qualifierSize && !qualifier);
-+    assert(size && *size==sizeof(CFStringRef) && data);
-+    autoreleaseTemporary();
-+    CFStringRef value=CFBridgingRetain([NSString stringWithFormat:@"native route %u",(unsigned)object]);
-+    memcpy(data,&value,sizeof value);
-+    return noErr;
++
++enum { Device=42, Property='tst!', Channel=2, Data=123, Iterations=2000, EntryPoints=18 };
++static int argument;
++static dispatch_queue_t callbackQueue;
++static OSStatus hardwareCallback(UInt32 property,void *context) {
++    (void)property;(void)context;assert(!"unexpected callback");return -4;
++}
++static OSStatus deviceCallback(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,void *context) {
++    (void)device;(void)channel;(void)input;(void)property;(void)context;assert(!"unexpected callback");return -4;
++}
++static OSStatus objectCallback(UInt32 object,UInt32 count,const AKPropertyAddress *addresses,void *context) {
++    (void)object;(void)count;(void)addresses;(void)context;assert(!"unexpected callback");return -4;
++}
++static ObjectListenerBlock const blockCallback=^(UInt32 count,const AKPropertyAddress *addresses) {
++    (void)count;(void)addresses;assert(!"unexpected callback");
++};
++static void assertDevice(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property) {
++    assert(device==Device && channel==Channel && input && property==Property);
++}
++static void assertObject(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier) {
++    assert(object==Device && address && address->mSelector==Property && address->mScope=='inpt' && address->mElement==Channel);
++    if(qualifierSize || qualifier)assert(qualifierSize==sizeof argument && qualifier==&argument);
++}
++
++static OSStatus fakeInfo(UInt32 property,UInt32 *size,Boolean *writable) {
++    assert(property==Property && size && writable);
++    *size=sizeof(UInt32);*writable=true;
++    return temporary();
++}
++static OSStatus fakeGet(UInt32 property,UInt32 *size,void *data) {
++    assert(size && *size==sizeof(UInt32) && data);
++    // The object queries may fetch a route ID before forwarding. Return an
++    // unrelated ID so the named test object cannot be mistaken for the route.
++    if(property=='dOut') { *(UInt32 *)data=Device+1;return noErr; }
++    assert(property==Property);*(UInt32 *)data=Data;
++    return temporary();
++}
++static OSStatus fakeHardwareAdd(UInt32 property,HardwareListener listener,void *context) {
++    assert(property==Property && listener==hardwareCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeHardwareRemove(UInt32 property,HardwareListener listener) {
++    assert(property==Property && listener==hardwareCallback);
++    return temporary();
++}
++static OSStatus fakeDeviceInfo(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,Boolean *writable) {
++    assertDevice(device,channel,input,property);
++    return fakeInfo(property,size,writable);
++}
++static OSStatus fakeDeviceGet(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,void *data) {
++    assertDevice(device,channel,input,property);
++    return fakeGet(property,size,data);
++}
++static OSStatus fakeDeviceSet(AudioDeviceID device,const void *when,UInt32 channel,Boolean input,UInt32 property,UInt32 size,const void *data) {
++    assertDevice(device,channel,input,property);
++    assert(when==&argument && size==sizeof(UInt32) && data && *(const UInt32 *)data==Data);
++    return temporary();
++}
++static OSStatus fakeDeviceAdd(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener,void *context) {
++    assertDevice(device,channel,input,property);
++    assert(listener==deviceCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeDeviceRemove(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener) {
++    assertDevice(device,channel,input,property);
++    assert(listener==deviceCallback);
++    return temporary();
++}
++static OSStatus fakeSize(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size);*size=sizeof(CFStringRef);
++    return temporary();
++}
++static OSStatus fakeData(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size,void *data) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size && *size==sizeof(CFStringRef) && data);
++    if(!expected) {
++        CFStringRef value=CFBridgingRetain([NSString stringWithFormat:@"native route %u",(unsigned)object]);
++        memcpy(data,&value,sizeof value);
++    }
++    return temporary();
++}
++static OSStatus fakeSet(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 size,const void *data) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size==sizeof(UInt32) && data && *(const UInt32 *)data==Data);
++    return temporary();
++}
++static Boolean fakeHas(UInt32 object,const AKPropertyAddress *address) {
++    assertObject(object,address,0,NULL);
++    return temporary()==noErr;
++}
++static OSStatus fakeSettable(UInt32 object,const AKPropertyAddress *address,Boolean *settable) {
++    assertObject(object,address,0,NULL);assert(settable);*settable=true;
++    return temporary();
++}
++static OSStatus fakeListener(UInt32 object,const AKPropertyAddress *address,ObjectListener listener,void *context) {
++    assertObject(object,address,0,NULL);
++    assert(listener==objectCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeListenerBlock(UInt32 object,const AKPropertyAddress *address,dispatch_queue_t queue,ObjectListenerBlock listener) {
++    assertObject(object,address,0,NULL);
++    assert(queue==callbackQueue && listener==blockCallback);
++    return temporary();
 +}
 +static void *testSymbol(void *handle,const char *name) {
 +    (void)handle;
-+    if(!strcmp(name,"AudioHardwareGetPropertyInfo"))return (void *)fakeInfo;
-+    if(!strcmp(name,"AudioObjectGetPropertyData"))return (void *)fakeData;
++#define FAKE(symbol,fn) if(!strcmp(name,#symbol))return (void *)fn
++    FAKE(AudioHardwareGetPropertyInfo,fakeInfo);
++    FAKE(AudioHardwareGetProperty,fakeGet);
++    FAKE(AudioHardwareAddPropertyListener,fakeHardwareAdd);
++    FAKE(AudioHardwareRemovePropertyListener,fakeHardwareRemove);
++    FAKE(AudioDeviceGetPropertyInfo,fakeDeviceInfo);
++    FAKE(AudioDeviceGetProperty,fakeDeviceGet);
++    FAKE(AudioDeviceSetProperty,fakeDeviceSet);
++    FAKE(AudioDeviceAddPropertyListener,fakeDeviceAdd);
++    FAKE(AudioDeviceRemovePropertyListener,fakeDeviceRemove);
++    FAKE(AudioObjectGetPropertyDataSize,fakeSize);
++    FAKE(AudioObjectGetPropertyData,fakeData);
++    FAKE(AudioObjectSetPropertyData,fakeSet);
++    FAKE(AudioObjectHasProperty,fakeHas);
++    FAKE(AudioObjectIsPropertySettable,fakeSettable);
++    FAKE(AudioObjectAddPropertyListener,fakeListener);
++    FAKE(AudioObjectRemovePropertyListener,fakeListener);
++    FAKE(AudioObjectAddPropertyListenerBlock,fakeListenerBlock);
++    FAKE(AudioObjectRemovePropertyListenerBlock,fakeListenerBlock);
++#undef FAKE
 +    return NULL;
 +}
++
  static void *worker(void *unused) {
      (void)unused;
-     for(unsigned i=0;i<2000;i++) {
-         UInt32 size=0;Boolean writable=true;
-         assert(AudioHardwareGetPropertyInfo(i%2,&size,&writable)==(i%2?0:-4));
-         assert(size==123 && !writable);
+-    for(unsigned i=0;i<2000;i++) {
+-        UInt32 size=0;Boolean writable=true;
+-        assert(AudioHardwareGetPropertyInfo(i%2,&size,&writable)==(i%2?0:-4));
+-        assert(size==123 && !writable);
 -        assert(atomic_load(&released)==i+1); // before thread exit or an outer pool
-+        assert(atomic_load(&released)==2*i+1); // before thread exit or an outer pool
-+        AKPropertyAddress name={.mSelector='lnam',.mScope='outp'};
-+        CFStringRef value=NULL; size=sizeof value;
-+        assert(!AudioObjectGetPropertyData(42,&name,0,NULL,&size,&value));
-+        assert(atomic_load(&released)==2*i+2);
-+        assert(value && CFEqual(value,CFSTR("native route 42"))); // +1 survives the adapter's pool
-+        CFRelease(value);
++    unsigned calls=0;
++    const AKPropertyAddress address={.mSelector=Property,.mScope='inpt',.mElement=Channel};
++    const UInt32 input=Data;
++    for(unsigned i=0;i<Iterations;i++) {
++        expected=i%2?noErr:-4;
++#define CHECK(call,result) do { \
++    assert((call)==(result)); \
++    assert(atomic_load(&released)==++calls && #call); \
++} while(0)
++        UInt32 size=0,output=0;Boolean writable=false;
++        CHECK(AudioHardwareGetPropertyInfo(Property,&size,&writable),expected);
++        assert(size==sizeof output && writable);
++        CHECK(AudioHardwareGetProperty(Property,&size,&output),expected);
++        assert(size==sizeof output && output==Data);
++        CHECK(AudioHardwareAddPropertyListener(Property,hardwareCallback,&argument),expected);
++        CHECK(AudioHardwareRemovePropertyListener(Property,hardwareCallback),expected);
++        size=0;writable=false;
++        CHECK(AudioDeviceGetPropertyInfo(Device,Channel,true,Property,&size,&writable),expected);
++        assert(size==sizeof output && writable);
++        output=0;
++        CHECK(AudioDeviceGetProperty(Device,Channel,true,Property,&size,&output),expected);
++        assert(size==sizeof output && output==Data);
++        CHECK(AudioDeviceSetProperty(Device,&argument,Channel,true,Property,sizeof input,&input),expected);
++        CHECK(AudioDeviceAddPropertyListener(Device,Channel,true,Property,deviceCallback,&argument),expected);
++        CHECK(AudioDeviceRemovePropertyListener(Device,Channel,true,Property,deviceCallback),expected);
++
++        size=0;
++        CHECK(AudioObjectGetPropertyDataSize(Device,&address,sizeof argument,&argument,&size),expected);
++        assert(size==sizeof(CFStringRef));
++        CFStringRef value=NULL;
++        CHECK(AudioObjectGetPropertyData(Device,&address,sizeof argument,&argument,&size,&value),expected);
++        if(expected)assert(!value);
++        else {
++            assert(value && CFEqual(value,CFSTR("native route 42"))); // +1 lives beyond the pool
++            CFRelease(value);
++        }
++        CHECK(AudioObjectSetPropertyData(Device,&address,sizeof argument,&argument,sizeof input,&input),expected);
++        CHECK(AudioObjectHasProperty(Device,&address),expected==noErr);
++        writable=false;
++        CHECK(AudioObjectIsPropertySettable(Device,&address,&writable),expected);
++        assert(writable);
++        CHECK(AudioObjectAddPropertyListener(Device,&address,objectCallback,&argument),expected);
++        CHECK(AudioObjectRemovePropertyListener(Device,&address,objectCallback,&argument),expected);
++        CHECK(AudioObjectAddPropertyListenerBlock(Device,&address,callbackQueue,blockCallback),expected);
++        CHECK(AudioObjectRemovePropertyListenerBlock(Device,&address,callbackQueue,blockCallback),expected);
++#undef CHECK
      }
++    assert(calls==EntryPoints*Iterations);
      return NULL;
  }
++
  int main(void) {
 +    @autoreleasepool {
-+        // This fixture substitutes native HAL symbols, not the product model.
++        // Substitute native symbols; leave the real HAL and hardware untouched.
 +        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{AKAudioAvoidHALDefaultsKey:@NO}
 +                                                       forName:NSArgumentDomain];
 +        assert(!AKAudioAvoidHAL());
++        callbackQueue=dispatch_queue_create("test.audio.property-listener",DISPATCH_QUEUE_SERIAL);
 +    }
      pthread_t thread;assert(!pthread_create(&thread,NULL,worker,NULL));
      assert(!pthread_join(thread,NULL));
 -    puts("audio C API drains native temporaries on success and failure: PASS");
-+    puts("AUDIO_HARDWARE_POOL_PASS: legacy and modern C API drain native temporaries; retained results survive");
- }
+-}
++    assert(atomic_load(&released)==EntryPoints*Iterations);
++    printf("AUDIO_HARDWARE_POOL_PASS: %u entry points, %u worker calls drained before return; +1 CF results survive\n",
++           (unsigned)EntryPoints,atomic_load(&released));
++}
 diff --git a/tests/test_session_audio.m b/tests/test_session_audio.m
 --- a/tests/test_session_audio.m
 +++ b/tests/test_session_audio.m
