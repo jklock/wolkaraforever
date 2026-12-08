@@ -71,3 +71,28 @@
 }
 - (void)dealloc { if (_timer) dispatch_source_cancel(_timer); }
 @end
+
+void TKResolveLocalServicePort(uint16_t defaultPort, uint16_t previousPort, BOOL (^isCurrent)(void),
+                               TKLocalPortProbe probe, TKLocalPortDiscovery discover,
+                               void (^completion)(uint16_t port, NSString *report)) {
+    if (!isCurrent()) return;
+    probe(defaultPort, ^(NSString *first, BOOL answered) {
+        if (!isCurrent()) return;
+        if (answered) { completion(defaultPort, first); return; }
+        // Only the initial attempt waits for the Local Network prompt. Later
+        // attempts refresh a failed endpoint without another long browse.
+        discover(previousPort ? 2 : 30, ^(uint16_t advertised, NSString *note) {
+            if (!isCurrent()) return;
+            NSString *report=[NSString stringWithFormat:@"%@ %@",first,note];
+            uint16_t selected=advertised ?: previousPort ?: defaultPort;
+            if (selected==defaultPort) { completion(selected,report); return; }
+            probe(selected, ^(NSString *second, BOOL found) {
+                (void)found;
+                if (!isCurrent()) return;
+                // A probe is diagnostic only. The enrolled identity is still
+                // verified by the provider; an endpoint cannot grant readiness.
+                completion(selected,[report stringByAppendingFormat:@" %@",second]);
+            });
+        });
+    });
+}

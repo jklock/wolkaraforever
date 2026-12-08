@@ -17,3 +17,12 @@ typedef void (^TKLocalServiceReply)(TKLocalServiceResult result, NSString *repor
 - (void)startWithWaiting:(void (^)(void))waiting completion:(void (^)(BOOL, NSString *))completion;
 - (void)cancel;
 @end
+
+typedef void (^TKLocalPortProbe)(uint16_t port, void (^reply)(NSString *report, BOOL answered));
+typedef void (^TKLocalPortDiscovery)(NSTimeInterval timeout, void (^reply)(uint16_t port, NSString *note));
+
+// Resolve the app's own service endpoint, not its identity. Probe and discovery
+// replies run on main. A cancelled attempt never hands a port to the caller.
+void TKResolveLocalServicePort(uint16_t defaultPort, uint16_t previousPort, BOOL (^isCurrent)(void),
+                               TKLocalPortProbe probe, TKLocalPortDiscovery discover,
+                               void (^completion)(uint16_t port, NSString *report));
