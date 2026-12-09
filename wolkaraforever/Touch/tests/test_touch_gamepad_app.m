@@ -2511,8 +2511,11 @@ static void ipados_gamepad_unchanged(UIView *host) {
         [pad refresh];
         WALK("ipados_gamepad_unchanged", WaitUntil(^{ return (BOOL)(pad.connections==1); }), "%@: the virtual controller connects", mode);
         [pad.lastConnection finish:nil];
-        WALK("ipados_gamepad_unchanged", pad.visible && Find(host,@"tolkara.gamepad.leftStick") && Find(host,@"tolkara.gamepad.rightStick") &&
-             Find(host,[@"tolkara.gamepad." stringByAppendingString:GCInputButtonA]), "%@: both sticks and A", mode);
+        // The connect reply enqueues visibility and layout on the main queue.
+        WALK("ipados_gamepad_unchanged", WaitUntil(^{
+            return (BOOL)(pad.visible && Find(host,@"tolkara.gamepad.leftStick") && Find(host,@"tolkara.gamepad.rightStick") &&
+                          Find(host,[@"tolkara.gamepad." stringByAppendingString:GCInputButtonA]));
+        }), "%@: both sticks and A", mode);
         [pad invalidate];
         WALK("ipados_gamepad_unchanged", keyed.sunk.count==0, "%@: no key", mode);
     }
