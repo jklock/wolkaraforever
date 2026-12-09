@@ -29,6 +29,7 @@
 #import "../launcher/Input/Trigger.h"
 #import "../launcher/Voice/VoiceSettings.h"
 #import "../launcher/Controller/ControllerInspector.h"
+#import "../launcher/Controller/ControllerWindow.h"
 #import "../launcher/WoW/BatterySaverPolicy.h"
 
 #import "../launcher/App/WolkaraForeverLog.h"
@@ -689,9 +690,17 @@ static void TestTraceEvents(void) {
         fprintf(stderr, "CONTROLLER-INPUT TIMEOUT\n");
         _Exit(1);
     });
-    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window = [[AKControllerWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
+    // HID Print Screen is 0x46, but UIKeyCommand interprets U+0046 as "F".
+    BOOL claimsF = NO;
+    for (UIKeyCommand *command in self.window.keyCommands) {
+        if (command.modifierFlags == 0 && command.input &&
+            [command.input caseInsensitiveCompare:@"f"] == NSOrderedSame) claimsF = YES;
+    }
+    CHECK(!claimsF, @"the controller window must not claim an unmodified F as Print Screen");
+
 
     // The real router, so a delivered command goes through the trigger semantics the app has
     // rather than through a second implementation written for the test.
