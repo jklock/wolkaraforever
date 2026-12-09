@@ -551,27 +551,65 @@ static void default_sender_is_the_host_path(void) {
 }
 
 
-/// I1: the hold with the real clock and the real timer - nobody ticks by hand.
+// Pump the real run loop without assuming it returns between two timer deadlines.
+static BOOL wait_for_hold_state(BOOL (^condition)(void)) {
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    NSTimeInterval deadline = process.systemUptime + 4.0;
+    while (!condition() && process.systemUptime < deadline) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    return condition();
+}
+
+/// I1: the real timer advances two staggered touches; the fixture controls only the clock
+/// so a busy host cannot skip past the intermediate observation. Never call tick by hand.
 static void hold_fires_from_the_real_timer(void) {
     Rig *rig = NewRig();
-    rig.areas.clock = nil;   // the system uptime
     UITouch *one = Finger(), *two = Finger();
     [rig.areas touchBegan:one at:[rig centre:@"spell2"]];
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    rig.now = 0.2;
+    CHECK(wait_for_hold_state(^BOOL {
+        AKTouchHoldRing *ring = [rig.areas holdRingForTouch:one];
+        return ring && ring.state == AKTouchHoldRingFilling;
+    }),
+          "the timer drew the first ring");
     CHECK(rig.keys.count == 0, "nothing at 0.2 s: %@", rig.sent);
-    CHECK([rig.areas holdRingForTouch:one].state == AKTouchHoldRingFilling, "the timer drew the ring");
-    [rig.areas touchBegan:two at:[rig centre:@"spell3"]];   // a second finger, 0.2 s later, held with it
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
-    CHECK([rig.sent isEqualToString:Tap(kE)], "spell2's hold key from the timer alone, by 0.6 s: %@", rig.sent);
-    CHECK([rig.areas holdRingForTouch:one].state == AKTouchHoldRingDone, "its ring popped");
-    CHECK([rig.areas holdRingForTouch:two].state == AKTouchHoldRingFilling, "the second still filling");
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    [rig.areas touchBegan:two at:[rig centre:@"spell3"]];
+    rig.now = 0.5;
+    CHECK(wait_for_hold_state(^BOOL {
+        AKTouchHoldRing *second = [rig.areas holdRingForTouch:two];
+        return [rig.areas holdRingForTouch:one].state == AKTouchHoldRingDone &&
+               second && second.state == AKTouchHoldRingFilling;
+    }), "first ring popped, second still filling at its own 0.3 s");
+    CHECK([rig.sent isEqualToString:Tap(kE)], "only spell2's hold key: %@", rig.sent);
+    rig.now = 0.7;
+    CHECK(wait_for_hold_state(^BOOL { return [rig.areas holdRingForTouch:two].state == AKTouchHoldRingDone; }),
+          "second ring also popped when its own hold elapsed");
     NSString *both = [NSString stringWithFormat:@"%@ %@", Tap(kE), Tap(kF)];
-    CHECK([rig.sent isEqualToString:both], "then spell3's, on its own clock: %@", rig.sent);
-    CHECK([rig.areas holdRingForTouch:two].state == AKTouchHoldRingDone, "its ring popped too");
+    CHECK([rig.sent isEqualToString:both], "one timer-driven tap per finger, in order: %@", rig.sent);
     [rig.areas touchEnded:one at:[rig centre:@"spell2"]];
     [rig.areas touchEnded:two at:[rig centre:@"spell3"]];
     CHECK([rig.sent isEqualToString:both], "the lifts add nothing: %@", rig.sent);
+
+    // Also exercise production uptime, with no manual clock or tick. A late host callback can
+    // delay observation, but it must never deliver the key before the contract's hold duration.
+    Rig *real = NewRig();
+    real.areas.clock = nil;
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    __block NSTimeInterval firedAt = 0;
+    void (^record)(uint16_t, NSUInteger, BOOL) = real.areas.keySender;
+    real.areas.keySender = ^(uint16_t code, NSUInteger mods, BOOL down) {
+        if (code == kE && down && firedAt == 0) firedAt = process.systemUptime;
+        record(code, mods, down);
+    };
+    UITouch *finger = Finger();
+    NSTimeInterval began = process.systemUptime;
+    [real.areas touchBegan:finger at:[real centre:@"spell2"]];
+    CHECK(wait_for_hold_state(^BOOL { return [real.areas holdRingForTouch:finger].state == AKTouchHoldRingDone; }),
+          "the production clock and timer complete a real hold");
+    CHECK(firedAt - began + 1e-6 >= real.areas.contract.holdSeconds, "the real key did not fire early");
+    [real.areas touchEnded:finger at:[real centre:@"spell2"]];
+    CHECK([real.sent isEqualToString:Tap(kE)], "the real timer and lift send only one tap: %@", real.sent);
 }
 
 /// M1: a finger let go of by a reload (or a size change) stays the areas' until it lifts: its later
