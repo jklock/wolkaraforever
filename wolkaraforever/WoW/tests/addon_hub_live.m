@@ -737,7 +737,10 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
             [web evaluateJavaScript:@"(()=>{const a=document.querySelector('#download');if(!a||!a.getClientRects().length)return false;a.click();return true;})()"
                   completionHandler:^(id value, NSError *error) { clicked = !error && [value boolValue]; }];
             LiveCheck(LiveWait(8.0, ^BOOL { return clicked; }), @"the rendered Download affordance is visible and clickable");
-            LiveCheck(LiveWait(15.0, ^BOOL { return LiveRecord(store, @"BrowserInstalled") != nil; }),
+            // WKDownload may be delivered well after WebKit accepts the ZIP response. A clean
+            // simulator observed about 32 s from navigation to a completed install. Wait for
+            // the real store record (not a fixed sleep) before driving the next browser.
+            LiveCheck(LiveWait(60.0, ^BOOL { return LiveRecord(store, @"BrowserInstalled") != nil; }),
                       @"a real WKDownload archive is installed into My Add-ons");
             TKAddonRecord *record = LiveRecord(store, @"BrowserInstalled");
             LiveCheck(record.managed && record.linked && [record.provenance isEqual:TKAddonProvenanceBrowser],
