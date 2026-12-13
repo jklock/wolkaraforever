@@ -89,7 +89,7 @@
 +    // The native AppKit text view must also carry Wolkara's repair alert text.
 +    // The repair branch returns before presenting UI; this fixture has no window.
 +    {
-+        NSTextView *accessory = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];
++        NSTextView *accessory = [[NSTextView alloc] initWithFrame:CGRectMake(0, 0, 100, 30)];
 +        [accessory.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:@"Repair: "]];
 +        [accessory insertText:@"battle.net/support/article/6572" replacementRange:NSMakeRange(NSNotFound, 0)];
 +        NSString *message = @"Repair: battle.net/support/article/6572";
