@@ -167,7 +167,7 @@ static NSPoint mouseScreenLocation;
     }
     [_layer addSublayer:view.layer];
 }
-- (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; }
+- (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; [self ak_geometryChanged]; }
 - (void)setFrame:(NSRect)f {
     NSSize oldSize=_bounds.size;
     _frame = f; _bounds.size = f.size;
@@ -175,7 +175,23 @@ static NSPoint mouseScreenLocation;
     _layer.frame = f;
     [CATransaction commit];
     if(_autoresizesSubviews && !CGSizeEqualToSize(oldSize,f.size)) [self resizeSubviewsWithOldSize:oldSize];
+    [self ak_geometryChanged];
 }
+// This view or one above it moved, was resized, hidden, shown or changed
+// windows: views backed by a UIKit view (Controls.m) place it again.
+- (void)ak_geometryChanged { for (NSView *child in _subviews) [child ak_geometryChanged]; }
+- (BOOL)ak_effectivelyHidden { for (NSView *v = self; v; v = v->_superview) if (v->_hidden) return YES; return NO; }
+// Whether the view is in its window's content view tree.
+- (BOOL)ak_inWindow {
+    if (!_window) return NO;
+    NSView *top = self; while (top->_superview) top = top->_superview;
+    return top == _window.contentView;
+}
+- (CGFloat)alphaValue { return _layer ? _layer.opacity : 1; }
+- (void)setAlphaValue:(CGFloat)alpha { if (!_layer) self.wantsLayer = YES; _layer.opacity = (float)alpha; [self ak_geometryChanged]; }
+- (BOOL)isFlipped { return NO; }
+- (void)setNextKeyView:(NSView *)view { (void)view; }
+- (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)flag { (void)flag; }
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
     for(NSView *view in self.subviews) {
         CGRect frame=view.frame;
@@ -216,15 +232,18 @@ static NSPoint mouseScreenLocation;
     if (!v.layer) v.wantsLayer = YES;
     if(next) [_layer insertSublayer:v.layer below:next.layer];
     else [_layer addSublayer:v.layer];
+    [v ak_geometryChanged];
 }
 - (void)removeFromSuperview {
     [_layer removeFromSuperlayer];
     if (_superview) [_superview->_subviews removeObject:self]; _superview = nil;
+    [self ak_geometryChanged];
 }
 - (void)setWindow:(NSWindow *)w {
     _window = w;
     for (NSView *v in _subviews) v.window = w;
     [self viewDidMoveToWindow];
+    [self ak_geometryChanged];
 }
 - (void)viewDidMoveToWindow {}
 - (NSArray<NSTrackingArea *> *)trackingAreas { return [_trackingAreas copy]; }
@@ -1165,10 +1184,15 @@ static void logLayer(CALayer *layer,unsigned depth) {
 }
 - (void)setContentView:(NSView *)v {
     [_contentView.layer removeFromSuperlayer];
+    NSView *old = _contentView;
     _contentView = v; v.window = self; v.nextResponder = self;
+    if (old != v) { old.window = nil; }
     if (!v.layer) v.wantsLayer = YES;
     if (_host) [self ak_attach];
+    [v ak_geometryChanged];
 }
+- (UIView *)ak_hostView { return _host; }
+- (void)center {}
 // The content view was given a layer after it had none.
 - (void)ak_contentLayerChanged { if (_host && _contentView.layer && !_contentView.layer.superlayer) [self ak_attach]; }
 - (void)ak_attach {
@@ -1220,7 +1244,7 @@ static void logLayer(CALayer *layer,unsigned depth) {
         [vc loadViewIfNeeded];
         _host = vc.host; _host.nsWindow = self;
         [self ak_applyWindowAppearance];
-        if (_contentView) [self ak_attach];
+        if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }
         if(AKWindowInputDiagnostics()) {
             __weak NSWindow *weakWindow=self;
             __block unsigned ticks=0;
@@ -1257,6 +1281,7 @@ static void logLayer(CALayer *layer,unsigned depth) {
     [_uiWindow makeKeyAndVisible];
     coverLauncher(_uiWindow);
     [_host cursorChanged:nil];
+    [self ak_windowShown];
     if(!wasKey && self.keyWindow) {
         [self ak_notify:@"NSWindowDidBecomeKeyNotification" selector:@selector(windowDidBecomeKey:)];
         [self ak_notify:@"NSWindowDidBecomeMainNotification" selector:@selector(windowDidBecomeMain:)];
@@ -1321,7 +1346,16 @@ static void logLayer(CALayer *layer,unsigned depth) {
         case NSEventTypeOtherMouseDown: [_contentView otherMouseDown:e]; break;
         case NSEventTypeOtherMouseUp: [_contentView otherMouseUp:e]; break;
         case NSEventTypeOtherMouseDragged: [_contentView otherMouseDragged:e]; break;
-        case NSEventTypeMouseMoved: if (_acceptsMouseMovedEvents) [self.firstResponder mouseMoved:e]; break;
+        case NSEventTypeMouseMoved:
+            if (_acceptsMouseMovedEvents) [self.firstResponder mouseMoved:e];
+            else {
+                // A tracking area that asks for movement (NSTrackingMouseMoved) gets it at its owner.
+                for (NSTrackingArea *area in _contentView.trackingAreas) {
+                    id owner = area.owner;
+                    if ((area.options & 0x2) && [owner respondsToSelector:@selector(mouseMoved:)]) { [owner mouseMoved:e]; break; }
+                }
+            }
+            break;
         case NSEventTypeScrollWheel: [_contentView scrollWheel:e]; break;
     }
 }
@@ -1354,6 +1388,12 @@ void AKGuestProcessDidExit(size_t slot) {
 - (void)setWindow:(NSWindow *)window { _window=window; }
 - (void)showWindow:(id)sender { [_window makeKeyAndOrderFront:sender]; }
 - (void)close { [_window close]; }
+- (BOOL)isWindowLoaded { return _window != nil; }
+- (void)loadWindow {}
+- (void)windowWillLoad {}
+- (void)windowDidLoad {}
+- (NSViewController *)contentViewController { return _window.contentViewController; }
+- (void)setContentViewController:(NSViewController *)controller { _window.contentViewController = controller; }
 @end
 
 #pragma mark - NSApplication
@@ -1382,11 +1422,19 @@ void AKGuestProcessDidExit(size_t slot) {
 - (BOOL)isActive { return _active; }
 - (void)ak_becameActive:(NSNotification *)notification {
     (void)notification;
-    if(!_active) { _active=YES; AKLog(@"application became active"); [self ak_notify:@"NSApplicationDidBecomeActiveNotification" sel:@selector(applicationDidBecomeActive:)]; }
+    if(!_active) {
+        // As AppKit: "will" before "did" (Path of Exile 2 keeps its own active flag from the first).
+        [self ak_notify:@"NSApplicationWillBecomeActiveNotification" sel:@selector(applicationWillBecomeActive:)];
+        _active=YES; AKLog(@"application became active");
+        [self ak_notify:@"NSApplicationDidBecomeActiveNotification" sel:@selector(applicationDidBecomeActive:)];
+    }
 }
 - (void)ak_resignedActive:(NSNotification *)notification {
     (void)notification;
-    if(_active) { _active=NO; [self ak_notify:@"NSApplicationDidResignActiveNotification" sel:@selector(applicationDidResignActive:)]; }
+    if(_active) {
+        [self ak_notify:@"NSApplicationWillResignActiveNotification" sel:@selector(applicationWillResignActive:)];
+        _active=NO; [self ak_notify:@"NSApplicationDidResignActiveNotification" sel:@selector(applicationDidResignActive:)];
+    }
 }
 - (void)activateIgnoringOtherApps:(BOOL)f { (void)f; if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) [self ak_becameActive:nil]; }
 - (void)ak_notify:(NSString *)name sel:(SEL)sel {

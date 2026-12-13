@@ -9,6 +9,7 @@ static NativeCodeMemory local_quarantine;
 #endif
 #include "GuestFixups.h"
 #include "GuestLink.h"
+#include "GuestOperatorNew.h"
 #include "GuestProcesses.h"
 #include "GuestRemote.h"
 #include "GuestPaths.h"
@@ -523,6 +524,52 @@ static NSBundle *(*original_main_bundle)(id,SEL);
 static NSBundle *guest_main_bundle(id receiver, SEL selector) {
     if (guest_bundle && inside(__builtin_return_address(0),1)) return guest_bundle;
     return original_main_bundle(receiver,selector);
+}
+// -[NSString stringByResolvingSymlinksInPath] has one answer per file on a Mac,
+// where a home directory has no symbolic link in its path. An iPad app's
+// container is under /var, a link to /private/var, and there the method turns
+// "/var/x" into "/private/var/x" and "/private/var/x" back into "/var/x": two
+// names of one folder never compare equal after it, which an application does
+// to tell whether it runs from the place it installed itself to. For the
+// application the answer is always the name without /private.
+static NSString *guest_resolved_name(NSString *resolved) {
+    for (NSString *prefix in @[@"/private/var/",@"/private/tmp/"])
+        if ([resolved hasPrefix:prefix]) {
+            static BOOL reported;
+            if (!reported) { reported=YES; LOG("[native] resolved paths under /private/var and /private/tmp are given to the application without /private\n"); }
+            return [resolved substringFromIndex:8];
+        }
+    return resolved;
+}
+// NSString's own method and those of its subclasses that have one (the path
+// strings NSBundle and NSFileManager hand out are of such a class).
+static void install_resolving_symlinks(void) {
+    static BOOL installed; if (installed) return; installed=YES;
+    SEL selector=@selector(stringByResolvingSymlinksInPath);
+    for (NSString *name in @[@"NSString",@"NSPathStore2",@"__NSCFString",@"NSTaggedPointerString",@"__NSCFConstantString"]) {
+        Class cls=NSClassFromString(name); if (!cls) continue;
+        unsigned count=0; Method *methods=class_copyMethodList(cls,&count); Method found=NULL;
+        for (unsigned i=0;i<count;i++) if (method_getName(methods[i])==selector) found=methods[i];
+        free(methods);
+        if (!found) continue;
+        NSString *(*original)(id,SEL)=(void *)method_getImplementation(found);
+        method_setImplementation(found,imp_implementationWithBlock(^NSString *(NSString *receiver) {
+            NSString *resolved=original(receiver,selector);
+            return inside(__builtin_return_address(0),1) ? guest_resolved_name(resolved) : resolved;
+        }));
+    }
+}
+// iPadOS's NSBundle does not look for a bundle's executable in Contents/MacOS:
+// for the application's own bundle the answer is the file that was started.
+static NSString *(*original_executable_path)(id,SEL);
+static NSString *guest_bundle_executable_path(NSBundle *receiver, SEL selector) {
+    if (receiver==guest_bundle && guest.path[0]) return @(guest.path);
+    return original_executable_path(receiver,selector);
+}
+static NSURL *(*original_executable_url)(id,SEL);
+static NSURL *guest_bundle_executable_url(NSBundle *receiver, SEL selector) {
+    if (receiver==guest_bundle && guest.path[0]) return [NSURL fileURLWithPath:@(guest.path) isDirectory:NO];
+    return original_executable_url(receiver,selector);
 }
 static CFBundleRef guest_cf_main_bundle(void) {
     if (guest_cf_bundle) return guest_cf_bundle;
@@ -1701,14 +1748,6 @@ fail:
     dlclose(handle);
     return false;
 }
-// Libraries a generic build presents as unavailable: the leaves its
-// Guest/absent.json names (translation/<Leaf>/absent). A build made for one
-// executable says so in its map instead, with a target of "".
-static NSSet *absent_leaves;
-static bool leaf_absent(NSString *install_name) {
-    NSString *leaf=install_name.lastPathComponent;
-    return [absent_leaves containsObject:[leaf hasSuffix:@".dylib"]?[leaf stringByDeletingPathExtension]:leaf];
-}
 // Adapters a generic build uses only for an application whose profile names
 // them in TOLKARA_ADAPTERS (Guest/opt-in.json; translation/<Leaf>/opt-in):
 // workarounds one application needs that would take something from others,
@@ -1719,6 +1758,17 @@ static bool adapter_wanted(NSString *leaf) {
     const char *named=getenv("TOLKARA_ADAPTERS");
     NSArray *wanted=named?[@(named) componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":, "]]:@[];
     return [wanted containsObject:leaf];
+}
+// Libraries a generic build presents as unavailable: the leaves its
+// Guest/absent.json names (translation/<Leaf>/absent). One that is also
+// opt-in is unavailable only to an application that names it (MetalFX, which
+// Cyberpunk 2077 must not find and Path of Exile 2 uses). A build made for one
+// executable says so in its map instead, with a target of "".
+static NSSet *absent_leaves;
+static bool leaf_absent(NSString *install_name) {
+    NSString *leaf=install_name.lastPathComponent;
+    leaf=[leaf hasSuffix:@".dylib"]?[leaf stringByDeletingPathExtension]:leaf;
+    return [absent_leaves containsObject:leaf] && adapter_wanted(leaf);
 }
 // Our adapter for an install name's leaf, if this build has one (and, for an
 // opt-in adapter, the application asks for it).
@@ -1928,6 +1978,11 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
             if (guest_bundle) {
                 Method method=class_getClassMethod(NSBundle.class,@selector(mainBundle));
                 original_main_bundle=(void *)method_setImplementation(method,(IMP)guest_main_bundle);
+            }
+            install_resolving_symlinks();
+            if (!original_executable_path) {
+                original_executable_path=(void *)method_setImplementation(class_getInstanceMethod(NSBundle.class,@selector(executablePath)),(IMP)guest_bundle_executable_path);
+                original_executable_url=(void *)method_setImplementation(class_getInstanceMethod(NSBundle.class,@selector(executableURL)),(IMP)guest_bundle_executable_url);
             }
         }
     }
@@ -2242,6 +2297,9 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
             gp_set_retirement_check(dlsym(RTLD_DEFAULT,"AKProcessRetirementComplete"));
         void (*set_nibs)(const char *)=dlsym(RTLD_DEFAULT,"AKSetGuestNibDirectory");
         if(set_nibs) set_nibs([NSHomeDirectory() stringByAppendingPathComponent:@"Documents/GuestCompatibility/Nibs"].fileSystemRepresentation);
+        // The adapters' own bundle lookups (a storyboard by name) mean the application's bundle.
+        void (*set_bundle)(const char *)=dlsym(RTLD_DEFAULT,"AKSetGuestBundlePath");
+        if(set_bundle && guest_bundle) set_bundle(guest_bundle.bundlePath.fileSystemRepresentation);
     }
     trace_guest=[NSProcessInfo.processInfo.arguments containsObject:@"--trace-guest"];
     if (trace_guest) LOG("[native] tracing failed file access, created directories, getenv, sockets and the calls dlsym hands out (--trace-guest)\n");
@@ -2410,6 +2468,20 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
             }
         }
     LOG("[native] unwind metadata registered for executable and %zu libraries\n", carried.count);
+    {
+        // The application's own global operator new and delete serve the
+        // system's libraries too, as dyld arranges on macOS (GuestOperatorNew.c).
+        static const char *const names[5]={"__Znwm","__Znam","__ZnwmRKSt9nothrow_t","__ZdlPv","__ZdaPv"};
+        void *own[5]={0};
+        for (size_t i=0;i<5;i++) {
+            uint64_t address=0; const char *by=NULL;
+            if (gl_lookup(slot_set(0),&guest.image,guest.path,BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE,names[i],&address,&by) &&
+                inside((void *)(uintptr_t)address,4)) own[i]=(void *)(uintptr_t)address;
+        }
+        ng_operator_new_adopt(own[0],own[1],own[2],own[3],own[4]);
+        if (ng_operator_new_forwarded())
+            LOG("[native] the application defines operator new and delete; the system's libraries use them (%lu pointer slots in %lu images)\n",ng_operator_new_rebound_slots(),ng_operator_new_rebound_images());
+    }
     if(gsv_enabled() && !gsv_code_alias(guest.arena.executable,guest.arena.writable,guest.arena.size)) {
         LOG("[software-vm] cannot register the loader-owned instruction view\n"); goto done;
     }
