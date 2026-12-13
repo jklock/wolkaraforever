@@ -202,6 +202,27 @@ grep -Fq '| the game' "$matrix/report.md"
 grep -Fq 'FAIL (exit 127)' "$matrix/report.md"
 echo 'VALIDATION SIMULATOR MATRIX PASS: 16 cases (host stubs, no simulator or hardware)'
 
+# Direct consumers must also shut down a slot they booted. On Bash 3.2 the
+# function-local scope may be gone by the time its subshell EXIT trap runs.
+run_clean_helper() {
+    env PATH="$matrix/bin:$PATH" PHONE="$phone" IPAD="$ipad" STATE=Shutdown TMPDIR="$matrix/tmp" \
+        LIFECYCLE="$matrix/lifecycle" /bin/bash -ec '
+            . "$1"
+            simulator_clean_row "$2" /bin/bash -c "exit $3"
+        ' clean-fixture "$tools/simulators.sh" "$phone" "$1"
+}
+for fixture_rc in 0 17; do
+    : > "$matrix/lifecycle"
+    actual_rc=0
+    run_clean_helper "$fixture_rc" > "$matrix/standalone" 2>&1 || actual_rc=$?
+    [ "$actual_rc" -eq "$fixture_rc" ]
+    printf 'erase\nboot\nbootstatus\nshutdown\n' > "$matrix/expected-life"
+    diff -u "$matrix/expected-life" "$matrix/lifecycle"
+    test ! -e "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+    ! grep -q 'integer expression expected' "$matrix/standalone"
+done
+echo 'VALIDATION STANDALONE CLEAN ROW PASS: cleanup on success and fixture failure (host stubs)'
+
 # Exercise the real UI policy as well: the two child suites must boot separately.
 cp wolkaraforever/tools/check_ui_policy.sh "$tools/"
 for tool in record_ui_baselines.sh test_wow_launcher_ui.sh test_touch_gamepad_ui.sh; do

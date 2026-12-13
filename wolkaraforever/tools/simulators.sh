@@ -157,7 +157,9 @@ simulator_ui_lock() {
 # Local validation only. The caller explicitly authorizes clearing one exact
 # slot. Use the validated UUID end to end, never a preferred/booted model.
 simulator_clean_row() (
-    local id=$1 rc=0 state owned=0
+    # The EXIT trap outlives the function-local scope on Bash 3.2. The
+    # subshell already isolates this ownership state from the caller.
+    id=$1 rc=0 state= owned=0
     shift
     if [[ ! "$id" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
         echo 'clean validation: a matrix UUID is required' >&2
