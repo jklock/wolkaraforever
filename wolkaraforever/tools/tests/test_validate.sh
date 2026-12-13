@@ -33,9 +33,9 @@ echo 'VALIDATION CLASSIFIER PASS: 6 checks'
 # This tests both execution and the recorded inventory without invoking Xcode or
 # a simulator (if an unexpected project command is selected, it fails to exist).
 matrix="$work/matrix"
-mkdir -p "$matrix/wolkaraforever/tools" "$matrix/bin"
+mkdir -p "$matrix/wolkaraforever/tools" "$matrix/bin" "$matrix/tmp"
 tools="$matrix/wolkaraforever/tools"
-cp wolkaraforever/tools/validate.sh "$tools/"
+cp wolkaraforever/tools/{validate,simulators}.sh "$tools/"
 : > "$tools/env.sh"
 : > "$tools/known_platform_failures.txt"
 cat > "$matrix/bin/git" <<'STUB'
@@ -58,8 +58,16 @@ echo Xcode fixture
 STUB
 cat > "$matrix/bin/xcrun" <<'STUB'
 #!/bin/bash
-printf 'unexpected xcrun\n' >> "$CALLS"
-exit 42
+case "$*" in
+    'simctl list devices'*) printf '{"devices":{"iOS-27-2":[{"udid":"%s","name":"iPhone Duo","state":"%s"},{"udid":"%s","name":"iPad Pro 13-inch (M5) (16GB)","state":"%s"}]}}\n' "$PHONE" "$STATE" "$IPAD" "$STATE" ;;
+    *)
+        [ "$1" = simctl ] && [ "$3" = "$PHONE" ] || exit 42
+        case "$2" in
+            erase|boot|bootstatus|shutdown) printf '%s\n' "$2" >> "$LIFECYCLE" ;;
+            *) exit 42 ;;
+        esac
+        ;;
+esac
 STUB
 cat > "$matrix/bin/mktemp" <<'STUB'
 #!/bin/bash
@@ -75,6 +83,9 @@ cat > "$matrix/step" <<'STUB'
 #!/bin/bash
 step=${0##*/}
 printf '%s|%s|%s|%s\n' "$step" "$*" "$SIMULATOR" "$UI_POLICY_SIMULATORS" >> "$CALLS"
+if [ "$step" = check_ui_policy.sh ] && [ "${1:-}" = --clean-simulator ]; then
+    printf 'ui-clean=%s\n' "${2:?missing clean UUID}" >> "$LIFECYCLE"
+fi
 case "$step:${SCENARIO:-}" in
     test_voice.sh:skip)
         echo 'step: fixture is not running'
@@ -122,9 +133,12 @@ gate() {
     local run_lane=$1 scenario=$2 expected_rc=$3 actual=0
     shift 3
     : > "$matrix/calls"
+    : > "$matrix/lifecycle"
     env PATH="$matrix/bin:$PATH" SIMULATOR="$run_lane" UI_POLICY_SIMULATORS='not the lane' \
         CALLS="$matrix/calls" SCENARIO="$scenario" REAL_MKTEMP="$real_mktemp" \
-        PILOT_SESSION="${provided_pilot_session:-}" \
+        PILOT_SESSION="${provided_pilot_session:-}" LIFECYCLE="$matrix/lifecycle" \
+        PHONE=00000000-0000-0000-0000-000000000001 IPAD=00000000-0000-0000-0000-000000000002 \
+        STATE="${slot_state:-Shutdown}" TMPDIR="$matrix/tmp" \
         "$tools/validate.sh" --group simulator-full --out "$matrix/report.md" "$@" \
         > "$matrix/stdout" 2>&1 || actual=$?
     if [ "$actual" != "$expected_rc" ]; then
@@ -164,8 +178,58 @@ grep -Fxq 'owned by the caller' "$provided_pilot_session/sentinel"
 gate iphone skip 1
 grep -Fxq 'owned by the caller' "$provided_pilot_session/sentinel"
 unset provided_pilot_session
+phone=00000000-0000-0000-0000-000000000001
+ipad=00000000-0000-0000-0000-000000000002
+gate iphone clean 0 --clean-simulator "$phone"
+printf 'ui-clean=%s\n' "$phone" > "$matrix/expected-life"
+for row in "${expected[@]}"; do
+    case "$row" in check_ui_policy.sh\|*|test_touch_contract_wiring.sh\|*) ;; *)
+        printf '%s\n' erase boot bootstatus shutdown >> "$matrix/expected-life";;
+    esac
+done
+diff -u "$matrix/expected-life" "$matrix/lifecycle"
+[ "$(find "$matrix/report-rows" -type f | wc -l | tr -d ' ')" = "${#expected[@]}" ]
+! grep -R -q "$phone" "$matrix/report-rows"
+gate iphone wrong-uuid 2 --clean-simulator "$ipad"
+[ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
+gate iphone alias 2 --clean-simulator iphone
+[ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
+slot_state=Booted gate iphone booted 1 --clean-simulator "$phone"
+! grep -q '^erase' "$matrix/lifecycle"
 rm "$tools/test_audio_sim.sh"
 gate iphone missing-fixture 1
 grep -Fq '| the game' "$matrix/report.md"
 grep -Fq 'FAIL (exit 127)' "$matrix/report.md"
-echo 'VALIDATION SIMULATOR MATRIX PASS: 12 cases (host stubs, no simulator or hardware)'
+echo 'VALIDATION SIMULATOR MATRIX PASS: 16 cases (host stubs, no simulator or hardware)'
+
+# Exercise the real UI policy as well: the two child suites must boot separately.
+cp wolkaraforever/tools/check_ui_policy.sh "$tools/"
+for tool in record_ui_baselines.sh test_wow_launcher_ui.sh test_touch_gamepad_ui.sh; do
+    cat > "$tools/$tool" <<'STUB'
+#!/bin/bash
+printf '%s:%s:%s\n' "${0##*/}" "$SIMULATOR" "$UI_BASELINE_MODE" >> "$LIFECYCLE"
+STUB
+    chmod +x "$tools/$tool"
+done
+touch "$tools/compare_ui_baselines.swift"
+mkdir -p "$matrix/wolkaraforever/WoW/tests/ui-baselines/launcher/"{iphone-duo,ipad-pro-13-m5} \
+    "$matrix/wolkaraforever/Touch/tests/ui-baselines/gamepad/"{iphone-duo,ipad-pro-13-m5} \
+    "$matrix/wolkaraforever/Shell"
+printf '%s\n' 'WKPopupMaximumScreenFraction = 0.85' > "$matrix/wolkaraforever/Shell/WolkaraForeverTheme.m"
+: > "$matrix/lifecycle"
+env PATH="$matrix/bin:$PATH" PHONE="$phone" IPAD="$ipad" STATE=Shutdown TMPDIR="$matrix/tmp" \
+    LIFECYCLE="$matrix/lifecycle" "$tools/check_ui_policy.sh" --clean-simulator "$phone"
+{
+    for tool in test_wow_launcher_ui.sh test_touch_gamepad_ui.sh; do
+        printf 'erase\nboot\nbootstatus\n%s:%s:check\nshutdown\n' "$tool" "$phone"
+    done
+} > "$matrix/expected-life"
+diff -u "$matrix/expected-life" "$matrix/lifecycle"
+# A leftover environment variable is not an opt-in to either reset.
+: > "$matrix/lifecycle"
+env PATH="$matrix/bin:$PATH" PHONE="$phone" IPAD="$ipad" STATE=Shutdown TMPDIR="$matrix/tmp" \
+    LIFECYCLE="$matrix/lifecycle" WOLKARA_UI_CLEAN_UUID="$phone" UI_POLICY_SIMULATORS=iphone \
+    "$tools/check_ui_policy.sh"
+printf '%s\n' 'test_wow_launcher_ui.sh:iphone:check' 'test_touch_gamepad_ui.sh:iphone:check' > "$matrix/expected-life"
+diff -u "$matrix/expected-life" "$matrix/lifecycle"
+echo 'VALIDATION UI POLICY CLEAN ROWS PASS: explicit resets only, same pinned target, baselines unchanged'

@@ -5,10 +5,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 review=""
+clean=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --review) shift; review=${1:-};;
-        *) echo "usage: $0 [--review <record>]" >&2; exit 2;;
+        --clean-simulator)
+            shift
+            if [ -n "$clean" ] ||
+               [[ ! "${1:-}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+                echo 'check_ui_policy: --clean-simulator requires one exact matrix UUID' >&2
+                exit 2
+            fi
+            clean=$1;;
+        *) echo "usage: $0 [--review <record>] [--clean-simulator <matrix-UUID>]" >&2; exit 2;;
     esac
     shift
 done
@@ -40,8 +49,15 @@ fi
 # UI_POLICY_SIMULATORS narrows the check to some of the matrix, so the two devices can be checked
 # on separate machines (the hosted Validate workflow does, one device per machine: a machine
 # booting both simulators stopped responding there). Unset, both are checked here, in turn.
-for simulator in ${UI_POLICY_SIMULATORS:-iphone ipad}; do
-    SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_wow_launcher_ui.sh
-    SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_touch_gamepad_ui.sh
-done
+# A destructive reset is an explicit call-site choice, never inherited.
+if [ -n "$clean" ]; then
+    . wolkaraforever/tools/simulators.sh
+    UI_BASELINE_MODE=check simulator_clean_row "$clean" wolkaraforever/tools/test_wow_launcher_ui.sh
+    UI_BASELINE_MODE=check simulator_clean_row "$clean" wolkaraforever/tools/test_touch_gamepad_ui.sh
+else
+    for simulator in ${UI_POLICY_SIMULATORS:-iphone ipad}; do
+        SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_wow_launcher_ui.sh
+        SIMULATOR=$simulator UI_BASELINE_MODE=check wolkaraforever/tools/test_touch_gamepad_ui.sh
+    done
+fi
 echo "UI policy: PASS"

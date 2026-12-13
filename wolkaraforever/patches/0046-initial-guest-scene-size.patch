@@ -43,6 +43,6 @@
 -        [self ak_applyWindowAppearance];
 +        _host = (AKHostView *)vc.view;
 +        _host.frame=_uiWindow.bounds; _host.nsWindow = self;
-         if (_contentView) [self ak_attach];
+         if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }
          if(AKWindowInputDiagnostics()) {
              __weak NSWindow *weakWindow=self;

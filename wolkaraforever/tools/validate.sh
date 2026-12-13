@@ -11,7 +11,7 @@
 # logs/validation/. It refuses to run on a dirty worktree unless told to, and says so
 # in the report when it is.
 #
-#   wolkaraforever/tools/validate.sh [--allow-dirty] [--full] [--device] [--group <name>] [--ui-review <record>] [--out <path>]
+#   wolkaraforever/tools/validate.sh [--allow-dirty] [--full] [--device] [--group <name>] [--ui-review <record>] [--clean-simulator <UUID>] [--out <path>]
 #
 #   --full    also run the platform suites (test_emulation.sh, test_translation_sim.sh),
 #             which are the slow ones
@@ -40,6 +40,7 @@ device=0
 ui_review=""
 out=""
 group=""
+clean_simulator=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --allow-dirty) allow_dirty=1;;
@@ -47,6 +48,11 @@ while [ $# -gt 0 ]; do
         --device) device=1;;
         --ui-review) shift; ui_review=${1:-};;
         --out) shift; out=${1:-};;
+        --clean-simulator)
+            shift
+            case "${1:-}" in ""|-*) echo 'validate: --clean-simulator requires an exact UUID' >&2; exit 2;; esac
+            clean_simulator=$1
+            ;;
         --group)
             shift
             case "${1:-}" in ""|-*) echo 'validate: --group requires a name' >&2; exit 2;; esac
@@ -74,6 +80,20 @@ if [ "$group" = simulator-full ]; then
     # The screenshot workflow normally visits both devices. This lane must use the
     # same simulator as every other row, even with a conflicting inherited setting.
     export UI_POLICY_SIMULATORS="$SIMULATOR"
+fi
+if [ -n "$clean_simulator" ]; then
+    if [ "$group" != simulator-full ] ||
+       [[ ! "$clean_simulator" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+        echo 'validate: --clean-simulator requires simulator-full and the exact matrix UUID' >&2
+        exit 2
+    fi
+    . wolkaraforever/tools/simulators.sh
+    selected=$(simulator_udid "$clean_simulator") || exit 2
+    display_name=$(simulator_name "$selected") || exit 2
+    case "$display_name" in
+        "$lane"|"$lane ("*) ;;
+        *) echo 'validate: UUID does not match the selected simulator lane' >&2; exit 2;;
+    esac
 fi
 # A group runs every step it holds, the --full ones included, and never the device.
 if [ -n "$group" ]; then full=1; device=0; fi
@@ -254,8 +274,24 @@ run_step() {
     [ -z "${group:-}" ] || in_group "$@" || return 0
     printf '\n== %s\n' "$name"
     : > "$log"
-    "$@" >> "$log" 2>&1
-    local rc=$?
+    local rc=0
+    if [ -n "$clean_simulator" ]; then
+        case "$1" in
+            wolkaraforever/tools/check_ui_policy.sh)
+                "$@" --clean-simulator "$clean_simulator" >> "$log" 2>&1 || rc=$?
+                ;;
+            wolkaraforever/tools/test_touch_contract_wiring.sh)
+                "$@" >> "$log" 2>&1 || rc=$?
+                ;;
+            *)
+                simulator_clean_row "$clean_simulator" "$@" >> "$log" 2>&1 || rc=$?
+                ;;
+        esac
+        mkdir -p "${out%.md}-rows" || return 2
+        scrub < "$log" > "${out%.md}-rows/${#step_results[@]}-${1##*/}.log" || return 2
+    else
+        "$@" >> "$log" 2>&1 || rc=$?
+    fi
     if [ "$rc" -eq 0 ] && ! simulator_row_verdict "$1"; then rc=1; fi
     step_names+=("$name")
     if [ $rc -eq 0 ]; then step_results+=("PASS"); else step_results+=("FAIL (exit $rc)"); fi
@@ -339,6 +375,7 @@ run_step "bounded controller command path (simulator fixture)" wolkaraforever/to
 run_step "app language resolution, tables and formatting" wolkaraforever/tools/test_localization.sh || failures=$((failures+1))
 run_step "the previous game session's log is kept" wolkaraforever/tools/test_guest_log_rotation.sh || failures=$((failures+1))
 run_step "the closing page ends the process without the game's exit-time teardown" wolkaraforever/tools/test_process_end.sh || failures=$((failures+1))
+run_step "Steam Cloud is opt-in and flushes on final paths" wolkaraforever/tools/test_steam_cloud_shell_wiring.sh || failures=$((failures+1))
 # The two touch fixtures are ours and nothing ran them: not this script, and not either
 # platform suite. That is how a fixture asserting whole-field replacement sat failing for a
 # day while every recorded run said PASS - the assertions were about behaviour the adapter

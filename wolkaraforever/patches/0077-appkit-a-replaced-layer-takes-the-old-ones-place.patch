@@ -116,7 +116,7 @@
 +        if (parent) [parent insertSublayer:l atIndex:(unsigned)MIN(index, parent.sublayers.count)];
 +    }
  }
- - (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; }
+ - (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; [self ak_geometryChanged]; }
  - (void)setFrame:(NSRect)f {
 @@ -1308,6 +1298,7 @@
      for(CALayer *child in layer.sublayers) logLayer(child,depth+1);

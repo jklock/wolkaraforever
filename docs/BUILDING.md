@@ -168,6 +168,24 @@ matrix simulators are accepted; `SIMULATOR=` cannot widen the matrix.
 The engine's run script accepts an empty, `developer-service`, or `local-signing` `TOLKARA_MODE`.
 External JIT is never passed to it: that route needs an enabler, not a simulator.
 
+For a clean background-pacing test, the maintainer can opt in to an erase of one
+already shut-down matrix simulator by passing its exact UDID:
+
+```sh
+wolkaraforever/tools/test_background_pacing_sim.sh --reset-simulator "<matrix-UDID>"
+```
+
+This erases all apps, data and settings on the selected simulator. The script
+refuses aliases, non-matrix simulators and simulators that are not shut down.
+It builds the fixture before erasing, runs it after boot, and shuts down the
+simulator it started. Without the flag it does not erase. Run suites serially.
+
+The existing local Steam Cloud opt-in is unchanged: a configured
+`Documents/SteamCloud/<profile>/config.json` participates in startup, periodic and
+final synchronization. For a development run, `--steam-cloud-sync=<profile>`
+attempts a one-time synchronization without starting a guest. Normal launches
+without that file do not enable sync, and bundled Steam profiles are not used.
+
 ## Build in Xcode
 
 ```sh

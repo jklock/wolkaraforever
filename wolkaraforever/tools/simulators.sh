@@ -153,3 +153,58 @@ simulator_ui_lock() {
     printf '%s\n' "$$" > "$SIM_UI_LOCK/pid"
     trap 'rm -rf "$SIM_UI_LOCK"' EXIT INT TERM
 }
+
+# Local validation only. The caller explicitly authorizes clearing one exact
+# slot. Use the validated UUID end to end, never a preferred/booted model.
+simulator_clean_row() (
+    local id=$1 rc=0 state owned=0
+    shift
+    if [[ ! "$id" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+        echo 'clean validation: a matrix UUID is required' >&2
+        exit 2
+    fi
+    simulator_use "$id"
+    # A separate lifecycle lease covers the child suite's different UI lock.
+    # A stale lease is not removed automatically before a destructive operation.
+    lease="${TMPDIR:-/tmp}/wolkaraforever-clean-${SIM_ID}.lock"
+    if ! mkdir "$lease" 2>/dev/null; then
+        echo 'clean validation: another lifecycle lease exists; no erase' >&2
+        exit 3
+    fi
+    cleanup_clean_row() {
+        local result=$?
+        trap - EXIT
+        if [ "$owned" -eq 1 ] && ! xcrun simctl shutdown "$SIM_ID"; then
+            echo "clean validation: could not shut down $SIM_NAME" >&2
+            [ "$result" -ne 0 ] || result=1
+        fi
+        rmdir "$lease" || { [ "$result" -ne 0 ] || result=1; }
+        exit "$result"
+    }
+    trap cleanup_clean_row EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ -e "${TMPDIR:-/tmp}/wolkaraforever-ui-${SIM_ID}.lock" ]; then
+        echo 'clean validation: a fixture UI lease exists; no erase' >&2
+        exit 3
+    fi
+    state=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+matches = [d for group in json.load(sys.stdin)["devices"].values() for d in group
+           if d["udid"] == sys.argv[1]]
+if len(matches) != 1:
+    raise SystemExit("clean validation: simulator missing or ambiguous")
+print(matches[0]["state"])
+' "$SIM_ID") || exit 2
+    if [ "$state" != Shutdown ]; then
+        printf 'clean validation: %s is %s; no erase\n' "$SIM_NAME" "$state" >&2
+        exit 2
+    fi
+    printf 'clean validation: erasing and starting %s\n' "$SIM_NAME" >&2
+    xcrun simctl erase "$SIM_ID" || exit $?
+    xcrun simctl boot "$SIM_ID" || exit $?
+    owned=1
+    xcrun simctl bootstatus "$SIM_ID" >/dev/null || exit $?
+    "$@" || rc=$?
+    exit "$rc"
+)

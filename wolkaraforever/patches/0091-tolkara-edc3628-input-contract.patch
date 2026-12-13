@@ -158,7 +158,7 @@
      }
 +    [CATransaction commit];
  }
- - (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; }
+ - (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; [self ak_geometryChanged]; }
  - (void)setFrame:(NSRect)f {
 @@ -327,6 +329,22 @@
      return AKHeldFlags(held);
@@ -560,10 +560,13 @@
  - (CALayer *)ak_hostLayer { return _host.layer; }
  - (BOOL)ak_needsTrackingEvents { return [_host ak_needsTrackingEvents]; }
  - (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m backing:(NSUInteger)b defer:(BOOL)d {
-@@ -1732,8 +1661,6 @@
+@@ -1732,11 +1661,9 @@
      if (_host) [self ak_attach];
      else if (v) v.frame = (NSRect){CGPointZero, _contentRect.size};
+     [v ak_geometryChanged];
  }
+ - (UIView *)ak_hostView { return _host; }
+ - (void)center {}
 -// The content view was given a layer after it had none.
 -- (void)ak_contentLayerChanged { if (_host && _contentView.layer && !_contentView.layer.superlayer) [self ak_attach]; }
  - (void)ak_attach {
@@ -606,7 +609,7 @@
          _host = (AKHostView *)vc.view;
          _host.frame=_uiWindow.bounds; _host.nsWindow = self;
 +        [self ak_applyWindowAppearance];
-         if (_contentView) [self ak_attach];
+         if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }
          if(AKWindowInputDiagnostics()) {
              __weak NSWindow *weakWindow=self;
 --- a/translation/AppKit/TouchTrackpad.h

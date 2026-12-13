@@ -13,6 +13,14 @@ SIMULATOR=ipad wolkaraforever/tools/validate.sh --group simulator-full
 
 The report names the commit and selected simulator. Each lane includes voice and controller input, touch controls and gamepad (lifecycle and explicit input), TouchPlay wiring, audio, content sizing, background pacing, enrolment reference, translation, Battery Saver, Add-on Hub fixtures, and launcher assertions plus all reviewed screenshot comparisons. A deterministic row reporting skipped work fails the lane; the Add-on Hub must also print its completed fixture verdict. Its explicitly requested live-provider smoke test is separate: it is not a prerequisite, does not substitute for the deterministic suite, and is not a claim about provider availability. For a simulator-only run, do not pass `--device`; the simulator sweep refuses it.
 
+For local verification that requires a fresh simulator before each suite, use
+`SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-full --clean-simulator <UUID>`
+(or `SIMULATOR=ipad`), passing the explicitly authorized original slot UUID. The option erases
+apps, data, and settings before each simulator suite, including each UI policy fixture, then
+shuts down the slot. It refuses a running or mismatched slot. Resets require an explicit command
+option; inherited UI settings cannot enable them. Preserve one preparing consumer at
+a time; the simulator lifecycle lease is not a lock for other build-tree users.
+
 Run the live Add-on Hub separately with an approved Core API key made available to the process as `WK_LIVE_API_KEY`:
 
 ```sh
@@ -31,6 +39,12 @@ The existing `simulator`, `simulator-translation-addons`, and `launcher` groups 
 Run one preparing script at a time. Every simulator suite, `check_layers.sh` and `validate.sh` prepare `build/platform` (the simulator suites keep an unchanged tree, but re-create it when anything changed), so two started together can delete each other's tree: the survivor fails with `getcwd: cannot access parent directories` and `ld: open() failed ... build/wow-launcher/compare_ui_baselines`. That is a self-inflicted red, not a product failure, and it is reproduced by pairing `check_layers.sh` with `check_ui_policy.sh` (2026-11-21).
 
 Required simulator matrix: iPhone Duo and iPad Pro 13-inch (M5). The physical iPad Pro 12.9-inch (5th generation) is optional unless a specific claim requires it. Every simulator suite resolves its device through `wolkaraforever/tools/simulators.sh`, which refuses an off-matrix name or UDID.
+
+The background-pacing fixture logs the very first drawable acquisition separately because a fresh
+simulator layer can wait inside QuartzCore before any lifecycle event. This is not an app launch or
+gameplay benchmark. The fixture verifies QuartzCore still owns the drawable method across install,
+background and foreground transitions. The pacing limits remain 190 ms in the measured active and
+inactive windows, and 60 ms for the first foreground acquisition.
 
 Reviewed UI baselines cover two surfaces, each on both matrix devices: the launcher's pages (`wolkaraforever/WoW/tests/ui-baselines/launcher/`, drawn by `test_wow_launcher_ui.sh`) and the on-screen controller (`wolkaraforever/Touch/tests/ui-baselines/gamepad/`, drawn by `test_touch_gamepad_ui.sh` after its lifecycle run: the controller at rest and its settings panel in iPadOS and iOS, and in iOS the floating sticks at rest and with the camera stick held; iOS on Duo and iPad touch draw the same pictures as iOS, so they are not captured). Both suites take `UI_BASELINE_MODE=check|record|off` (check by default) and compare with `compare_ui_baselines.swift`; `check_ui_policy.sh` runs both on both devices. Use `test_launcher_matrix.sh --check` for the launcher's images alone; it is the launcher half of what `check_ui_policy.sh` runs, with durable transcripts. `record_ui_baselines.sh` requires `UI_BASELINE_RECORD=I_HAVE_APPROVED_THE_UI_CHANGE`. Keep approved baselines and deterministic fixtures tracked; keep reports, captures, logs, and temporary support bundles ignored.
 
