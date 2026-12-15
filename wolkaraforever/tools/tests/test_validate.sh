@@ -9,6 +9,7 @@ known_failures=$work/known
 printf '%s\n' tests.known.Case.test_expected > "$known_failures"
 scrub() { cat; }
 declare -a step_names=() step_results=() step_bodies=()
+eval "$(sed -n '/^progress_event() {/,/^}/p' wolkaraforever/tools/validate.sh)"
 eval "$(sed -n '/^run_platform_suite() {/,/^}/p' wolkaraforever/tools/validate.sh)"
 fixture() { printf '%s\n' "$1"; return "$2"; }
 check() {
@@ -59,11 +60,18 @@ STUB
 cat > "$matrix/bin/xcrun" <<'STUB'
 #!/bin/bash
 case "$*" in
-    'simctl list devices'*) printf '{"devices":{"iOS-27-2":[{"udid":"%s","name":"iPhone Duo","state":"%s"},{"udid":"%s","name":"iPad Pro 13-inch (M5) (16GB)","state":"%s"}]}}\n' "$PHONE" "$STATE" "$IPAD" "$STATE" ;;
+    'simctl list devices'*)
+        if [ -f "$LIFECYCLE.shutdown" ]; then STATE=$(cat "$LIFECYCLE.shutdown"); fi
+        printf '{"devices":{"iOS-27-2":[{"udid":"%s","name":"iPhone Duo","state":"%s"},{"udid":"%s","name":"iPad Pro 13-inch (M5) (16GB)","state":"%s"}]}}\n' "$PHONE" "$STATE" "$IPAD" "$STATE" ;;
     *)
         [ "$1" = simctl ] && [ "$3" = "$PHONE" ] || exit 42
         case "$2" in
-            erase|boot|bootstatus|shutdown) printf '%s\n' "$2" >> "$LIFECYCLE" ;;
+            erase|boot|bootstatus) printf '%s\n' "$2" >> "$LIFECYCLE" ;;
+            shutdown)
+                printf '%s\n' "$2" >> "$LIFECYCLE"
+                printf '%s\n' "${SHUTDOWN_STATE:-Shutdown}" > "$LIFECYCLE.shutdown"
+                exit "${SHUTDOWN_EXIT:-0}"
+                ;;
             *) exit 42 ;;
         esac
         ;;
@@ -134,6 +142,7 @@ gate() {
     shift 3
     : > "$matrix/calls"
     : > "$matrix/lifecycle"
+    rm -f "$matrix/lifecycle.shutdown"
     env PATH="$matrix/bin:$PATH" SIMULATOR="$run_lane" UI_POLICY_SIMULATORS='not the lane' \
         CALLS="$matrix/calls" SCENARIO="$scenario" REAL_MKTEMP="$real_mktemp" \
         PILOT_SESSION="${provided_pilot_session:-}" LIFECYCLE="$matrix/lifecycle" \
@@ -196,6 +205,9 @@ gate iphone alias 2 --clean-simulator iphone
 [ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
 slot_state=Booted gate iphone booted 1 --clean-simulator "$phone"
 ! grep -q '^erase' "$matrix/lifecycle"
+grep -q 'NOT RUN (simulator lifecycle blocked)' "$matrix/report.md"
+[ "$(wc -l < "$matrix/calls" | tr -d ' ')" = 1 ]
+grep -q '^check_ui_policy.sh|' "$matrix/calls"
 rm "$tools/test_audio_sim.sh"
 gate iphone missing-fixture 1
 grep -Fq '| the game' "$matrix/report.md"
@@ -212,6 +224,7 @@ run_clean_helper() {
         ' clean-fixture "$tools/simulators.sh" "$phone" "$1"
 }
 for fixture_rc in 0 17; do
+    rm -f "$matrix/lifecycle.shutdown"
     : > "$matrix/lifecycle"
     actual_rc=0
     run_clean_helper "$fixture_rc" > "$matrix/standalone" 2>&1 || actual_rc=$?
@@ -254,3 +267,81 @@ env PATH="$matrix/bin:$PATH" PHONE="$phone" IPAD="$ipad" STATE=Shutdown TMPDIR="
 printf '%s\n' 'test_wow_launcher_ui.sh:iphone:check' 'test_touch_gamepad_ui.sh:iphone:check' > "$matrix/expected-life"
 diff -u "$matrix/expected-life" "$matrix/lifecycle"
 echo 'VALIDATION UI POLICY CLEAN ROWS PASS: explicit resets only, same pinned target, baselines unchanged'
+
+# A shutdown command returning zero is insufficient: verify the observed state.
+for shutdown_case in false-success command-failure; do
+    rm -f "$matrix/lifecycle.shutdown"
+    : > "$matrix/lifecycle"
+    actual_rc=0
+    if [ "$shutdown_case" = false-success ]; then
+        SHUTDOWN_STATE=Booted run_clean_helper 0 > "$matrix/standalone" 2>&1 || actual_rc=$?
+    else
+        SHUTDOWN_EXIT=7 run_clean_helper 17 > "$matrix/standalone" 2>&1 || actual_rc=$?
+    fi
+    [ "$actual_rc" = 125 ]
+    test -f "$matrix/tmp/wolkaraforever-clean-$phone.lock/owner"
+    grep -q 'lifecycle lease retained' "$matrix/standalone"
+    # This is a temporary stub lease owned by this test, never a live device lease.
+    rm -r "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+done
+rm -f "$matrix/lifecycle.shutdown"
+# Timeout leaves possibly running fixture work for the owner, never shutdown/retry.
+: > "$matrix/lifecycle"
+actual_rc=0
+run_clean_helper 124 > "$matrix/standalone" 2>&1 || actual_rc=$?
+[ "$actual_rc" = 125 ]
+! grep -q '^shutdown$' "$matrix/lifecycle"
+test -f "$matrix/tmp/wolkaraforever-clean-$phone.lock/owner"
+rm -r "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+# The fixture signals only its own clean-row parent in this stub process tree.
+cat > "$matrix/signal-fixture.sh" <<'SIGNAL'
+kill -TERM "$PPID"
+SIGNAL
+: > "$matrix/lifecycle"
+actual_rc=0
+env PATH="$matrix/bin:$PATH" PHONE="$phone" IPAD="$ipad" STATE=Shutdown TMPDIR="$matrix/tmp" \
+    LIFECYCLE="$matrix/lifecycle" /bin/bash -ec '
+        . "$1"
+        simulator_clean_row "$2" /bin/bash "$3"
+    ' clean-fixture "$tools/simulators.sh" "$phone" "$matrix/signal-fixture.sh" > "$matrix/signal" 2>&1 || actual_rc=$?
+[ "$actual_rc" = 143 ]
+grep -q 'verified Shutdown' "$matrix/signal"
+test ! -e "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+# Existing leases are never taken over.
+mkdir "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+actual_rc=0
+run_clean_helper 0 > "$matrix/standalone" 2>&1 || actual_rc=$?
+[ "$actual_rc" = 3 ]
+rmdir "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+echo 'VALIDATION SHUTDOWN VERIFICATION PASS: false success, command failure, retained lease, refusal'
+
+mkdir -p logs/validation
+case_dir=$(mktemp -d logs/validation/test-progress.XXXXXX)
+trap 'rm -rf "$work" "$case_dir"' EXIT
+report="$case_dir/qa.md"
+progress_path="$report.progress"
+progress_event RUN START sha=fixture
+group="" clean_simulator="" lifecycle_blocked=0
+eval "$(sed -n '/^simulator_row_verdict() {/,/^}/p' wolkaraforever/tools/validate.sh)"
+eval "$(sed -n '/^run_step() {/,/^}/p' wolkaraforever/tools/validate.sh)"
+run_step 'ordinary fixture' fixture 'unpublished subprocess output' 7 > "$work/output" && exit 1
+grep -q 'STEP END ordinary fixture FAIL (exit 7)' "$progress_path"
+! grep -q 'unpublished subprocess output' "$progress_path"
+check 0 0 'synthetic fixture output'
+! grep -q 'synthetic fixture output' "$progress_path"
+validator=wolkaraforever/tools/validate.sh
+"$validator" --status "$report" > "$work/state"
+grep -q 'does not establish whether' "$work/state"
+progress_event RUN INTERRUPTED exit=143
+"$validator" --status "$report" > "$work/state"
+grep -q 'No final verdict' "$work/state"
+progress_event RUN END failures=0
+"$validator" --status "$report" > "$work/state"
+grep -q 'Final report: missing' "$work/state"
+: > "$report"
+"$validator" --status "$report" > "$work/state"
+grep -q 'Final report: present' "$work/state"
+if "$validator" --status "$work/outside.md" > "$work/state" 2>&1; then
+    echo 'FAIL status accepted a path outside local evidence'; exit 1
+fi
+echo 'VALIDATION PROGRESS PASS: no subprocess output, incomplete status, terminal status, path guard'

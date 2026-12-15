@@ -6,6 +6,8 @@
   pull request; do not force-push a shared branch.
 - Rebase on current `main`, require review, resolve every conversation, and run the relevant
   checks before merge.
+- Never run or rerun a manual GitHub Actions workflow or job unless the user directly requests that run.
+  A local validation, install, merge, or release request is not that authorization.
 - Squash ordinary pull requests. A merge commit is reserved for an intentional integration
   branch. Do not mix upstream ingestion, product behavior, documentation-only work, and
   formatting cleanup in one pull request.

@@ -43,6 +43,8 @@ reports the tip, vendor trees, reachability, and changed-file summary without ch
 checkout. For an approved import, use a clean, dedicated integration branch and pass the
 reviewed commit explicitly: `wolkaraforever/tools/update_tolkara.sh --commit <approved-SHA>`.
 It refuses dirty checkouts, a different upstream tip, or a tip that moves before commit.
+`check_layers.sh` verifies the committed vendor pin independently of the fetched upstream tip;
+fetching newer upstream does not change the selected engine or its validation target.
 
 The import is a normal two-parent commit: the first parent is the prior product commit, the
 second is the actual Tolkara commit. The importer verifies that only `platform/` changed and its
@@ -249,33 +251,33 @@ authorization, or performance; say which device ran when you report a result.
 
 ## Run the suites
 
-`wolkaraforever/tools/validate.sh` runs the suites on this Mac and writes a local report;
-`--full` adds the slow platform suites and `--device` the iPad. `--group <name>` runs one part of
-the same list (`mac`, `launcher`, `simulator` or `simulator-translation-addons`), so the parts can
-run on separate machines at once.
+`wolkaraforever/tools/validate.sh` runs local suites and writes an ignored report. Use
+`--group mac` for host checks and `SIMULATOR=iphone` or `SIMULATOR=ipad` with
+`--group simulator-full` for every deterministic simulator row on one matrix device. Run
+preparing consumers serially. `--full` includes slow suites; `--device` is a separate physical
+operation and cannot be combined with `simulator-full`.
 
-On GitHub, the **Validate (manual)** workflow does exactly that: from the Actions tab, **Run
-workflow** with a branch or tag, and each group runs on its own machine, side by side, with a
-report per group in the run's summary. Each job's summary starts with `tested commit:` and the
-commit it checked out, which is the one to quote for a pull request. The launcher group runs once per device there, each on
-its own machine (`UI_POLICY_SIMULATORS` narrows the UI policy check to one device), because a
-hosted machine booting both simulators stopped responding. When a launcher page differs from its
-baseline there, the run keeps what that machine drew beside the baselines, as an artifact. A hosted machine
-has 7 GB and 3 cores, and a booting simulator starts some 800 processes, so the workflow turns
-off Spotlight, which was indexing the fresh disk during the boot. A machine can
-still stop responding while it boots a simulator, and its job then ends "cancelled" with no
-reason given; that is the machine, not a test, and **Re-run failed jobs** reruns just that job.
-Each job logs its free memory, load and largest processes once a minute, so such a stop leaves a
-trace. The workflow never runs by itself; it is never a required PR check. Pull requests instead
-run two non-simulator jobs: the layer/documentation gate and the native regression suite. The iPad
-rows are not part of any GitHub workflow, since they need the iPad. What differs on a hosted machine is set by
-the workflow:
+For explicitly authorized clean runs, add `--clean-simulator <original-UUID>`. This erases the
+selected simulator before each fixture, refuses an already running or leased slot, and verifies
+shutdown afterward. Cleanup failure retains the lifecycle lease and blocks later rows. Do not
+remove leases, substitute another slot or reset an inherited session to bypass a refusal;
+report the blocker for owner recovery. A timeout retains the lease and leaves possibly running
+work untouched.
 
-- `TOLKARA_SKIP_SIGNING_ENFORCEMENT=1`: GitHub's Macs run with System Integrity Protection off,
-  so macOS does not enforce code signing there; the three platform tests that check that
-  enforcement report skipped. On a normal Mac they run.
-- The launcher pages are drawn in UTC everywhere (the fixture sets it), so their reviewed
-  baselines match on any machine, whatever its time zone.
+Add `--progress --out logs/validation/<unique-name>.md` for a durable timeline. Read it with
+`wolkaraforever/tools/validate.sh --status logs/validation/<unique-name>.md`. The timeline keeps
+suite labels and verdicts, not subprocess output. An unfinished timeline is not a pass. Each
+progress-enabled attempt requires a new output path.
+
+`capture_ui_guide.sh --out logs/<capture-directory>` stores guide evidence locally on either
+matrix device. Without `--out`, the command updates the tracked iPad guide pictures. Guide
+captures do not replace assertion or reviewed-baseline tests.
+
+Never run or rerun a manual GitHub Actions workflow or job unless the user directly requests
+that run. A local validation, install, merge or release request does not authorize a manual run.
+Normal pull-request automation checks layers and documentation. The native job is conditional
+on manual dispatch; a skipped job is not evidence that native tests ran. Local native results
+and GitHub check conclusions must be reported separately. Physical iPad rows are local only.
 
 ## Troubleshooting
 

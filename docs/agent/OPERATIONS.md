@@ -34,6 +34,14 @@ the mode chooser takes `external-jit` only in the `TolkaraDiagnostics` build, wh
 `package_ipa.sh` produces, and no post-install enrollment happens for it. [Build and run
 WolkaraForever](../BUILDING.md) is the human guide.
 
+The layer gate and prepare report resolve the committed subtree pin with `tolkara_pin.sh`,
+not the mutable `upstream/main` ref. The resolver verifies vendor-tree identity; modern
+two-parent imports also require matching parent and tree provenance. Fetching a newer upstream
+ref does not change the checked-out vendor pin.
+
+Never run or rerun a manual GitHub Actions workflow or job without a direct user request for
+that run. Local validation, installation, merge and release requests do not imply permission.
+
 For vendor updates, run `update_tolkara.sh --check` to fetch and compare without changing the
 checkout. Import only on a clean, named integration branch in a dedicated worktree with
 `update_tolkara.sh --commit <approved-SHA>`. It requires that exact upstream tip before the merge

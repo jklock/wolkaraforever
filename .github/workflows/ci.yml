@@ -1,8 +1,7 @@
+# Never run or rerun a manual workflow or job unless the user directly requests that run.
 name: Repository checks
 
-# The required GitHub PR gate. It proves the layer boundary, documentation and
-# non-simulator native regressions. Simulator and device validation remains an
-# explicit maintainer action in validate.yml.
+# The automatic PR gate checks layers and documentation; native regression is manual.
 on:
   push:
     branches: [main]

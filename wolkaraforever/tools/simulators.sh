@@ -173,14 +173,38 @@ simulator_clean_row() (
         echo 'clean validation: another lifecycle lease exists; no erase' >&2
         exit 3
     fi
+    printf 'pid=%s\n' "$$" > "$lease/owner"
+    clean_slot_state() {
+        xcrun simctl list devices available -j | python3 -c '
+import json, sys
+matches = [d for group in json.load(sys.stdin)["devices"].values() for d in group
+           if d["udid"] == sys.argv[1]]
+if len(matches) != 1:
+    raise SystemExit("clean validation: simulator missing or ambiguous")
+print(matches[0]["state"])
+' "$SIM_ID"
+    }
     cleanup_clean_row() {
-        local result=$?
+        local result=$? final_state
         trap - EXIT
-        if [ "$owned" -eq 1 ] && ! xcrun simctl shutdown "$SIM_ID"; then
-            echo "clean validation: could not shut down $SIM_NAME" >&2
-            [ "$result" -ne 0 ] || result=1
+        if [ "$result" -eq 124 ]; then
+            echo "clean validation: timed-out work may still be running; lifecycle lease retained" >&2
+            exit 125
         fi
-        rmdir "$lease" || { [ "$result" -ne 0 ] || result=1; }
+        if [ "$owned" -eq 1 ]; then
+            if ! xcrun simctl shutdown "$SIM_ID"; then
+                echo "clean validation: shutdown failed; lifecycle lease retained" >&2
+                exit 125
+            fi
+            final_state=$(clean_slot_state) || final_state=unknown
+            if [ "$final_state" != Shutdown ]; then
+                echo "clean validation: shutdown unconfirmed ($final_state); lifecycle lease retained" >&2
+                exit 125
+            fi
+            echo "clean validation: verified Shutdown for $SIM_NAME" >&2
+        fi
+        rm -f "$lease/owner"
+        rmdir "$lease" || exit 125
         exit "$result"
     }
     trap cleanup_clean_row EXIT
@@ -190,14 +214,7 @@ simulator_clean_row() (
         echo 'clean validation: a fixture UI lease exists; no erase' >&2
         exit 3
     fi
-    state=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
-matches = [d for group in json.load(sys.stdin)["devices"].values() for d in group
-           if d["udid"] == sys.argv[1]]
-if len(matches) != 1:
-    raise SystemExit("clean validation: simulator missing or ambiguous")
-print(matches[0]["state"])
-' "$SIM_ID") || exit 2
+    state=$(clean_slot_state) || exit 2
     if [ "$state" != Shutdown ]; then
         printf 'clean validation: %s is %s; no erase\n' "$SIM_NAME" "$state" >&2
         exit 2

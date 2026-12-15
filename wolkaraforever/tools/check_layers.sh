@@ -14,19 +14,11 @@ bad()    { report "FAIL" "$1"; fail=1; }
 notice() { report "TODO" "$1"; }
 
 # 1. platform/ is exactly the pinned upstream tree.
-pinned=$(git rev-parse --short upstream/main 2>/dev/null)
+pinned=$(wolkaraforever/tools/tolkara_pin.sh) || pinned=""
 if [ -z "$pinned" ]; then
-    bad "no upstream/main ref: fetch it before running this check"
+    bad "committed platform provenance is invalid (see Tolkara pin diagnostic above)"
 else
-    upstream_tree=$(git rev-parse "upstream/main^{tree}" 2>/dev/null)
-    platform_tree=$(git rev-parse "HEAD:platform" 2>/dev/null)
-    if [ -z "$platform_tree" ]; then
-        bad "HEAD has no platform tree; switch to a verified revision containing the vendored tree before running update_tolkara.sh"
-    elif [ "$platform_tree" = "$upstream_tree" ]; then
-        ok "platform/ is byte-identical to upstream/main ($pinned, $platform_tree)"
-    else
-        bad "platform/ differs from upstream/main ($pinned): expected $upstream_tree, found $platform_tree"
-    fi
+    ok "platform/ is byte-identical to committed Tolkara pin (${pinned:0:7}, $(git rev-parse "$pinned^{tree}"))"
 fi
 
 # 2. Nothing in platform/ mentions WolkaraForever: the platform stays brand-free.
@@ -122,9 +114,9 @@ fi
 # 5. Every replacement must really be ours. A file we never changed must not take a
 #    platform path: overlaying it would silently drop whatever upstream has done to
 #    theirs since the split. This is the mistake this check exists to prevent.
-base=$(git merge-base upstream/main HEAD 2>/dev/null)
+base=$pinned
 if [ -z "$base" ]; then
-    notice "no merge base with upstream/main: the replacement check cannot run"
+    bad "no valid committed pin: the replacement check cannot run"
 else
     unchanged=""
     while read -r src dst intent; do

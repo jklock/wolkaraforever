@@ -11,7 +11,7 @@
 # logs/validation/. It refuses to run on a dirty worktree unless told to, and says so
 # in the report when it is.
 #
-#   wolkaraforever/tools/validate.sh [--allow-dirty] [--full] [--device] [--group <name>] [--ui-review <record>] [--clean-simulator <UUID>] [--out <path>]
+#   wolkaraforever/tools/validate.sh [--allow-dirty] [--progress] [--full] [--device] [--group <name>] [--ui-review <record>] [--clean-simulator <UUID>] [--out <path>]
 #
 #   --full    also run the platform suites (test_emulation.sh, test_translation_sim.sh),
 #             which are the slow ones
@@ -32,6 +32,41 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 root=$PWD
+# Resolve the parent, not the report leaf. Both the report and its sidecar must
+# stay below the ignored evidence folder, even if a path component is a symlink.
+local_report_path() {
+    python3 - "$1" <<'REPORT_PATH'
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+base = root / "logs" / "validation"
+report = Path(sys.argv[1])
+dest = report.parent.resolve() / report.name
+if (base.resolve() != base or base not in dest.parents or dest.suffix != ".md"
+        or dest.is_symlink() or Path(str(dest) + ".progress").is_symlink()):
+    raise SystemExit("validate: progress and status require a report under logs/validation/")
+print(dest)
+REPORT_PATH
+}
+
+if [ "${1:-}" = --status ]; then
+    [ "$#" -eq 2 ] || { echo "validate: --status requires one report path" >&2; exit 2; }
+    out=$(local_report_path "$2") || exit 2
+    [ -f "$out.progress" ] || { echo "validate: no progress timeline for this report" >&2; exit 2; }
+    sed -n '1p' "$out.progress"
+    sed -n '2,$p' "$out.progress" | tail -8
+    last=$(tail -1 "$out.progress")
+    case "$last" in
+        *" RUN END "*)
+            if [ -f "$out" ]; then echo "Final report: present."
+            else echo "Final report: missing; the timeline alone is not a validation report."; fi ;;
+        *" RUN INTERRUPTED "*) echo "No final verdict was recorded for this attempt." ;;
+        *) echo "No terminal event recorded. This does not establish whether the run is still alive." ;;
+    esac
+    exit 0
+fi
+
 . wolkaraforever/tools/env.sh
 
 allow_dirty=0
@@ -41,9 +76,12 @@ ui_review=""
 out=""
 group=""
 clean_simulator=""
+progress=0
+progress_path=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --allow-dirty) allow_dirty=1;;
+        --progress) progress=1;;
         --full) full=1;;
         --device) device=1;;
         --ui-review) shift; ui_review=${1:-};;
@@ -80,6 +118,10 @@ if [ "$group" = simulator-full ]; then
     # The screenshot workflow normally visits both devices. This lane must use the
     # same simulator as every other row, even with a conflicting inherited setting.
     export UI_POLICY_SIMULATORS="$SIMULATOR"
+fi
+if [ "$device" = 1 ] && [ -z "${DEVICE:-}" ]; then
+    echo "validate: --device requires DEVICE in local.env" >&2
+    exit 2
 fi
 if [ -n "$clean_simulator" ]; then
     if [ "$group" != simulator-full ] ||
@@ -129,7 +171,32 @@ MESSAGE
     exit 2
 fi
 
-mkdir -p "$(dirname "$out")"
+if [ "$progress" = 1 ]; then
+    out=$(local_report_path "$out") || exit 2
+    progress_path="$out.progress"
+fi
+mkdir -p "$(dirname "$out")" || exit 2
+if [ -n "$progress_path" ]; then
+    if [ -e "$out" ] || ! (umask 077; set -C; : > "$progress_path") 2>/dev/null; then
+        echo "validate: report or timeline exists; use a new --out path for each attempt" >&2
+        exit 2
+    fi
+fi
+
+# Record only fixed suite labels, relative tool names and verdicts: subprocess
+# output and configuration never go into the timeline.
+progress_event() {
+    [ -n "${progress_path:-}" ] || return 0
+    printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$progress_path"
+}
+completed=0
+case "${SIMULATOR:-}" in
+    ipad|iphone) progress_simulator=$SIMULATOR ;;
+    "") progress_simulator=default ;;
+    *) progress_simulator=unrecorded ;;
+esac
+progress_event RUN START "sha=$sha" "group=${group:-all}" "simulator=$progress_simulator" "physical=$device" || exit 2
+
 # One pilot session for the whole run. The pilot keeps its work files per run, and a run is
 # this script - not each of the commands below. Without this, `pilot.sh cycle` recorded a
 # baseline in one directory and `pilot.sh log` looked in another, so the log step could not
@@ -144,12 +211,17 @@ fi
 log=$(mktemp)
 # Written to a temporary file and moved into place at the end, so a run that is
 # interrupted leaves no half-manifest that reads like evidence.
-record=$(mktemp)
+record=$(mktemp "$(dirname "$out")/.validation-report.XXXXXX") || exit 2
 cleanup() {
+    local rc=$?
+    if [ "$completed" = 0 ]; then progress_event RUN INTERRUPTED "exit=$rc" || true; fi
     rm -f "$log" "$record" "${details:-}" "${known_failures:-}"
     if [ -n "$owned_pilot_session" ]; then rm -rf -- "$owned_pilot_session"; fi
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # What the iPad is, in words that can be committed. `devicectl`'s own summary carries
 # the model identifier and the OS version, and the device's UDID as well - which is the
@@ -223,6 +295,7 @@ sys.stdout.write(text)
 
 # Each step is a command line and a name; the exit status decides the result, and the
 # tail of the output is kept so a failure can be read without re-running it.
+lifecycle_blocked=0
 declare -a step_names=()
 declare -a step_results=()
 declare -a step_bodies=()
@@ -272,9 +345,17 @@ simulator_row_verdict() {
 run_step() {
     local name=$1; shift
     [ -z "${group:-}" ] || in_group "$@" || return 0
+    progress_event STEP START "$name" "tool=${1##*/}" || exit 2
     printf '\n== %s\n' "$name"
     : > "$log"
     local rc=0
+    if [ "$lifecycle_blocked" = 1 ]; then
+        step_names+=("$name")
+        step_results+=("NOT RUN (simulator lifecycle blocked)")
+        step_bodies+=("Not run: a prior lifecycle refusal or cleanup failure stopped this lane.")
+        progress_event STEP END "$name" "NOT RUN lifecycle blocked" || exit 2
+        return 1
+    fi
     if [ -n "$clean_simulator" ]; then
         case "$1" in
             wolkaraforever/tools/check_ui_policy.sh)
@@ -292,10 +373,14 @@ run_step() {
     else
         "$@" >> "$log" 2>&1 || rc=$?
     fi
+    if [ -n "$clean_simulator" ]; then
+        case "$rc" in 2|3|125) lifecycle_blocked=1;; esac
+    fi
     if [ "$rc" -eq 0 ] && ! simulator_row_verdict "$1"; then rc=1; fi
     step_names+=("$name")
     if [ $rc -eq 0 ]; then step_results+=("PASS"); else step_results+=("FAIL (exit $rc)"); fi
     step_bodies+=("$( { printf 'Command: %s\n' "$*"; tail -25 "$log"; } | scrub)")
+    progress_event STEP END "$name" "${step_results[${#step_results[@]}-1]}" || exit 2
     printf '   %s\n' "${step_results[${#step_results[@]}-1]}"
     return $rc
 }
@@ -317,6 +402,7 @@ sed -E 's/^[[:space:]]*#?[[:space:]]*//; s/[[:space:]]+(-|—).*$//' wolkarafore
 run_platform_suite() {
     local name=$1; shift
     [ -z "${group:-}" ] || in_group "$@" || return 0
+    progress_event STEP START "$name" "tool=${1##*/}" || exit 2
     printf '\n== %s\n' "$name"
     : > "$log"
     "$@" >> "$log" 2>&1
@@ -350,6 +436,7 @@ run_platform_suite() {
         [ "$theirs" -gt 0 ] && sed -E 's/^([[:space:]]*#?[[:space:]]*)/  \1/' wolkaraforever/tools/known_platform_failures.txt | grep -E "^  [a-zA-Z_]"; \
         [ "$mine" -gt 0 ] && echo "failures that are not on that list:" && grep -E "^(FAIL|ERROR): " "$log"; \
         tail -18 "$log"; } 2>/dev/null | scrub)")
+    progress_event STEP END "$name" "${step_results[${#step_results[@]}-1]}" || exit 2
     printf '   %s\n' "${step_results[${#step_results[@]}-1]}"
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && [ "$mine" -eq 0 ] && [ "$theirs" -gt 0 ] &&
          grep -qx PLATFORM_EMULATION_COMPLETE "$log"; }; then return 0; fi
@@ -363,6 +450,9 @@ if [ -n "$ui_review" ]; then
 else
     run_step "immutable launcher UI policy and matrix baselines" wolkaraforever/tools/check_ui_policy.sh || failures=$((failures+1))
 fi
+run_step "committed Tolkara pin provenance" wolkaraforever/tools/tests/test_tolkara_pin.sh || failures=$((failures+1))
+run_step "pacing reset ownership and failure handling" wolkaraforever/tools/tests/test_background_pacing_reset.sh || failures=$((failures+1))
+run_step "validation report and progress cleanup" wolkaraforever/tools/tests/test_clear_validation_reports.sh || failures=$((failures+1))
 run_step "validation inventory and failure classification" wolkaraforever/tools/tests/test_validate.sh || failures=$((failures+1))
 run_step "install does the right thing per execution mode" wolkaraforever/tools/tests/test_after_install.sh || failures=$((failures+1))
 run_step "External-JIT diagnostics and termination classification" wolkaraforever/tools/test_external_jit_diagnostics.sh || failures=$((failures+1))
@@ -375,6 +465,7 @@ run_step "bounded controller command path (simulator fixture)" wolkaraforever/to
 run_step "app language resolution, tables and formatting" wolkaraforever/tools/test_localization.sh || failures=$((failures+1))
 run_step "the previous game session's log is kept" wolkaraforever/tools/test_guest_log_rotation.sh || failures=$((failures+1))
 run_step "the closing page ends the process without the game's exit-time teardown" wolkaraforever/tools/test_process_end.sh || failures=$((failures+1))
+run_step "Steam Cloud final flush responds and respects the exit budget" wolkaraforever/tools/test_steam_cloud_shell.sh || failures=$((failures+1))
 run_step "Steam Cloud is opt-in and flushes on final paths" wolkaraforever/tools/test_steam_cloud_shell_wiring.sh || failures=$((failures+1))
 # The two touch fixtures are ours and nothing ran them: not this script, and not either
 # platform suite. That is how a fixture asserting whole-field replacement sat failing for a
@@ -510,7 +601,9 @@ fi
     echo "listed as PASS here has not been shown for this commit."
 } >> "$record"
 
-mv "$record" "$out"
+mv "$record" "$out" || exit 2
+progress_event RUN END "failures=$failures" || exit 2
+completed=1
 echo
 echo "validation: $out"
 [ "$failures" -eq 0 ] || exit 1

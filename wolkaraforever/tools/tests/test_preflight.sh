@@ -68,8 +68,9 @@ printf '%s' "$out" | grep -q "Ready."; check $? "reports Ready when everything i
 [ "$rc" -eq 0 ]; check $? "exits 0 when ready"
 
 printf 'TOLKARA_BUNDLE_ID=local.test.app\n' > "$work/local.env"
-PATH="$work/bin:$PATH" bash "$tools/preflight.sh" --source "$work/game" >/dev/null 2>&1; rc=$?
+out=$(PATH="$work/bin:$PATH" bash "$tools/preflight.sh" --source "$work/game" 2>&1); rc=$?
 [ "$rc" -ne 0 ]; check $? "fails when DEVICE is missing"
+printf '%s' "$out" | grep -q "unbound variable"; [ "$?" -ne 0 ]; check $? "missing DEVICE has no shell dereference error"
 
 printf 'DEVICE=UDID-TEST\nTOLKARA_BUNDLE_ID=local.test.app\n' > "$work/local.env"
 PATH="$work/bin:$PATH" bash "$tools/preflight.sh" --source "$work/nope" >/dev/null 2>&1; rc=$?

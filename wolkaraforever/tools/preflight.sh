@@ -53,7 +53,7 @@ if [ -f "$ROOT/local.env" ]; then ok "local.env present"; else bad "local.env (r
 [ -n "${DEVELOPMENT_TEAM:-}" ] && ok "DEVELOPMENT_TEAM set" || warn "DEVELOPMENT_TEAM not set (needed to sign/install, not to push)"
 
 # 2. The device, over USB or the network. device_variables.sh does the parsing.
-if info=$(wolkaraforever/tools/device_variables.sh --json --device "$DEVICE" 2>/dev/null); then
+if [ -n "${DEVICE:-}" ] && info=$(wolkaraforever/tools/device_variables.sh --json --device "$DEVICE" 2>/dev/null); then
     printf '%s' "$info" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -62,7 +62,7 @@ print("  OK      iPadOS %s, state %s" % (d["os"], d["state"]))
 ' || true
     link=$(printf '%s' "$info" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("link",""))')
     [ "$link" = "Network" ] && warn "device is reachable over the network; USB is faster for a large copy"
-else
+elif [ -n "${DEVICE:-}" ]; then
     bad "device '$DEVICE' is not reachable (unlock it, trust this Mac, or connect by USB)"
 fi
 

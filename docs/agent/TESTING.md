@@ -17,7 +17,12 @@ For local verification that requires a fresh simulator before each suite, use
 `SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-full --clean-simulator <UUID>`
 (or `SIMULATOR=ipad`), passing the explicitly authorized original slot UUID. The option erases
 apps, data, and settings before each simulator suite, including each UI policy fixture, then
-shuts down the slot. It refuses a running or mismatched slot. Resets require an explicit command
+shuts down the slot and verifies the resulting Shutdown state. Shutdown failure or an
+unconfirmed state retains the lifecycle lease and returns failure. A lifecycle refusal or
+cleanup failure stops subsequent rows in that lane; they are recorded as not run. There is no
+automatic stale lifecycle-lease takeover. A timeout retains the lease without shutting down
+possibly running fixture work; report the hang rather than retrying. Owner recovery is required before another attempt.
+It refuses a running or mismatched slot. Resets require an explicit command
 option; inherited UI settings cannot enable them. Preserve one preparing consumer at
 a time; the simulator lifecycle lease is not a lock for other build-tree users.
 
@@ -32,7 +37,7 @@ Use the existing simulator only, never the physical device. The live API-install
 
 To diagnose HTTPS reachability without a credential, run `SIMULATOR=ipad wolkaraforever/tools/test_addon_hub_live.sh --probe-transport` (or `SIMULATOR=iphone` for comparison). It separately reports API transport, a plain HTTPS control, and the same control in WebKit. An HTTP refusal confirms only that TLS connected; it is not an authenticated or end-to-end green result.
 
-The existing `simulator`, `simulator-translation-addons`, and `launcher` groups are subsets intended for focused runs or separate hosted jobs. A green subset is not a full simulator pass. The Mac inventory lists network health explicitly. `test_install.sh` is a dispatcher, covered by `tools/tests/test_test_install.sh`; `test_emulation.sh` is a broader wrapper and would rerun rows; and `test_launcher_matrix.sh --check` repeats the launcher assertions and screenshots already driven by `check_ui_policy.sh`.
+The existing `simulator`, `simulator-translation-addons`, and `launcher` groups are subsets intended for focused runs or separate hosted jobs. A green subset is not a full simulator pass. The Mac inventory lists network health, committed-pin provenance and pacing-reset host-stub coverage explicitly. `test_install.sh` is a dispatcher, covered by `tools/tests/test_test_install.sh`; `test_emulation.sh` is a broader wrapper and would rerun rows; and `test_launcher_matrix.sh --check` repeats the launcher assertions and screenshots already driven by `check_ui_policy.sh`.
 
 `test_emulation.sh` prepares the tree and runs `check_layers.sh`, the platform's own sanitizer suite, and then every layer `test_*.sh` except the `*ui.sh` ones, the sweep itself, and the `test_install.sh` dispatcher. A layer suite failing fails the run; otherwise the platform suite's status is what it reports, and `validate.sh` judges that against `known_platform_failures.txt`.
 
@@ -51,6 +56,17 @@ Reviewed UI baselines cover two surfaces, each on both matrix devices: the launc
 `capture_ui_guide.sh` is the one launcher run that is not a gate: it draws the pages and sheets for
 `docs/UI_REFERENCE.md` into `docs/screenshots/ui-*.jpg`, asserts nothing, and compares nothing. A
 reviewed baseline that needs to change goes through `record_ui_baselines.sh`, never through it.
+
+`validate.sh --progress --out logs/validation/<unique-name>.md` writes a durable timeline
+of fixed suite labels and verdicts; it never copies subprocess output or configuration into
+that timeline. `validate.sh --status logs/validation/<unique-name>.md` reads it without
+starting tests or probing devices. An interrupted or unfinished timeline is not a final verdict.
+Use a new path for every progress-enabled attempt. `clear_validation_reports.sh` removes
+report Markdown and progress sidecars after the readiness decision.
+
+`capture_ui_guide.sh --out logs/<capture-directory>` keeps guide evidence ignored and accepts
+either matrix device; the default tracked guide output remains iPad-only. Neither capture
+route changes reviewed test baselines.
 
 ## Refresh when
 
