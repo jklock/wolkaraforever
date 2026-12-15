@@ -19,9 +19,12 @@ For local verification that requires a fresh simulator before each suite, use
 apps, data, and settings before each simulator suite, including each UI policy fixture, then
 shuts down the slot and verifies the resulting Shutdown state. Shutdown failure or an
 unconfirmed state retains the lifecycle lease and returns failure. A lifecycle refusal or
-cleanup failure stops subsequent rows in that lane; they are recorded as not run. There is no
-automatic stale lifecycle-lease takeover. A timeout retains the lease without shutting down
-possibly running fixture work; report the hang rather than retrying. Owner recovery is required before another attempt.
+startup or cleanup failure stops subsequent rows in that lane; they are recorded as not run.
+There is no automatic stale lifecycle-lease takeover. A timeout retains the lease without
+shutting down possibly running fixture work; report the hang rather than retrying. Erase or
+boot failure retains the lease without assuming ownership; a boot-status failure after a
+successful boot uses verified owned cleanup. Owner recovery is required for any
+retained lease before another attempt.
 It refuses a running or mismatched slot. Resets require an explicit command
 option; inherited UI settings cannot enable them. Preserve one preparing consumer at
 a time; the simulator lifecycle lease is not a lock for other build-tree users.

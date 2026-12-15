@@ -66,7 +66,11 @@ case "$*" in
     *)
         [ "$1" = simctl ] && [ "$3" = "$PHONE" ] || exit 42
         case "$2" in
-            erase|boot|bootstatus) printf '%s\n' "$2" >> "$LIFECYCLE" ;;
+            erase|boot|bootstatus)
+                printf '%s\n' "$2" >> "$LIFECYCLE"
+                if [ "$2" = boot ]; then printf 'Booted\n' > "$LIFECYCLE.shutdown"; fi
+                [ "${STARTUP_FAILURE:-}" != "$2" ] || exit 23
+                ;;
             shutdown)
                 printf '%s\n' "$2" >> "$LIFECYCLE"
                 printf '%s\n' "${SHUTDOWN_STATE:-Shutdown}" > "$LIFECYCLE.shutdown"
@@ -294,6 +298,7 @@ run_clean_helper 124 > "$matrix/standalone" 2>&1 || actual_rc=$?
 test -f "$matrix/tmp/wolkaraforever-clean-$phone.lock/owner"
 rm -r "$matrix/tmp/wolkaraforever-clean-$phone.lock"
 # The fixture signals only its own clean-row parent in this stub process tree.
+rm -f "$matrix/lifecycle.shutdown"
 cat > "$matrix/signal-fixture.sh" <<'SIGNAL'
 kill -TERM "$PPID"
 SIGNAL
@@ -345,3 +350,24 @@ if "$validator" --status "$work/outside.md" > "$work/state" 2>&1; then
     echo 'FAIL status accepted a path outside local evidence'; exit 1
 fi
 echo 'VALIDATION PROGRESS PASS: no subprocess output, incomplete status, terminal status, path guard'
+
+# Startup failure is a lifecycle failure, not an ordinary fixture assertion failure.
+for startup_stage in erase boot bootstatus; do
+    rm -f "$matrix/lifecycle.shutdown"
+    : > "$matrix/lifecycle"
+    actual_rc=0
+    STARTUP_FAILURE="$startup_stage" run_clean_helper 0 > "$matrix/startup" 2>&1 || actual_rc=$?
+    if [ "$actual_rc" != 125 ]; then
+        echo "FAIL clean startup $startup_stage: got $actual_rc, expected lifecycle failure 125"
+        exit 1
+    fi
+    if [ "$startup_stage" = bootstatus ]; then
+        grep -q 'verified Shutdown' "$matrix/startup"
+        test ! -e "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+    else
+        test -f "$matrix/tmp/wolkaraforever-clean-$phone.lock/owner"
+        ! grep -q '^shutdown$' "$matrix/lifecycle"
+        rm -r "$matrix/tmp/wolkaraforever-clean-$phone.lock"
+    fi
+done
+echo 'VALIDATION STARTUP FAILURE PASS: erase, partial boot, bootstatus, no unsafe retry'

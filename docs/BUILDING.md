@@ -259,8 +259,9 @@ operation and cannot be combined with `simulator-full`.
 
 For explicitly authorized clean runs, add `--clean-simulator <original-UUID>`. This erases the
 selected simulator before each fixture, refuses an already running or leased slot, and verifies
-shutdown afterward. Cleanup failure retains the lifecycle lease and blocks later rows. Do not
-remove leases, substitute another slot or reset an inherited session to bypass a refusal;
+shutdown afterward. Startup failure blocks later rows. Erase or boot failure retains the
+lifecycle lease without assuming ownership; failed cleanup also retains it. Do not remove
+leases, substitute another slot or reset an inherited session to bypass a refusal;
 report the blocker for owner recovery. A timeout retains the lease and leaves possibly running
 work untouched.
 

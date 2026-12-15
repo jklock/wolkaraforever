@@ -191,6 +191,10 @@ print(matches[0]["state"])
             echo "clean validation: timed-out work may still be running; lifecycle lease retained" >&2
             exit 125
         fi
+        if [ "$result" -eq 125 ] && [ "$owned" -eq 0 ]; then
+            echo "clean validation: startup ownership is uncertain; lifecycle lease retained" >&2
+            exit 125
+        fi
         if [ "$owned" -eq 1 ]; then
             if ! xcrun simctl shutdown "$SIM_ID"; then
                 echo "clean validation: shutdown failed; lifecycle lease retained" >&2
@@ -220,10 +224,10 @@ print(matches[0]["state"])
         exit 2
     fi
     printf 'clean validation: erasing and starting %s\n' "$SIM_NAME" >&2
-    xcrun simctl erase "$SIM_ID" || exit $?
-    xcrun simctl boot "$SIM_ID" || exit $?
+    xcrun simctl erase "$SIM_ID" || { echo 'clean validation: erase failed' >&2; exit 125; }
+    xcrun simctl boot "$SIM_ID" || { echo 'clean validation: boot failed' >&2; exit 125; }
     owned=1
-    xcrun simctl bootstatus "$SIM_ID" >/dev/null || exit $?
+    xcrun simctl bootstatus "$SIM_ID" >/dev/null || { echo 'clean validation: boot status failed' >&2; exit 125; }
     "$@" || rc=$?
     exit "$rc"
 )
