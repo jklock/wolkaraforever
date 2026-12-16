@@ -4,7 +4,7 @@
 
 | Path | Role |
 | --- | --- |
-| `platform/` | Immutable, byte-identical Tolkara vendor tree (git subtree of `upstream/main`). Never edit directly. |
+| `platform/` | Immutable, byte-identical Tolkara vendor tree at the committed subtree pin; `upstream/main` may be newer. Never edit directly. |
 | `wolkaraforever/` | Product layer: overlay sources, patches, tools and tests. |
 | `addons/` | Bundled WoW add-on source (`WolkaraRoue`). |
 | `profiles/` | Product-owned profile data, plus one helper script in `wow-forever/`. |
