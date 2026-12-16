@@ -17,6 +17,7 @@ FIXTURE_STEP_LIMIT=${FIXTURE_COMPILE_LIMIT:-900} fixture_step "build shipping Sh
     xcodebuild -project build/platform/Tolkara.xcodeproj -scheme TolkaraDiagnostics \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Release \
     -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+    GUEST_EXE= NATIVE_GUEST_SHIMS=NO TOLKARA_PROFILE= TOLKARA_MODE= \
     OBJROOT="$derived/Intermediates.noindex" SYMROOT="$derived/Products" build \
     > "$root/build/host-presentation-build.log" 2>&1 || build_rc=$?
 if [ "$build_rc" -ne 0 ]; then
