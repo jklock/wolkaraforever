@@ -24,6 +24,15 @@ failed-start diagnostics, closing hit testing and countdown advancement, then ex
 shipping exit paths: English/default text with countdown and German/largest text with Close.
 It requires the real host cleanup notification as well as a complete self-test verdict.
 This is simulator presentation proof; it does not replace physical interaction or guest startup.
+For the narrow check before the full matrix, use
+`SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-presentation --clean-simulator <original-UUID>`
+(or `SIMULATOR=ipad`). It runs only content/activation and Shell presentation, with the same
+original-slot, explicit-reset, cleanup and deterministic-verdict guards as `simulator-full`.
+Both rows remain part of the full gate; a focused pass does not replace that gate.
+The same clean-slot option is supported for `--group simulator-translation-addons` when
+isolating an adapter or offline browser failure. A cold WebKit page has a bounded 60-second
+readiness wait, with elapsed time logged; the visible DOM and actual download/install assertions
+must still pass. This is fixture readiness, not a relaxation of frame-pacing thresholds.
 The Mac `test_code_identity.sh` compiles the actual vendor adapter against a synthetic system
 API: missing inputs fail, the original bundle path is forwarded, and system failure/identity
 are returned unchanged. It neither opens an application signature nor replaces system validity checks.

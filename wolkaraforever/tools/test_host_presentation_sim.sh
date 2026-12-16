@@ -16,7 +16,7 @@ build_rc=0
 FIXTURE_STEP_LIMIT=${FIXTURE_COMPILE_LIMIT:-900} fixture_step "build shipping Shell presentation fixture" \
     xcodebuild -project build/platform/Tolkara.xcodeproj -scheme TolkaraDiagnostics \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Release \
-    -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+    -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY= \
     GUEST_EXE= NATIVE_GUEST_SHIMS=NO TOLKARA_PROFILE= TOLKARA_MODE= \
     OBJROOT="$derived/Intermediates.noindex" SYMROOT="$derived/Products" build \
     > "$root/build/host-presentation-build.log" 2>&1 || build_rc=$?

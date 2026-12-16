@@ -258,6 +258,11 @@ startup page uses an empty temporary library and refuses provider updates. The f
 English/default text with the countdown exit and German/largest text with the Close action;
 each process must report its assertions and the shipping cleanup notification. It is included
 in `validate.sh --group simulator-full`. It does not sign, package or run on a physical device.
+For these two presentation checks alone, select `--group simulator-presentation` with
+`SIMULATOR=iphone` or `SIMULATOR=ipad`; the same explicit `--clean-simulator <original-UUID>`
+option is supported. A focused pass does not replace the complete matrix.
+`--group simulator-translation-addons` also supports that explicit clean-slot option for
+isolating an adapter or offline Add-on Hub failure on an original matrix device.
 
 `wolkaraforever/tools/validate.sh` runs local suites and writes an ignored report. Use
 `--group mac` for host checks and `SIMULATOR=iphone` or `SIMULATOR=ipad` with

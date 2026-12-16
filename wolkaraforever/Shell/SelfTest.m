@@ -2174,10 +2174,13 @@ static void AKSelfTestPresentation(AKSelfTestRecorder *recorder, NSUInteger step
         UIView *root = closing.rootViewController.view;
         UIButton *button = (id)AKSelfTestFind(root, @"wolkaraforever.closing.close");
         UILabel *countdown = (id)AKSelfTestFind(root, @"wolkaraforever.closing.countdown");
+        UIImageView *mark = (id)AKSelfTestFind(root, @"wolkaraforever.closing.mark");
         [recorder check:closing != nil && !closing.hidden && closing.windowScene == scene
             _:@"closing replaces the key window in the actual scene"];
         [recorder check:AKPresentationVisible(button, closing) && button.bounds.size.height >= 44
             _:@"Close remains visible with a full touch target"];
+        [recorder check:mark.image != nil && AKPresentationVisible(mark, closing)
+            _:@"the closing page displays its actual bundled mark"];
         [recorder check:AKPresentationVisible(countdown, closing) && countdown.text.integerValue < 5 &&
             countdown.text.integerValue > 0 _:@"the visible countdown advances on the main run loop"];
         [recorder check:AKPresentationLabelsFit(root, closing) _:@"closing text fits without clipping in the actual window"];

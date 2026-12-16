@@ -1433,6 +1433,7 @@ static void EndClosingProcess(void) {
     UIImageView *logo = [[UIImageView alloc] initWithImage:mark];
     logo.contentMode = UIViewContentModeScaleAspectFit;
     logo.accessibilityLabel = @"WolkaraForever";
+    logo.accessibilityIdentifier = @"wolkaraforever.closing.mark";
 
     UILabel *title = [UILabel new];
     title.text = reason;

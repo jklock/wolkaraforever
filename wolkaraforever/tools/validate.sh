@@ -25,6 +25,7 @@
 #                                              fixtures, and the quick --full simulator suites
 #                                              (content view, Metal pacing, Keychain)
 #               simulator-translation-addons   the translation adapters and the fixture add-on hub
+#               simulator-presentation         content/activation and shipping Shell windows
 #               simulator-full                 every simulator group on one named lane;
 #                                              SIMULATOR=iphone or SIMULATOR=ipad is required
 #             The narrow groups can run on separate hosted runners.
@@ -102,18 +103,21 @@ while [ $# -gt 0 ]; do
 done
 
 case "$group" in
-    ""|mac|launcher|simulator|simulator-translation-addons|simulator-full) ;;
-    *) echo "unknown group: $group (mac, launcher, simulator, simulator-translation-addons, simulator-full)" >&2; exit 2;;
+    ""|mac|launcher|simulator|simulator-translation-addons|simulator-presentation|simulator-full) ;;
+    *) echo "unknown group: $group (mac, launcher, simulator, simulator-translation-addons, simulator-presentation, simulator-full)" >&2; exit 2;;
 esac
-if [ "$group" = simulator-full ]; then
+matrix_group=0
+case "$group" in simulator-full|simulator-presentation) matrix_group=1;; esac
+if [ "$group" = simulator-translation-addons ] && [ -n "$clean_simulator" ]; then matrix_group=1; fi
+if [ "$matrix_group" = 1 ]; then
     if [ "$device" = 1 ]; then
-        echo 'validate: --group simulator-full cannot be combined with --device' >&2
+        echo "validate: --group $group cannot be combined with --device" >&2
         exit 2
     fi
     case "${SIMULATOR:-}" in
         iphone) lane="iPhone Duo" ;;
         ipad) lane="iPad Pro 13-inch (M5)" ;;
-        *) echo 'validate: simulator-full requires SIMULATOR=iphone or SIMULATOR=ipad' >&2; exit 2 ;;
+        *) echo "validate: $group requires SIMULATOR=iphone or SIMULATOR=ipad" >&2; exit 2 ;;
     esac
     # The screenshot workflow normally visits both devices. This lane must use the
     # same simulator as every other row, even with a conflicting inherited setting.
@@ -124,9 +128,9 @@ if [ "$device" = 1 ] && [ -z "${DEVICE:-}" ]; then
     exit 2
 fi
 if [ -n "$clean_simulator" ]; then
-    if [ "$group" != simulator-full ] ||
+    if [ "$matrix_group" != 1 ] ||
        [[ ! "$clean_simulator" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
-        echo 'validate: --clean-simulator requires simulator-full and the exact matrix UUID' >&2
+        echo 'validate: --clean-simulator requires simulator-full, simulator-presentation or simulator-translation-addons and the exact matrix UUID' >&2
         exit 2
     fi
     . wolkaraforever/tools/simulators.sh
@@ -148,7 +152,7 @@ if [ -z "$out" ]; then
     else
         out="logs/validation/$short.md"
     fi
-    if [ "$group" = simulator-full ]; then
+    if [ "$matrix_group" = 1 ]; then
         out="${out%.md}-$group-$SIMULATOR.md"
     elif [ -n "$group" ]; then
         out="${out%.md}-$group.md"
@@ -255,7 +259,7 @@ device_description() {
     echo "- Commit: \`$sha\` (branch \`$branch\`)"
     echo "- Recorded: $(date -u '+%Y-%m-%d %H:%M:%SZ')"
     [ -z "$group" ] || echo "- Group: \`$group\`"
-    if [ "$group" = simulator-full ]; then
+    if [ "$matrix_group" = 1 ]; then
         echo "- Simulator: $lane (\`SIMULATOR=$SIMULATOR\`)"
         echo "- Scope: deterministic simulator fixtures only; no physical device or live provider run"
     fi
@@ -311,6 +315,7 @@ declare -a step_bodies=()
 step_group() {
     case "$*" in
         *check_ui_policy.sh*) echo launcher ;;
+        *test_appkit_content_view.sh*|*test_host_presentation_sim.sh*) echo simulator-presentation ;;
         *test_touch_*|*test_voice.sh*|*test_controller_input.sh*|*test_audio_sim.sh*|\
         *test_appkit_content_view.sh*|*test_host_presentation_sim.sh*|*test_background_pacing_sim.sh*|*test_enrollment_reference_sim.sh*|\
         *test_battery_saver.sh*) echo simulator ;;
@@ -324,7 +329,7 @@ in_group() {
     local step
     step=$(step_group "$@")
     case "${group:-}:$step" in
-        :*|simulator-full:simulator|simulator-full:simulator-translation-addons|simulator-full:launcher) return 0 ;;
+        :*|simulator:simulator-presentation|simulator-full:simulator-presentation|simulator-full:simulator|simulator-full:simulator-translation-addons|simulator-full:launcher) return 0 ;;
     esac
     [ "$step" = "$group" ]
 }
@@ -334,7 +339,7 @@ in_group() {
 # "0 not run" in a completed summary are ordinary evidence, not a skipped case.
 simulator_row_verdict() {
     local script=$1
-    if [ "$group" = simulator-full ] || [ "$script" = wolkaraforever/tools/test_addon_hub_live.sh ]; then
+    if [ "$matrix_group" = 1 ] || [ "$script" = wolkaraforever/tools/test_addon_hub_live.sh ]; then
         local skipped
         if skipped=$(grep -Ei '^[[:space:]]*((FIXTURE|LIVE)[[:space:]]+)?(NOT RUN([^[:alpha:]]|$)|SKIP(PED)?([[:space:]:-]|$))' "$log"); then
             printf '%s\n' "$skipped" >> "$log"

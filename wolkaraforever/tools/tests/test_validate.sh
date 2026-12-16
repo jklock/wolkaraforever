@@ -64,7 +64,7 @@ case "$*" in
         if [ -f "$LIFECYCLE.shutdown" ]; then STATE=$(cat "$LIFECYCLE.shutdown"); fi
         printf '{"devices":{"iOS-27-2":[{"udid":"%s","name":"iPhone Duo","state":"%s"},{"udid":"%s","name":"iPad Pro 13-inch (M5) (16GB)","state":"%s"}]}}\n' "$PHONE" "$STATE" "$IPAD" "$STATE" ;;
     *)
-        [ "$1" = simctl ] && [ "$3" = "$PHONE" ] || exit 42
+        [ "$1" = simctl ] && { [ "$3" = "$PHONE" ] || [ "$3" = "$IPAD" ]; } || exit 42
         case "$2" in
             erase|boot|bootstatus)
                 printf '%s\n' "$2" >> "$LIFECYCLE"
@@ -143,7 +143,9 @@ for row in "${expected[@]}"; do
     chmod +x "$tools/${row%%|*}"
 done
 
+matrix_cases=0
 gate() {
+    matrix_cases=$((matrix_cases + 1))
     local run_lane=$1 scenario=$2 expected_rc=$3 actual=0
     shift 3
     : > "$matrix/calls"
@@ -154,7 +156,7 @@ gate() {
         PILOT_SESSION="${provided_pilot_session:-}" LIFECYCLE="$matrix/lifecycle" \
         PHONE=00000000-0000-0000-0000-000000000001 IPAD=00000000-0000-0000-0000-000000000002 \
         STATE="${slot_state:-Shutdown}" TMPDIR="$matrix/tmp" \
-        "$tools/validate.sh" --group simulator-full --out "$matrix/report.md" "$@" \
+        "$tools/validate.sh" --group "${validation_group:-simulator-full}" --out "$matrix/report.md" "$@" \
         > "$matrix/stdout" 2>&1 || actual=$?
     if [ "$actual" != "$expected_rc" ]; then
         cat "$matrix/stdout"
@@ -208,6 +210,26 @@ diff -u "$matrix/expected-life" "$matrix/lifecycle"
 gate iphone wrong-uuid 2 --clean-simulator "$ipad"
 [ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
 gate iphone alias 2 --clean-simulator iphone
+validation_group=simulator-presentation
+gate iphone presentation-clean 0 --clean-simulator "$phone"
+printf 'test_appkit_content_view.sh||%s|iphone\ntest_host_presentation_sim.sh||%s|iphone\n' "$phone" "$phone" > "$matrix/expected"
+diff -u "$matrix/expected" "$matrix/calls"
+printf '%s\n' erase boot bootstatus shutdown erase boot bootstatus shutdown > "$matrix/expected-life"
+diff -u "$matrix/expected-life" "$matrix/lifecycle"
+gate iphone presentation-wrong-slot 2 --clean-simulator "$ipad"
+[ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
+gate off-matrix presentation-off-matrix 2
+[ ! -s "$matrix/calls" ]
+gate iphone presentation-device 2 --device
+[ ! -s "$matrix/calls" ]
+validation_group=simulator-translation-addons
+gate ipad addons-clean 0 --clean-simulator "$ipad"
+printf 'test_translation_sim.sh||%s|ipad\ntest_addon_hub_live.sh||%s|ipad\n' "$ipad" "$ipad" > "$matrix/expected"
+diff -u "$matrix/expected" "$matrix/calls"
+diff -u "$matrix/expected-life" "$matrix/lifecycle"
+gate ipad addons-wrong-slot 2 --clean-simulator "$phone"
+[ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
+unset validation_group
 [ ! -s "$matrix/calls" ] && [ ! -s "$matrix/lifecycle" ]
 slot_state=Booted gate iphone booted 1 --clean-simulator "$phone"
 ! grep -q '^erase' "$matrix/lifecycle"
@@ -218,7 +240,7 @@ rm "$tools/test_audio_sim.sh"
 gate iphone missing-fixture 1
 grep -Fq '| the game' "$matrix/report.md"
 grep -Fq 'FAIL (exit 127)' "$matrix/report.md"
-echo 'VALIDATION SIMULATOR MATRIX PASS: 16 cases (host stubs, no simulator or hardware)'
+echo "VALIDATION SIMULATOR MATRIX PASS: $matrix_cases cases (host stubs, no simulator or hardware)"
 
 # Direct consumers must also shut down a slot they booted. On Bash 3.2 the
 # function-local scope may be gone by the time its subshell EXIT trap runs.

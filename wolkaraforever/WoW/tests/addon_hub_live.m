@@ -222,7 +222,12 @@ static WKWebView *LiveOpenFixtureBrowser(TKWoWAddonManagerViewController *page, 
     }
     [page presentHandoff:handoff forRecord:nil];
     __block WKWebView *web = nil;
-    LiveWait(15.0, ^BOOL {
+    NSDate *started = NSDate.date;
+    // A freshly erased original iPad finished its first WebKit page after about
+    // 21 s, after the former 15 s cutoff. This is readiness synchronization, not
+    // a latency assertion. Keep the DOM checks and the existing bounded WebKit
+    // budget used below for download delivery; never turn a missing page into a pass.
+    LiveWait(60.0, ^BOOL {
         UIViewController *top = page.presentedViewController;
         if (![top isKindOfClass:UINavigationController.class]) return NO;
         UIViewController *browser = ((UINavigationController *)top).topViewController;
@@ -230,6 +235,8 @@ static WKWebView *LiveOpenFixtureBrowser(TKWoWAddonManagerViewController *page, 
         web = LiveFindBrowser(browser.viewIfLoaded);
         return web.window && !web.isLoading && [web.URL isEqual:handoff.projectURL];
     });
+    LiveReport(@"INFO", [NSString stringWithFormat:@"browser readiness elapsed=%.3fs loading=%d",
+                         -started.timeIntervalSinceNow, web.isLoading]);
     if (!web.window || web.isLoading || ![web.URL isEqual:handoff.projectURL]) {
         LiveReport(@"INFO", [NSString stringWithFormat:@"browser presence=%d visible=%d loading=%d loopback project=%d",
                              web != nil, web.window != nil, web.isLoading, [web.URL isEqual:handoff.projectURL]]);
