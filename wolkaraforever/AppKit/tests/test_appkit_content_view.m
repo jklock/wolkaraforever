@@ -11,6 +11,7 @@
 #import "AppKit.h"
 #import "TouchControls.h"
 #import <QuartzCore/CAMetalLayer.h>
+#import <objc/runtime.h>
 #include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -98,7 +99,13 @@ static void ActivationOrdering(void) {
 @property UIKeyModifierFlags modifierFlags;
 @end
 @implementation DirectTapEvent
+- (NSSet<UITouch *> *)allTouches { return [NSSet set]; }
 @end
+
+static BOOL DirectTapCaptured(id host, SEL command) {
+    (void)host; (void)command;
+    return AKMouseIsCaptured();
+}
 
 static NSEvent *NextTapEvent(void) {
     return [NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
@@ -111,7 +118,13 @@ static void DirectTapOrdering(void) {
     [defaults setBool:NO forKey:AKTouchControlsDefaultsKey];
     [defaults setObject:@"ipados" forKey:@"WolkaraForeverInterfaceModeV1"];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:CGRectMake(0,0,200,100) styleMask:0 backing:2 defer:NO];
-    UIView *host = [NSClassFromString(@"AKHostView") new];
+    Class adapter = NSClassFromString(@"AKHostView");
+    Class fixture = objc_allocateClassPair(adapter, "DirectTapFixtureHost", 0);
+    SEL relative = sel_registerName("usesRelativeMouse");
+    assert(fixture && class_addMethod(fixture, relative, (IMP)DirectTapCaptured,
+        method_getTypeEncoding(class_getInstanceMethod(adapter, relative))));
+    objc_registerClassPair(fixture);
+    UIView *host = [fixture new];
     host.frame = CGRectMake(0,0,200,100);
     [host setValue:window forKey:@"nsWindow"];
     assert([host valueForKey:@"_touchControls"] == nil);
@@ -126,11 +139,18 @@ static void DirectTapOrdering(void) {
             NSEvent *move = NextTapEvent();
             assert(move && move.type == NSEventTypeMouseMoved);
             assert(CGPointEqualToPoint(move.locationInWindow, CGPointMake(120,70)));
+            // Wolkara's direct gesture intentionally waits for release to
+            // distinguish a click from a drag. Hover must precede that click.
+            assert(NextTapEvent() == nil);
+            [host touchesEnded:[NSSet setWithObject:(UITouch *)touch] withEvent:(UIEvent *)event];
         }
         NSEvent *down = NextTapEvent();
         assert(down && down.type == NSEventTypeLeftMouseDown);
-        assert(NextTapEvent() == nil);
-        [host touchesEnded:[NSSet setWithObject:(UITouch *)touch] withEvent:(UIEvent *)event];
+        if (mode == 0) assert(down.deltaX == 0 && down.deltaY == 0);
+        else {
+            assert(NextTapEvent() == nil);
+            [host touchesEnded:[NSSet setWithObject:(UITouch *)touch] withEvent:(UIEvent *)event];
+        }
         assert(NextTapEvent().type == NSEventTypeLeftMouseUp);
         assert(NextTapEvent() == nil);
     }
