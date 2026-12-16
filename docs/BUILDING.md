@@ -251,7 +251,8 @@ authorization, or performance; say which device ran when you report a result.
 
 ## Run the suites
 
-`wolkaraforever/tools/test_host_presentation_sim.sh` builds the unsigned simulator app and
+`wolkaraforever/tools/test_host_presentation_sim.sh` builds the unsigned generic simulator app,
+checks its compatibility adapters, builder public roots and Forever-only profile, and
 exercises its actual startup/progress, failure diagnostics and closing windows. It uses a
 simulator-only self-test that returns before normal library or guest preparation. The public
 startup page uses an empty temporary library and refuses provider updates. The fixture checks
@@ -261,6 +262,8 @@ in `validate.sh --group simulator-full`. It does not sign, package or run on a p
 For these two presentation checks alone, select `--group simulator-presentation` with
 `SIMULATOR=iphone` or `SIMULATOR=ipad`; the same explicit `--clean-simulator <original-UUID>`
 option is supported. A focused pass does not replace the complete matrix.
+For repeated checks on a frozen source tree, `WOLKARA_PREPARE_REUSE=1` retains a prepared tree
+only when its source and configuration fingerprint matches. Use one preparing consumer at a time.
 `--group simulator-translation-addons` also supports that explicit clean-slot option for
 isolating an adapter or offline Add-on Hub failure on an original matrix device.
 

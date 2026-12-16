@@ -17,7 +17,7 @@ FIXTURE_STEP_LIMIT=${FIXTURE_COMPILE_LIMIT:-900} fixture_step "build shipping Sh
     xcodebuild -project build/platform/Tolkara.xcodeproj -scheme TolkaraDiagnostics \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Release \
     -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY= \
-    GUEST_EXE= NATIVE_GUEST_SHIMS=NO TOLKARA_PROFILE= TOLKARA_MODE= \
+    GUEST_EXE= NATIVE_GUEST_SHIMS=GENERIC TOLKARA_SYSTEM_ROOTS=YES TOLKARA_EXPERIMENTAL_ADAPTERS= TOLKARA_PROFILE= TOLKARA_MODE= \
     OBJROOT="$derived/Intermediates.noindex" SYMROOT="$derived/Products" build \
     > "$root/build/host-presentation-build.log" 2>&1 || build_rc=$?
 if [ "$build_rc" -ne 0 ]; then
@@ -25,6 +25,21 @@ if [ "$build_rc" -ne 0 ]; then
     exit "$build_rc"
 fi
 app="$derived/Products/Release-iphonesimulator/TolkaraDiagnostics.app"
+python3 - "$app" <<'PY'
+from pathlib import Path
+import plistlib, sys
+app = Path(sys.argv[1])
+adapters = list((app / 'Frameworks').glob('ak*.dylib'))
+if not adapters or not (app / 'Frameworks/libAKSupport.dylib').is_file():
+    raise SystemExit('generic simulator build: missing compatibility adapters')
+with (app / 'CompatibilityRootCertificates.plist').open('rb') as stream:
+    roots = plistlib.load(stream)
+if not isinstance(roots, list) or not roots or not all(isinstance(root, bytes) and root for root in roots):
+    raise SystemExit('generic simulator build: missing builder public roots')
+if sorted(path.name for path in (app / 'Guest/Profiles').glob('*.json')) != ['wow-forever.json']:
+    raise SystemExit('generic simulator build: expected the Forever-only packaged profile')
+print(f'GENERIC SIMULATOR LINK PASS: {len(adapters)} adapters, {len(roots)} public roots, Forever-only profile')
+PY
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 fixture_refuse_if_running "$bundle"
 fixture_step 'install shipping Shell presentation fixture' xcrun simctl install "$SIM_ID" "$app"
