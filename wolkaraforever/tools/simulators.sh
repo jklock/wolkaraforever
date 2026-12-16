@@ -20,15 +20,19 @@
 
 # The names Xcode gives them, as prefixes: Xcode appends details such as
 # "(16GB)" to some device names, and that suffix is not ours to depend on.
+# Use the project's existing non-killing deadline helper for simulator calls.
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+
 WOLKARA_MATRIX_IPAD="iPad Pro 13-inch (M5)"
 WOLKARA_MATRIX_IPHONE="iPhone Duo"
 WOLKARA_MATRIX_PHYSICAL="iPad Pro 12.9-inch (5th generation)"
 
 simulator_udid() {
-    local wanted=${1:-ipad}
+    local wanted=${1:-ipad} data
     # `-c`, not `-`: the program arrives on the command line so that stdin stays
     # free for simctl's JSON.
-    xcrun simctl list devices available -j | python3 -c '
+    data=$(fixture_step "resolve matrix simulator" xcrun simctl list devices available -j) || return $?
+    printf '%s' "$data" | python3 -c '
 import json, re, sys
 
 # Lower-case name prefixes, so "(16GB)" and any other suffix still matches.
@@ -82,7 +86,9 @@ print(found[0]["udid"])' "$wanted"
 }
 
 simulator_name() {
-    xcrun simctl list devices -j | python3 -c '
+    local data
+    data=$(fixture_step "read matrix simulator name" xcrun simctl list devices -j) || return $?
+    printf '%s' "$data" | python3 -c '
 import json, sys
 for group in json.load(sys.stdin)["devices"].values():
     for device in group:
@@ -100,7 +106,7 @@ simulator_use() {
     SIM_ID=$(simulator_udid "$wanted") || exit 2
     SIMULATOR=$SIM_ID
     export SIMULATOR
-    SIM_NAME=$(simulator_name "$SIM_ID")
+    SIM_NAME=$(simulator_name "$SIM_ID") || exit 2
     printf '%s: %s (%s)\n' "$(basename "${BASH_SOURCE[1]:-script}" .sh)" "$SIM_NAME" "$SIM_ID" >&2
 }
 
@@ -175,7 +181,9 @@ simulator_clean_row() (
     fi
     printf 'pid=%s\n' "$$" > "$lease/owner"
     clean_slot_state() {
-        xcrun simctl list devices available -j | python3 -c '
+        local data
+        data=$(fixture_step "read clean simulator state" xcrun simctl list devices available -j) || return $?
+        printf '%s' "$data" | python3 -c '
 import json, sys
 matches = [d for group in json.load(sys.stdin)["devices"].values() for d in group
            if d["udid"] == sys.argv[1]]
@@ -196,7 +204,7 @@ print(matches[0]["state"])
             exit 125
         fi
         if [ "$owned" -eq 1 ]; then
-            if ! xcrun simctl shutdown "$SIM_ID"; then
+            if ! fixture_step "shut down owned simulator" xcrun simctl shutdown "$SIM_ID"; then
                 echo "clean validation: shutdown failed; lifecycle lease retained" >&2
                 exit 125
             fi
@@ -224,10 +232,16 @@ print(matches[0]["state"])
         exit 2
     fi
     printf 'clean validation: erasing and starting %s\n' "$SIM_NAME" >&2
-    xcrun simctl erase "$SIM_ID" || { echo 'clean validation: erase failed' >&2; exit 125; }
-    xcrun simctl boot "$SIM_ID" || { echo 'clean validation: boot failed' >&2; exit 125; }
+    clean_start_step() {
+        local result=0
+        fixture_step "$@" || result=$?
+        [ "$result" -ne 124 ] || exit 124
+        [ "$result" -eq 0 ] || exit 125
+    }
+    clean_start_step "erase clean simulator" xcrun simctl erase "$SIM_ID"
+    clean_start_step "boot clean simulator" xcrun simctl boot "$SIM_ID"
     owned=1
-    xcrun simctl bootstatus "$SIM_ID" >/dev/null || { echo 'clean validation: boot status failed' >&2; exit 125; }
+    FIXTURE_STEP_LIMIT=${FIXTURE_BOOT_LIMIT:-900} clean_start_step "wait for owned simulator boot" xcrun simctl bootstatus "$SIM_ID" >/dev/null
     "$@" || rc=$?
     exit "$rc"
 )

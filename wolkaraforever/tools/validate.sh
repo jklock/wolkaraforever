@@ -130,12 +130,6 @@ if [ -n "$clean_simulator" ]; then
         exit 2
     fi
     . wolkaraforever/tools/simulators.sh
-    selected=$(simulator_udid "$clean_simulator") || exit 2
-    display_name=$(simulator_name "$selected") || exit 2
-    case "$display_name" in
-        "$lane"|"$lane ("*) ;;
-        *) echo 'validate: UUID does not match the selected simulator lane' >&2; exit 2;;
-    esac
 fi
 # A group runs every step it holds, the --full ones included, and never the device.
 if [ -n "$group" ]; then full=1; device=0; fi
@@ -222,6 +216,19 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Establish the timeline before the first potentially blocking simulator query.
+if [ -n "$clean_simulator" ]; then
+    progress_event PREFLIGHT START simulator-resolution || exit 2
+    echo 'validate: resolving the original simulator slot (bounded discovery)'
+    selected=$(simulator_udid "$clean_simulator") || exit $?
+    display_name=$(simulator_name "$selected") || exit $?
+    case "$display_name" in
+        "$lane"|"$lane ("*) ;;
+        *) echo 'validate: UUID does not match the selected simulator lane' >&2; exit 2;;
+    esac
+    progress_event PREFLIGHT END simulator-resolution PASS || exit 2
+fi
 
 # What the iPad is, in words that can be committed. `devicectl`'s own summary carries
 # the model identifier and the OS version, and the device's UDID as well - which is the

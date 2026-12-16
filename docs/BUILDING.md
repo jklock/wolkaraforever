@@ -268,7 +268,11 @@ work untouched.
 Add `--progress --out logs/validation/<unique-name>.md` for a durable timeline. Read it with
 `wolkaraforever/tools/validate.sh --status logs/validation/<unique-name>.md`. The timeline keeps
 suite labels and verdicts, not subprocess output. An unfinished timeline is not a pass. Each
-progress-enabled attempt requires a new output path.
+progress-enabled attempt requires a new output path. The timeline starts before simulator
+discovery. Discovery and clean lifecycle steps use the existing fixture deadlines (normally
+300 seconds; boot readiness 900 seconds) and name the operation before waiting. A discovery
+timeout ends that attempt before erase or boot, even if the delayed query later returns.
+Ctrl-C interrupts a run started in its terminal; the interrupted verdict is not shutdown proof.
 
 `capture_ui_guide.sh --out logs/<capture-directory>` stores guide evidence locally on either
 matrix device. Without `--out`, the command updates the tracked iPad guide pictures. Guide

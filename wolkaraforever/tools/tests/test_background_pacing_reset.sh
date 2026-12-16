@@ -5,7 +5,7 @@ work=$(mktemp -d -t test-background-pacing-reset)
 trap 'rm -rf "$work"' EXIT
 tree="$work/tree"
 mkdir -p "$tree/wolkaraforever/tools" "$work/bin" "$work/tmp"
-cp "$root"/wolkaraforever/tools/{env,simulators,test_background_pacing_sim}.sh "$tree/wolkaraforever/tools/"
+cp "$root"/wolkaraforever/tools/{env,simulators,fixtures,test_background_pacing_sim}.sh "$tree/wolkaraforever/tools/"
 cat > "$tree/wolkaraforever/tools/prepare.sh" <<'SCRIPT'
 #!/bin/bash
 set -eu

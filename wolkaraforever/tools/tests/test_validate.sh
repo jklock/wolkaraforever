@@ -36,7 +36,7 @@ echo 'VALIDATION CLASSIFIER PASS: 6 checks'
 matrix="$work/matrix"
 mkdir -p "$matrix/wolkaraforever/tools" "$matrix/bin" "$matrix/tmp"
 tools="$matrix/wolkaraforever/tools"
-cp wolkaraforever/tools/{validate,simulators}.sh "$tools/"
+cp wolkaraforever/tools/{validate,simulators,fixtures}.sh "$tools/"
 : > "$tools/env.sh"
 : > "$tools/known_platform_failures.txt"
 cat > "$matrix/bin/git" <<'STUB'
@@ -90,6 +90,7 @@ fi
 exec "$REAL_MKTEMP" "$@"
 STUB
 real_mktemp=$(command -v mktemp)
+export REAL_MKTEMP="$real_mktemp"
 chmod +x "$matrix/bin/"*
 cat > "$matrix/step" <<'STUB'
 #!/bin/bash
@@ -232,7 +233,7 @@ for fixture_rc in 0 17; do
     : > "$matrix/lifecycle"
     actual_rc=0
     run_clean_helper "$fixture_rc" > "$matrix/standalone" 2>&1 || actual_rc=$?
-    [ "$actual_rc" -eq "$fixture_rc" ]
+    if [ "$actual_rc" -ne "$fixture_rc" ]; then cat "$matrix/standalone"; exit 1; fi
     printf 'erase\nboot\nbootstatus\nshutdown\n' > "$matrix/expected-life"
     diff -u "$matrix/expected-life" "$matrix/lifecycle"
     test ! -e "$matrix/tmp/wolkaraforever-clean-$phone.lock"
@@ -371,3 +372,31 @@ for startup_stage in erase boot bootstatus; do
     fi
 done
 echo 'VALIDATION STARTUP FAILURE PASS: erase, partial boot, bootstatus, no unsafe retry'
+
+rm -f "$matrix/lifecycle.shutdown"
+cat > "$matrix/bin/xcrun" <<'STALLED'
+#!/bin/bash
+case "$*" in
+    'simctl list devices'*) sleep 4 ;;
+    *) echo 'unexpected simulator mutation' >> "$LIFECYCLE"; exit 42 ;;
+esac
+STALLED
+mkdir -p "$matrix/logs/validation"
+: > "$matrix/lifecycle"
+actual_rc=0
+started=$SECONDS
+env PATH="$matrix/bin:$PATH" SIMULATOR=iphone FIXTURE_STEP_LIMIT=1 \
+    CALLS="$matrix/calls" REAL_MKTEMP="$real_mktemp" LIFECYCLE="$matrix/lifecycle" \
+    "$tools/validate.sh" --group simulator-full --clean-simulator "$phone" \
+    --progress --out "$matrix/logs/validation/discovery.md" > "$matrix/stalled" 2>&1 || actual_rc=$?
+[ "$actual_rc" = 124 ]
+[ $((SECONDS-started)) -lt 4 ]
+[ ! -s "$matrix/lifecycle" ]
+grep -q 'PREFLIGHT START simulator-resolution' "$matrix/logs/validation/discovery.md.progress"
+grep -q 'RUN INTERRUPTED exit=124' "$matrix/logs/validation/discovery.md.progress"
+[ ! -e "$matrix/logs/validation/discovery.md" ]
+grep -q "time limit: 'resolve matrix simulator'" "$matrix/stalled"
+sleep 4
+# Even after the delayed command returns, the validator cannot resume into mutation.
+[ ! -s "$matrix/lifecycle" ]
+echo 'VALIDATION DISCOVERY DEADLINE PASS: early timeline, bounded exit, no delayed erase or boot'

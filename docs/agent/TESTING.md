@@ -60,6 +60,12 @@ Reviewed UI baselines cover two surfaces, each on both matrix devices: the launc
 `docs/UI_REFERENCE.md` into `docs/screenshots/ui-*.jpg`, asserts nothing, and compares nothing. A
 reviewed baseline that needs to change goes through `record_ui_baselines.sh`, never through it.
 
+Simulator discovery and clean-row lifecycle commands use the existing non-killing fixture
+limits (300 seconds by default; boot readiness uses the existing 900-second boot limit).
+Progress is initialized before discovery, with a named preflight event. A timed-out query
+cannot resume its validator into erase or boot when the query later returns. Interrupt a run
+started in its terminal with Ctrl-C; an interrupted timeline does not prove device shutdown.
+
 `validate.sh --progress --out logs/validation/<unique-name>.md` writes a durable timeline
 of fixed suite labels and verdicts; it never copies subprocess output or configuration into
 that timeline. `validate.sh --status logs/validation/<unique-name>.md` reads it without
