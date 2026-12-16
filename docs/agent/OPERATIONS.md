@@ -25,6 +25,7 @@ not repaired by hand and not routed around. `AGENTS.md` carries the same rule; i
 | Documentation, assets and repository gates | `generate_agent_docs.py`, `check_agent_docs.sh`, `check_docs.sh`, `check_localization.py`, `check_origin.sh`, `make_wolkaraforever_icon.py` |
 | Tests | `test_*.sh` beside the tools and `tests/test_*.sh` under them; `test_emulation.sh` runs the sweep |
 | Cleanup | `clear_validation_reports.sh` |
+| Legacy lifecycle-lease recovery | `recover_simulator_lease.sh --inspect <original-guard-log>`; explicitly quarantine with `--quarantine-legacy <original-guard-log>` only for the abandoned legacy run |
 | Shared internals | `env.sh` (reads `local.env`), `xcrun_device_timeout.sh` (a bounded `devicectl` shim) |
 
 Execution mode is decided by `TOLKARA_MODE` (`developer-service`, `local-signing`, or empty, which

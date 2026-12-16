@@ -265,6 +265,14 @@ leases, substitute another slot or reset an inherited session to bypass a refusa
 report the blocker for owner recovery. A timeout retains the lease and leaves possibly running
 work untouched.
 
+For a known abandoned legacy lifecycle lease, inspect its original refusal with
+`wolkaraforever/tools/recover_simulator_lease.sh --inspect logs/<original-guard.log>`.
+The explicit `--quarantine-legacy` mode preserves that empty legacy directory after verifying
+the same original slot is Shutdown. An old UI lease is also preserved only when its recorded
+owner process is confirmed gone. Active or unverifiable owners, managed lifecycle leases,
+newer records and symlink leases are refused. No simulator lifecycle operation is performed. A normal validation run
+continues to refuse existing leases; never remove one by hand.
+
 Add `--progress --out logs/validation/<unique-name>.md` for a durable timeline. Read it with
 `wolkaraforever/tools/validate.sh --status logs/validation/<unique-name>.md`. The timeline keeps
 suite labels and verdicts, not subprocess output. An unfinished timeline is not a pass. Each

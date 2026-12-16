@@ -25,6 +25,15 @@ shutting down possibly running fixture work; report the hang rather than retryin
 boot failure retains the lease without assuming ownership; a boot-status failure after a
 successful boot uses verified owned cleanup. Owner recovery is required for any
 retained lease before another attempt.
+For an abandoned legacy lease with no ownership data, the supported entry point is
+`recover_simulator_lease.sh --inspect logs/<original-guard.log>`. Its explicit
+`--quarantine-legacy` mode preserves the old directory in the same temporary directory.
+It accepts only the original slot named in a historical lifecycle-refusal log, while that
+slot is Shutdown and has an empty lifecycle lease created before that record. A UI lease
+can be preserved too only when it contains a plain PID record from before the refusal and
+that owner process is confirmed gone. Active or unverifiable UI owners are refused.
+It refuses managed/nonempty lifecycle leases and newer or symlink leases. It never changes simulator state and
+is not automatic takeover during validation.
 It refuses a running or mismatched slot. Resets require an explicit command
 option; inherited UI settings cannot enable them. Preserve one preparing consumer at
 a time; the simulator lifecycle lease is not a lock for other build-tree users.

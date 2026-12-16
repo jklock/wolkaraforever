@@ -457,6 +457,7 @@ if [ -n "$ui_review" ]; then
 else
     run_step "immutable launcher UI policy and matrix baselines" wolkaraforever/tools/check_ui_policy.sh || failures=$((failures+1))
 fi
+run_step "legacy simulator lease recovery refuses unsafe states" wolkaraforever/tools/tests/test_recover_simulator_lease.sh || failures=$((failures+1))
 run_step "committed Tolkara pin provenance" wolkaraforever/tools/tests/test_tolkara_pin.sh || failures=$((failures+1))
 run_step "pacing reset ownership and failure handling" wolkaraforever/tools/tests/test_background_pacing_reset.sh || failures=$((failures+1))
 run_step "validation report and progress cleanup" wolkaraforever/tools/tests/test_clear_validation_reports.sh || failures=$((failures+1))
