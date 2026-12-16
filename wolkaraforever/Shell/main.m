@@ -1428,6 +1428,7 @@ static void EndClosingProcess(void) {
     root.backgroundColor = [UIColor colorWithRed:0.025 green:0.045 blue:0.075 alpha:1];
     closing.rootViewController = [UIViewController new];
     closing.rootViewController.view.backgroundColor = root.backgroundColor;
+    BOOL compactClosing = self.window.bounds.size.height < 600;
 
     UIImage *mark = [UIImage imageNamed:@"WolkaraForeverLogo"];
     UIImageView *logo = [[UIImageView alloc] initWithImage:mark];
@@ -1440,20 +1441,20 @@ static void EndClosingProcess(void) {
     title.numberOfLines = 0;
     title.textAlignment = NSTextAlignmentCenter;
     title.textColor = UIColor.whiteColor;
-    title.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:compactClosing ? 20 : 28 weight:UIFontWeightBold];
 
     UILabel *instructions = [UILabel new];
     instructions.text = WKLocalized(@"shell.closing.instructions");
     instructions.numberOfLines = 0;
     instructions.textAlignment = NSTextAlignmentCenter;
     instructions.textColor = [UIColor colorWithRed:0.66 green:0.72 blue:0.78 alpha:1];
-    instructions.font = [UIFont systemFontOfSize:17 weight:UIFontWeightRegular];
+    instructions.font = [UIFont systemFontOfSize:compactClosing ? 15 : 17 weight:UIFontWeightRegular];
 
     UILabel *countdown = [UILabel new];
     countdown.text = @"5";
     countdown.textAlignment = NSTextAlignmentCenter;
     countdown.textColor = [UIColor colorWithRed:0.88 green:0.73 blue:0.43 alpha:1];
-    countdown.font = [UIFont systemFontOfSize:96 weight:UIFontWeightThin];
+    countdown.font = [UIFont systemFontOfSize:compactClosing ? 64 : 96 weight:UIFontWeightThin];
     countdown.accessibilityIdentifier = @"wolkaraforever.closing.countdown";
 
     // The countdown is the way out; this is the way out when the countdown cannot
@@ -1474,23 +1475,43 @@ static void EndClosingProcess(void) {
         EndClosingProcess();
     }] forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[logo, title, instructions, countdown, closeNow]];
-    column.axis = UILayoutConstraintAxisVertical;
+    // A landscape phone cannot fit the tall iPad column. Keep the mark/countdown
+    // beside the text and action, leaving Close reachable even with large text.
+    UIStackView *column;
+    if (compactClosing) {
+        UIStackView *symbol = [[UIStackView alloc] initWithArrangedSubviews:@[logo, countdown]];
+        symbol.axis = UILayoutConstraintAxisVertical;
+        symbol.alignment = UIStackViewAlignmentCenter;
+        symbol.spacing = 8;
+        [symbol.widthAnchor constraintEqualToConstant:96].active = YES;
+        UIStackView *details = [[UIStackView alloc] initWithArrangedSubviews:@[title, instructions, closeNow]];
+        details.axis = UILayoutConstraintAxisVertical;
+        details.alignment = UIStackViewAlignmentFill;
+        details.spacing = 12;
+        column = [[UIStackView alloc] initWithArrangedSubviews:@[symbol, details]];
+        column.axis = UILayoutConstraintAxisHorizontal;
+    } else {
+        column = [[UIStackView alloc] initWithArrangedSubviews:@[logo, title, instructions, countdown, closeNow]];
+        column.axis = UILayoutConstraintAxisVertical;
+    }
     column.alignment = UIStackViewAlignmentCenter;
     column.spacing = 24;
     column.translatesAutoresizingMaskIntoConstraints = NO;
     [closing.rootViewController.view addSubview:column];
-    NSLayoutConstraint *logoHeight = [logo.heightAnchor constraintEqualToConstant:120];
+    NSLayoutConstraint *logoHeight = [logo.heightAnchor constraintEqualToConstant:compactClosing ? 64 : 120];
     logoHeight.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
         [column.centerYAnchor constraintEqualToAnchor:closing.rootViewController.view.centerYAnchor],
+        [column.topAnchor constraintGreaterThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.topAnchor constant:16],
+        [column.bottomAnchor constraintLessThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.bottomAnchor constant:-16],
         [column.leadingAnchor constraintGreaterThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.leadingAnchor constant:32],
         [column.trailingAnchor constraintLessThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.trailingAnchor constant:-32],
-        [column.widthAnchor constraintLessThanOrEqualToConstant:560],
-        [logo.widthAnchor constraintEqualToAnchor:column.widthAnchor],
+        [column.widthAnchor constraintLessThanOrEqualToConstant:compactClosing ? 760 : 560],
+        compactClosing ? [logo.widthAnchor constraintEqualToConstant:88] : [logo.widthAnchor constraintEqualToAnchor:column.widthAnchor],
         logoHeight,
-        [instructions.widthAnchor constraintEqualToAnchor:column.widthAnchor],
+        [closeNow.heightAnchor constraintGreaterThanOrEqualToConstant:44],
     ]];
+    if (!compactClosing) [instructions.widthAnchor constraintEqualToAnchor:column.widthAnchor].active = YES;
     [closing makeKeyAndVisible];
     WKLog("host", @"%@; closing in 5", reason);
 

@@ -2090,8 +2090,12 @@ static BOOL AKPresentationLabelsFit(UIView *view, UIWindow *window) {
         if (label.text.length) {
             CGSize needed = [label sizeThatFits:CGSizeMake(label.bounds.size.width, CGFLOAT_MAX)];
             if (!AKPresentationVisible(label, window) || needed.height > ceil(label.bounds.size.height) + 1 ||
-                needed.width > ceil(label.bounds.size.width) + 1)
+                needed.width > ceil(label.bounds.size.width) + 1) {
+                WKLog("selftest", @"presentation clipped label bounds=%@ needed=%@ frame=%@",
+                    NSStringFromCGRect(label.bounds), NSStringFromCGSize(needed),
+                    NSStringFromCGRect([label convertRect:label.bounds toView:window]));
                 return NO;
+            }
         }
     }
     for (UIView *child in view.subviews)
@@ -2175,6 +2179,10 @@ static void AKSelfTestPresentation(AKSelfTestRecorder *recorder, NSUInteger step
         UIButton *button = (id)AKSelfTestFind(root, @"wolkaraforever.closing.close");
         UILabel *countdown = (id)AKSelfTestFind(root, @"wolkaraforever.closing.countdown");
         UIImageView *mark = (id)AKSelfTestFind(root, @"wolkaraforever.closing.mark");
+        WKLog("selftest", @"presentation geometry window=%@ Close=%@ mark=%@ image=%d countdown=%@",
+            NSStringFromCGRect(closing.bounds), NSStringFromCGRect([button convertRect:button.bounds toView:closing]),
+            NSStringFromCGRect([mark convertRect:mark.bounds toView:closing]), mark.image != nil,
+            NSStringFromCGRect([countdown convertRect:countdown.bounds toView:closing]));
         [recorder check:closing != nil && !closing.hidden && closing.windowScene == scene
             _:@"closing replaces the key window in the actual scene"];
         [recorder check:AKPresentationVisible(button, closing) && button.bounds.size.height >= 44
