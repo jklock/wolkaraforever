@@ -16,10 +16,11 @@ The report names the commit and selected simulator. Each lane includes voice and
 The content-view suite also feeds UIKit activation notifications through the actual AppKit
 adapter and checks will/did ordering, delegate-before-observer delivery, active-state changes
 and duplicate suppression. It also checks that a direct tap without controls moves the pointer
-before the click on finger release (the product's retained drag/tap contract), while captured and indirect pointers receive no duplicate hover event and
-all button releases are delivered. `test_host_presentation_sim.sh` builds the unsigned generic shipping Shell,
-including compatibility adapters and the builder's public roots, and verifies its Forever-only profile.
-and runs its simulator-only `host-presentation` self-test. That path returns before opening
+before the click on finger release (the product's retained drag/tap contract), while captured
+and indirect pointers receive no duplicate hover event and all button releases are delivered.
+`test_host_presentation_sim.sh` builds the unsigned generic shipping Shell with compatibility
+adapters and the builder's public roots, verifies its Forever-only profile, and runs its
+simulator-only `host-presentation` self-test. That path returns before opening
 the user's application library or preparing a guest. An empty temporary library supplies the
 public launcher's startup page, with update requests refused and counted as failures.
 It checks both Shell startup layouts, real scene/window visibility, progress,
