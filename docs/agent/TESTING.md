@@ -13,6 +13,29 @@ SIMULATOR=ipad wolkaraforever/tools/validate.sh --group simulator-full
 
 The report names the commit and selected simulator. Each lane includes voice and controller input, touch controls and gamepad (lifecycle and explicit input), TouchPlay wiring, audio, content sizing, background pacing, enrolment reference, translation, Battery Saver, Add-on Hub fixtures, and launcher assertions plus all reviewed screenshot comparisons. A deterministic row reporting skipped work fails the lane; the Add-on Hub must also print its completed fixture verdict. Its explicitly requested live-provider smoke test is separate: it is not a prerequisite, does not substitute for the deterministic suite, and is not a claim about provider availability. For a simulator-only run, do not pass `--device`; the simulator sweep refuses it.
 
+The content-view suite also feeds UIKit activation notifications through the actual AppKit
+adapter and checks will/did ordering, delegate-before-observer delivery, active-state changes
+and duplicate suppression. `test_host_presentation_sim.sh` builds the unsigned shipping Shell
+and runs its simulator-only `host-presentation` self-test. That path returns before opening
+the user's application library or preparing a guest. An empty temporary library supplies the
+public launcher's startup page, with update requests refused and counted as failures.
+It checks both Shell startup layouts, real scene/window visibility, progress,
+failed-start diagnostics, closing hit testing and countdown advancement, then exercises both
+shipping exit paths: English/default text with countdown and German/largest text with Close.
+It requires the real host cleanup notification as well as a complete self-test verdict.
+This is simulator presentation proof; it does not replace physical interaction or guest startup.
+The Mac `test_code_identity.sh` compiles the actual vendor adapter against a synthetic system
+API: missing inputs fail, the original bundle path is forwarded, and system failure/identity
+are returned unchanged. It neither opens an application signature nor replaces system validity checks.
+
+For a matched Mac interpreter diagnostic, run
+`python3 wolkaraforever/tools/compare_cpu_probe.py --baseline <commit> --candidate <commit>`
+while other validation is idle. It compiles both committed implementations with identical
+workloads, warms each, and alternates at least five sample pairs at Release and sanitizer
+settings. Reports include exact commits, compiler, timings and paired variation. Patched or
+overlaid inputs and differing workloads are refused. Generated samples stay under ignored
+`build/` and `logs/`; these synthetic loops do not establish game, frame or iPad performance.
+
 For local verification that requires a fresh simulator before each suite, use
 `SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-full --clean-simulator <UUID>`
 (or `SIMULATOR=ipad`), passing the explicitly authorized original slot UUID. The option erases

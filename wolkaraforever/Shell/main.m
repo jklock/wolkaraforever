@@ -734,6 +734,15 @@ static NSString *AKAudioStateDescription(void) {
     // can receive containers (tools/install.sh launches once if needed).
     if (self.executionMode==TKExecutionModeLocalSigning) PrepareLocalSigningFolder();
     self.window = [[AKControllerWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+#if TARGET_OS_SIMULATOR
+    // Exercise the shipping presentation on a real scene, with no guest/library/provider
+    // preparation. The already scheduled self-test starts after this method returns.
+    if ([selfTest isEqualToString:AKSelfTestHostPresentation]) {
+        self.window.rootViewController = [self statusController];
+        [self.window makeKeyAndVisible];
+        return;
+    }
+#endif
     [self reserveExecutableMemory];
     self.library = OpenLibrary();
 #if TOLKARA_INTEGRATED_AUTH

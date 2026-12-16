@@ -76,6 +76,11 @@ extern NSString *const AKSelfTestLanguage;
 /// and the check that owns each of them. `pilot.sh controls` copies the pictures off the device.
 extern NSString *const AKSelfTestControls;
 
+/// Simulator-only: present the shipping startup and closing windows without preparing a
+/// guest, opening the user's library or contacting a provider. An empty temporary library
+/// supplies the public launcher's presentation only. The fixture app ends itself.
+extern NSString *const AKSelfTestHostPresentation;
+
 // Runs one self-test and logs the verdict the matrix greps:
 //   selftest: <name> PASS <passed>/<total> checks (<what was exercised>)
 //   selftest: <name> FAIL <passed>/<total> checks: <the first thing that was wrong>

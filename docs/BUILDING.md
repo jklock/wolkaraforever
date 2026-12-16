@@ -251,6 +251,14 @@ authorization, or performance; say which device ran when you report a result.
 
 ## Run the suites
 
+`wolkaraforever/tools/test_host_presentation_sim.sh` builds the unsigned simulator app and
+exercises its actual startup/progress, failure diagnostics and closing windows. It uses a
+simulator-only self-test that returns before normal library or guest preparation. The public
+startup page uses an empty temporary library and refuses provider updates. The fixture checks
+English/default text with the countdown exit and German/largest text with the Close action;
+each process must report its assertions and the shipping cleanup notification. It is included
+in `validate.sh --group simulator-full`. It does not sign, package or run on a physical device.
+
 `wolkaraforever/tools/validate.sh` runs local suites and writes an ignored report. Use
 `--group mac` for host checks and `SIMULATOR=iphone` or `SIMULATOR=ipad` with
 `--group simulator-full` for every deterministic simulator row on one matrix device. Run

@@ -30,7 +30,63 @@ static NSUInteger Occurrences(NSString *text, NSString *needle) {
     return count;
 }
 
+@interface ActivationRecorder : NSObject
+@property(nonatomic, strong) NSMutableArray<NSString *> *events;
+@end
+@implementation ActivationRecorder
+- (void)record:(NSNotification *)note active:(BOOL)active {
+    assert(note.object == NSApp);
+    assert(NSApp.active == active);
+    [self.events addObject:[@"delegate:" stringByAppendingString:note.name]];
+}
+- (void)applicationWillBecomeActive:(NSNotification *)note { [self record:note active:NO]; }
+- (void)applicationDidBecomeActive:(NSNotification *)note { [self record:note active:YES]; }
+- (void)applicationWillResignActive:(NSNotification *)note { [self record:note active:YES]; }
+- (void)applicationDidResignActive:(NSNotification *)note { [self record:note active:NO]; }
+@end
+
+static void ActivationOrdering(void) {
+    NSApplication *app = NSApplication.sharedApplication;
+    id previousDelegate = app.delegate;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    assert(!app.active);
+    ActivationRecorder *recorder = [ActivationRecorder new];
+    recorder.events = [NSMutableArray new];
+    app.delegate = recorder;
+    NSArray<NSString *> *names = @[@"NSApplicationWillBecomeActiveNotification",
+        @"NSApplicationDidBecomeActiveNotification", @"NSApplicationWillResignActiveNotification",
+        @"NSApplicationDidResignActiveNotification"];
+    NSMutableArray *tokens = [NSMutableArray new];
+    for (NSUInteger i = 0; i < names.count; i++) {
+        NSString *name = names[i];
+        BOOL active = i == 1 || i == 2;
+        [tokens addObject:[center addObserverForName:name object:app queue:nil usingBlock:^(NSNotification *note) {
+            assert(note.object == app && app.active == active);
+            [recorder.events addObject:[@"observer:" stringByAppendingString:name]];
+        }]];
+    }
+    // Feed UIKit's real notification route, rather than invoking adapter methods.
+    // Duplicate notifications cannot duplicate delegate or observer delivery.
+    for (NSString *name in @[UIApplicationDidBecomeActiveNotification,
+            UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
+            UIApplicationWillResignActiveNotification]) {
+        [center postNotificationName:name object:nil];
+    }
+    NSMutableArray *expected = [NSMutableArray new];
+    for (NSString *name in names) {
+        [expected addObject:[@"delegate:" stringByAppendingString:name]];
+        [expected addObject:[@"observer:" stringByAppendingString:name]];
+    }
+    assert([recorder.events isEqualToArray:expected]);
+    assert(!app.active);
+    for (id token in tokens) [center removeObserver:token];
+    app.delegate = previousDelegate;
+    puts("APPKIT ACTIVATION PASS: will/did, delegate before observer, active-state transitions, duplicate suppression");
+}
+
 int main(void) { @autoreleasepool {
+    ActivationOrdering();
     // The client's own sequence: a window at its minimum, a content view made
     // with no frame, setContentView: before the window is shown.
     NSWindow *window = [[NSWindow alloc] initWithContentRect:CGRectMake(0, 0, 320, 240)

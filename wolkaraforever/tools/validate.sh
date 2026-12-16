@@ -312,7 +312,7 @@ step_group() {
     case "$*" in
         *check_ui_policy.sh*) echo launcher ;;
         *test_touch_*|*test_voice.sh*|*test_controller_input.sh*|*test_audio_sim.sh*|\
-        *test_appkit_content_view.sh*|*test_background_pacing_sim.sh*|*test_enrollment_reference_sim.sh*|\
+        *test_appkit_content_view.sh*|*test_host_presentation_sim.sh*|*test_background_pacing_sim.sh*|*test_enrollment_reference_sim.sh*|\
         *test_battery_saver.sh*) echo simulator ;;
         *test_translation_sim.sh*|*test_addon_hub_live.sh*) echo simulator-translation-addons ;;
         *tools/pilot.sh*|*device_matrix.sh*) echo device ;;
@@ -464,6 +464,7 @@ run_step "validation report and progress cleanup" wolkaraforever/tools/tests/tes
 run_step "validation inventory and failure classification" wolkaraforever/tools/tests/test_validate.sh || failures=$((failures+1))
 run_step "install does the right thing per execution mode" wolkaraforever/tools/tests/test_after_install.sh || failures=$((failures+1))
 run_step "External-JIT diagnostics and termination classification" wolkaraforever/tools/test_external_jit_diagnostics.sh || failures=$((failures+1))
+run_step "code identity delegates the original bundle to the system" wolkaraforever/tools/test_code_identity.sh || failures=$((failures+1))
 run_step "pilot.sh fails closed and keeps its own session" wolkaraforever/tools/tests/test_pilot.sh || failures=$((failures+1))
 run_step "input, voice and config rules (simulator fixture)" wolkaraforever/tools/test_voice.sh || failures=$((failures+1))
 run_step "bounded controller command path (simulator fixture)" wolkaraforever/tools/test_controller_input.sh || failures=$((failures+1))
@@ -550,7 +551,8 @@ if [ "$full" = 1 ]; then
     # the run. `test_emulation.sh` is the "run everything" wrapper and would re-run every row.
     run_step "the add-on hub user flows (simulator fixture)" wolkaraforever/tools/test_addon_hub_live.sh || failures=$((failures+1))
     run_step "Battery Saver pacing, idle and wake (simulator fixture)" wolkaraforever/tools/test_battery_saver.sh || failures=$((failures+1))
-    run_step "content-view sizing for patch 0054 (simulator)" wolkaraforever/tools/test_appkit_content_view.sh || failures=$((failures+1))
+    run_step "content sizing and activation order (simulator)" wolkaraforever/tools/test_appkit_content_view.sh || failures=$((failures+1))
+    run_step "shipping startup and closing windows (simulator)" wolkaraforever/tools/test_host_presentation_sim.sh || failures=$((failures+1))
     run_step "inactive Metal submission (simulator)" wolkaraforever/tools/test_background_pacing_sim.sh || failures=$((failures+1))
     run_step "the enrolment reference in the Keychain (simulator)" wolkaraforever/tools/test_enrollment_reference_sim.sh || failures=$((failures+1))
 else

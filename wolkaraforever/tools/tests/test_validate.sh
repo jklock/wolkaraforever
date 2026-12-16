@@ -134,6 +134,7 @@ expected=(
   'test_addon_hub_live.sh|'
   'test_battery_saver.sh|'
   'test_appkit_content_view.sh|'
+  'test_host_presentation_sim.sh|'
   'test_background_pacing_sim.sh|'
   'test_enrollment_reference_sim.sh|'
 )
