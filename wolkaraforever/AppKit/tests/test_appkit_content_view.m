@@ -9,6 +9,7 @@
 // Run in the simulator, with no app and no scene - the pre-host path is the one
 // a bare process takes: wolkaraforever/tools/test_appkit_content_view.sh
 #import "AppKit.h"
+#import "TouchControls.h"
 #import <QuartzCore/CAMetalLayer.h>
 #include <assert.h>
 #include <stdio.h>
@@ -85,8 +86,67 @@ static void ActivationOrdering(void) {
     puts("APPKIT ACTIVATION PASS: will/did, delegate before observer, active-state transitions, duplicate suppression");
 }
 
+@interface DirectTapTouch : NSObject
+@property UITouchType type;
+@property CGPoint point;
+@end
+@implementation DirectTapTouch
+- (CGPoint)locationInView:(UIView *)view { (void)view; return self.point; }
+@end
+@interface DirectTapEvent : NSObject
+@property UIEventButtonMask buttonMask;
+@property UIKeyModifierFlags modifierFlags;
+@end
+@implementation DirectTapEvent
+@end
+
+static NSEvent *NextTapEvent(void) {
+    return [NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+}
+
+static void DirectTapOrdering(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id oldControls = [defaults objectForKey:AKTouchControlsDefaultsKey];
+    id oldMode = [defaults objectForKey:@"WolkaraForeverInterfaceModeV1"];
+    [defaults setBool:NO forKey:AKTouchControlsDefaultsKey];
+    [defaults setObject:@"ipados" forKey:@"WolkaraForeverInterfaceModeV1"];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:CGRectMake(0,0,200,100) styleMask:0 backing:2 defer:NO];
+    UIView *host = [NSClassFromString(@"AKHostView") new];
+    host.frame = CGRectMake(0,0,200,100);
+    [host setValue:window forKey:@"nsWindow"];
+    assert([host valueForKey:@"_touchControls"] == nil);
+    while (NextTapEvent()) {}
+    DirectTapTouch *touch = [DirectTapTouch new]; touch.point = CGPointMake(120,30);
+    DirectTapEvent *event = [DirectTapEvent new];
+    for (unsigned mode = 0; mode < 3; mode++) {
+        touch.type = mode == 2 ? UITouchTypeIndirectPointer : UITouchTypeDirect;
+        AKMouseSetCaptured(mode == 1);
+        [host touchesBegan:[NSSet setWithObject:(UITouch *)touch] withEvent:(UIEvent *)event];
+        if (mode == 0) {
+            NSEvent *move = NextTapEvent();
+            assert(move && move.type == NSEventTypeMouseMoved);
+            assert(CGPointEqualToPoint(move.locationInWindow, CGPointMake(120,70)));
+        }
+        NSEvent *down = NextTapEvent();
+        assert(down && down.type == NSEventTypeLeftMouseDown);
+        assert(NextTapEvent() == nil);
+        [host touchesEnded:[NSSet setWithObject:(UITouch *)touch] withEvent:(UIEvent *)event];
+        assert(NextTapEvent().type == NSEventTypeLeftMouseUp);
+        assert(NextTapEvent() == nil);
+    }
+    AKMouseSetCaptured(false);
+    [window close];
+    if (oldControls) [defaults setObject:oldControls forKey:AKTouchControlsDefaultsKey];
+    else [defaults removeObjectForKey:AKTouchControlsDefaultsKey];
+    if (oldMode) [defaults setObject:oldMode forKey:@"WolkaraForeverInterfaceModeV1"];
+    else [defaults removeObjectForKey:@"WolkaraForeverInterfaceModeV1"];
+    while (NextTapEvent()) {}
+    puts("DIRECT TAP PASS: hover precedes a direct click; captured and indirect pointers receive no duplicate hover; releases delivered");
+}
+
 int main(void) { @autoreleasepool {
     ActivationOrdering();
+    DirectTapOrdering();
     // The client's own sequence: a window at its minimum, a content view made
     // with no frame, setContentView: before the window is shown.
     NSWindow *window = [[NSWindow alloc] initWithContentRect:CGRectMake(0, 0, 320, 240)

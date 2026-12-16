@@ -272,6 +272,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     UIStackView *_columns;
     UIScrollView *_homeScroll;
     BOOL _revealStartupStatus;
+    BOOL _startupRevealScheduled;
     NSLayoutConstraint *_markWidth;
     UIStackView *_gridRow1, *_gridRow2, *_gridRow3, *_topRow;
     UILabel *_stateLabel, *_detailLabel, *_versionLabel;
@@ -615,6 +616,14 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     self.navigationController.navigationBar.tintColor=Gold();
 }
+- (void)revealStartupStatusRegion {
+    if (!_revealStartupStatus || (!_starting && !_startupFailure.length) || !_homeScroll.window) return;
+    UIView *last = _starting ? _launchProgress : _diagnosticsButton;
+    if (last.hidden) return;
+    CGRect target = CGRectUnion([_detailLabel convertRect:_detailLabel.bounds toView:_homeScroll],
+        [last convertRect:last.bounds toView:_homeScroll]);
+    [_homeScroll scrollRectToVisible:CGRectInset(target, 0, -8) animated:NO];
+}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     _background.frame=self.view.bounds;
@@ -640,13 +649,16 @@ static dispatch_queue_t TKForeverUIQueue(void) {
             [self configureButton:_renderProfileButton title:title filled:NO];
     }
     if (_revealStartupStatus && (_starting || _startupFailure.length) && _homeScroll.window) {
-        // Large text stacks the mark above the status card. Bring the actual
-        // startup information into view instead of leaving it below the fold.
-        UIView *last = _starting ? _launchProgress : _diagnosticsButton;
-        if (!last.hidden) {
-            CGRect target = CGRectUnion([_detailLabel convertRect:_detailLabel.bounds toView:_homeScroll],
-                [last convertRect:last.bounds toView:_homeScroll]);
-            [_homeScroll scrollRectToVisible:CGRectInset(target, 0, -8) animated:NO];
+        [self revealStartupStatusRegion];
+        // Stack-view intrinsic sizes can settle after this callback, especially
+        // when a large-text page is first attached. Coalesce one follow-up turn.
+        if (!_startupRevealScheduled) {
+            _startupRevealScheduled=YES;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.view layoutIfNeeded];
+                [self revealStartupStatusRegion];
+                self->_startupRevealScheduled=NO;
+            });
         }
     }
 }
