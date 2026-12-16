@@ -2157,6 +2157,9 @@ static void AKSelfTestPresentation(AKSelfTestRecorder *recorder, NSUInteger step
             UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
         [host.window layoutIfNeeded];
     } else if (step == 2) {
+        WKLog("selftest", @"public startup geometry window=%@ status=%@ progress=%@",
+            NSStringFromCGRect(host.window.bounds), NSStringFromCGRect([host.status convertRect:host.status.bounds toView:host.window]),
+            NSStringFromCGRect([host.launchProgress convertRect:host.launchProgress.bounds toView:host.window]));
         [recorder check:host.status == host.wowController.startupStatusLabel &&
             host.launchProgress == host.wowController.launchProgress
             _:@"the Shell uses the public launcher's actual status and progress objects"];
@@ -2165,6 +2168,9 @@ static void AKSelfTestPresentation(AKSelfTestRecorder *recorder, NSUInteger step
             _:@"public startup status and progress are visible in the scene"];
         [host showStartStopped];
         [host.window layoutIfNeeded];
+        WKLog("selftest", @"public failure geometry status=%@ diagnostics=%@",
+            NSStringFromCGRect([host.status convertRect:host.status.bounds toView:host.window]),
+            NSStringFromCGRect([host.diagnosticsButton convertRect:host.diagnosticsButton.bounds toView:host.window]));
         [recorder check:host.launchProgress.hidden && AKPresentationVisible(host.diagnosticsButton, host.window)
             _:@"public failed startup stops progress and exposes diagnostics"];
         [host showClosingPage:WKLocalized(@"shell.session.gameClosed")];

@@ -270,6 +270,8 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     UIProgressView *_progressBar;
     CAGradientLayer *_background;
     UIStackView *_columns;
+    UIScrollView *_homeScroll;
+    BOOL _revealStartupStatus;
     NSLayoutConstraint *_markWidth;
     UIStackView *_gridRow1, *_gridRow2, *_gridRow3, *_topRow;
     UILabel *_stateLabel, *_detailLabel, *_versionLabel;
@@ -572,6 +574,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _columns.alignment=UIStackViewAlignmentFill;
 
     UIScrollView *scroll=[UIScrollView new]; scroll.accessibilityIdentifier=@"wow.scroll";
+    _homeScroll=scroll;
     scroll.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:scroll];
     _columns.translatesAutoresizingMaskIntoConstraints=NO; [scroll addSubview:_columns];
     [NSLayoutConstraint activateConstraints:@[
@@ -635,6 +638,16 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         NSString *title=WKLocalizedFormat(@"home.performance.renderProfile",[self renderProfileDescription]);
         if (![_renderProfileButton.configuration.title isEqual:title])
             [self configureButton:_renderProfileButton title:title filled:NO];
+    }
+    if (_revealStartupStatus && (_starting || _startupFailure.length) && _homeScroll.window) {
+        // Large text stacks the mark above the status card. Bring the actual
+        // startup information into view instead of leaving it below the fold.
+        UIView *last = _starting ? _launchProgress : _diagnosticsButton;
+        if (!last.hidden) {
+            CGRect target = CGRectUnion([_detailLabel convertRect:_detailLabel.bounds toView:_homeScroll],
+                [last convertRect:last.bounds toView:_homeScroll]);
+            [_homeScroll scrollRectToVisible:CGRectInset(target, 0, -8) animated:NO];
+        }
     }
 }
 // Two consecutive unclean iPad touch starts return the picker to iPadOS and show one notice.
@@ -2654,7 +2667,7 @@ static NSString *ElementLabel(NSString *element) {
         if (![TKForeverUI applyStoredGamepadUIInWorkingDirectory:directory error:&error])
             WKLog("ui", @"gamepad UI: not applied before start: %@", error.localizedDescription?:@"unknown reason");
     }
-    [self cancel]; _starting=YES; _running=NO; _startupFailure=nil;
+    [self cancel]; _starting=YES; _running=NO; _startupFailure=nil; _revealStartupStatus=YES;
     _detailLabel.text=WKLocalized(@"home.status.starting.detail");
     _diagnosticsButton.hidden=YES;
     [self render]; [_launchProgress start];
@@ -2662,8 +2675,10 @@ static NSString *ElementLabel(NSString *element) {
 }
 - (void)finishStartupWithMessage:(NSString *)message failed:(BOOL)failed {
     _starting=NO; _running=NO; _startupFailure=failed?message:nil;
+    _revealStartupStatus=failed;
     [_launchProgress stop]; _diagnosticsButton.hidden=!failed;
     [self render];
+    [self.view setNeedsLayout]; [self.view layoutIfNeeded];
 }
 // Called when the guest's own window appears. Until then the page says it is
 // starting; from here the game is running, not loading.

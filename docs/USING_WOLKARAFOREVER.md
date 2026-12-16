@@ -93,6 +93,8 @@ If a phone call interrupts Forever, returning to the game restores its active au
 After a session ends, the closing page counts down and closes WolkaraForever. You can also
 press **Close WolkaraForever** immediately. On a short window, the mark and countdown sit
 beside the message and Close button so the action stays reachable in landscape.
+During startup, the launcher brings its status and elapsed progress into view. If startup
+fails, it brings the message and diagnostics action into view, including at large text sizes.
 
 **Game closed** means the game started and then exited. In an External JIT
 diagnostic, `native-return-guest-exit-nonzero` means it exited with an error code;
