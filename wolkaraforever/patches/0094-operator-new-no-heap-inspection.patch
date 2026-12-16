@@ -1,0 +1,51 @@
+# WolkaraForever layer patch 0094 - allocator forwarding without heap inspection
+# Why: retain allocator compatibility, but never read or dump application heap
+# bytes through the upstream opt-in operator-delete diagnostic.
+# Applies to: runtime/GuestOperatorNew.cpp
+# Upstream source and contributor history remain unchanged.
+--- a/runtime/GuestOperatorNew.cpp
++++ b/runtime/GuestOperatorNew.cpp
+@@ -31,7 +31,6 @@
+ #include "GuestOperatorNew.h"
+ #include <atomic>
+ #include <dlfcn.h>
+-#include <execinfo.h>
+ #include <stdio.h>
+ #include <mach-o/dyld.h>
+ #include <mach-o/loader.h>
+@@ -68,34 +67,11 @@
+     return result;
+ }
+
+-// Diagnostic (TOLKARA_OPERATOR_NEW_TRACE=1): pointers handed to the
+-// application's operator delete that no malloc block starts 16 bytes before
+-// (the header of the one application seen so far), with the bytes before them
+-// and who freed them.
+-static void trace_delete(void *pointer) {
+-    static std::atomic<int> state, shown;
+-    int on = state.load();
+-    if (!on) { on = getenv("TOLKARA_OPERATOR_NEW_TRACE") ? 1 : 2; state = on; }
+-    if (on != 1 || malloc_size((void *)((uintptr_t)pointer - 16)) || shown.fetch_add(1) >= 40) return;
+-    unsigned long long before[2] = {0, 0};
+-    vm_size_t got = 0;
+-    vm_read_overwrite(mach_task_self(), (vm_address_t)pointer - 16, 16, (vm_address_t)before, &got);
+-    void *frames[8]; int count = backtrace(frames, 8);
+-    char line[640];
+-    int length = snprintf(line, sizeof line, "[operator-delete] %p before=%016llx %016llx", pointer, before[0], before[1]);
+-    for (int i = 2; i < count && length > 0 && length < (int)sizeof line - 96; i++) {
+-        Dl_info info = {};
+-        const char *image = dladdr(frames[i], &info) && info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
+-        length += snprintf(line + length, sizeof line - (size_t)length, " < %s %.60s", image ? image + 1 : "?", info.dli_sname ? info.dli_sname : "?");
+-    }
+-    if (length > 0 && length < (int)sizeof line - 1) { line[length++] = '\n'; (void)write(STDERR_FILENO, line, (size_t)length); }
+-}
+-
+ // True when the pointer was released here: the start of a malloc block is the
+ // system's own allocation, not the application's.
+ static inline int host_delete(void *pointer) {
+     malloc_zone_t *zone = malloc_zone_from_ptr(pointer);
+-    if (!zone) { trace_delete(pointer); return 0; }
++    if (!zone) return 0;
+     malloc_zone_free(zone, pointer);
+     return 1;
+ }

@@ -41,6 +41,11 @@ The Mac `test_code_identity.sh` compiles the actual vendor adapter against a syn
 API: missing inputs fail, the original bundle path is forwarded, and system failure/identity
 are returned unchanged. It neither opens an application signature nor replaces system validity checks.
 
+The Mac `test_operator_new_privacy.sh` compiles the prepared allocator and the upstream
+synthetic allocator tests under UBSan. It refuses a binary importing the removed heap-read
+diagnostic, then checks forwarding with `TOLKARA_OPERATOR_NEW_TRACE=1`; no application is
+loaded or inspected. This regression also runs in the Mac validation group.
+
 For a matched Mac interpreter diagnostic, run
 `python3 wolkaraforever/tools/compare_cpu_probe.py --baseline <commit> --candidate <commit>`
 while other validation is idle. It compiles both committed implementations with identical
