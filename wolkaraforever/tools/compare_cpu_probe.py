@@ -28,9 +28,9 @@ def run(*args, cwd=ROOT):
     return subprocess.check_output(args, cwd=cwd, text=True, stderr=subprocess.STDOUT)
 
 
-def extract(sha, subtree, destination):
+def extract(sha, paths, destination):
     data = subprocess.check_output(
-        ["git", "archive", "--format=tar", sha + ":" + subtree], cwd=ROOT)
+        ["git", "archive", "--format=tar", sha, "--", *sorted(paths)], cwd=ROOT)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         try:
             archive.extractall(destination, filter="data")
@@ -42,12 +42,18 @@ def snapshot(ref, target):
     sha = run("git", "rev-parse", "--verify", ref + "^{commit}").strip()
     tree = Path(tempfile.mkdtemp(prefix="layer-", dir=target.parent))
     try:
+        mapping = run("git", "show", sha + ":wolkaraforever/overlay.map")
+        paths = {"platform", "wolkaraforever"}
+        for line in mapping.splitlines():
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
+            fields = text.split()
+            if len(fields) >= 3:
+                paths.add(fields[0].split("/", 1)[0])
+        extract(sha, paths, tree)
         platform_tree = tree / "platform"
         layer_tree = tree / "wolkaraforever"
-        platform_tree.mkdir()
-        layer_tree.mkdir()
-        extract(sha, "platform", platform_tree)
-        extract(sha, "wolkaraforever", layer_tree)
         apply_tool = layer_tree / "tools" / "apply.sh"
         result = subprocess.run(
             ["bash", str(apply_tool), str(platform_tree)], cwd=tree, text=True,
