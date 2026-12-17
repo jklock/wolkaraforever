@@ -1268,8 +1268,9 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
 // Every regular file in the app's container, as "size sha256", by path inside it - what the file holds, not when it
 // was written. The app's own preferences file is left out: the system writes it on its own schedule, so a busy Mac
 // saved settings changed before the password check while the check ran (8 Dec, the same old and new contents on two
-// runs). Those settings are compared directly instead, as NSUserDefaults, before and after, and the password search
-// (AKFixtureContainerHolds) still reads that file.
+// runs). The app's persistent defaults domain is compared directly instead, before and after; system-managed global
+// defaults can also change on their own schedule, and the password search (AKFixtureContainerHolds) still reads
+// every file.
 static NSDictionary<NSString *, NSString *> *AKFixtureContainerFiles(void) {
     NSString *home = NSHomeDirectory();
     NSString *preferences = [NSString stringWithFormat:@"/Library/Preferences/%@.plist", NSBundle.mainBundle.bundleIdentifier];
@@ -1302,6 +1303,18 @@ static BOOL AKFixtureContainerHolds(NSString *secret) {
             fprintf(stderr, "TOUCH_TEXT_HOST: the password is in %s\n", path.UTF8String);
             return YES;
         }
+    }
+    return NO;
+}
+// Whether any defaults domain holds `secret` under a key or string value. The app's own
+// persistent domain is compared separately before and after; this still refuses the password
+// in any domain, including the global defaults the system manages.
+static BOOL AKFixtureDefaultsHold(NSString *secret) {
+    NSDictionary *defaults = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    for (NSString *key in defaults) {
+        if ([key containsString:secret]) return YES;
+        id value = defaults[key];
+        if ([value isKindOfClass:NSString.class] && [value containsString:secret]) return YES;
     }
     return NO;
 }
@@ -2120,7 +2133,8 @@ static void AKFixtureCheckTextKeyboard(UIView *host, AKInputFixtureView *guest, 
     assert(!controls.keyboardVisible && [[host valueForKey:@"_mods"] unsignedLongValue] == 0);
 
     // The game's password box.
-    NSDictionary *defaultsBefore = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    NSString *defaultsDomain = NSBundle.mainBundle.bundleIdentifier;
+    NSDictionary *defaultsBefore = [NSUserDefaults.standardUserDefaults persistentDomainForName:defaultsDomain] ?: @{};
     NSDictionary *filesBefore = AKFixtureContainerFiles();
     assert([keyboardButton.accessibilityLabel isEqual:@"Show keyboard"]);
     AKFixtureResetInput(guest);
@@ -2181,7 +2195,15 @@ static void AKFixtureCheckTextKeyboard(UIView *host, AKInputFixtureView *guest, 
     bridge.field.text = secret;
     AKDrainFixtureEvents();
     assert(!bridge.active && !bridge.field.text.length);
-    assert([NSUserDefaults.standardUserDefaults.dictionaryRepresentation isEqualToDictionary:defaultsBefore]);
+    NSDictionary *defaultsAfter = [NSUserDefaults.standardUserDefaults persistentDomainForName:defaultsDomain] ?: @{};
+    if (![defaultsAfter isEqualToDictionary:defaultsBefore])
+        fprintf(stderr, "TOUCH_TEXT_HOST: app defaults changed: %s -> %s\n",
+                defaultsBefore.description.UTF8String, defaultsAfter.description.UTF8String);
+    assert([defaultsAfter isEqualToDictionary:defaultsBefore]);
+    if (AKFixtureDefaultsHold(secret)) {
+        fprintf(stderr, "TOUCH_TEXT_HOST: the password is in NSUserDefaults\n");
+        assert(0);
+    }
     NSDictionary *filesAfter = AKFixtureContainerFiles();
     if (![filesAfter isEqualToDictionary:filesBefore]) {
         for (NSString *file in [NSSet setWithArray:[filesBefore.allKeys arrayByAddingObjectsFromArray:filesAfter.allKeys]])
