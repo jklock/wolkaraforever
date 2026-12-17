@@ -1861,7 +1861,14 @@ static void TestIPadM5RenderProfile(void) {
     // Mac, but on a loaded hosted runner the answer came later, the login row's tap below was
     // ignored while the sign-in was still in progress, and the sheet never came (2026-12-08;
     // reproduced by answering 4 s late). The game would have started by then if it was going to.
-    assert(PumpUntil(^{ return (BOOL)(asked && [[self.controller valueForKey:@"browserLoginAllowed"] boolValue]); }, 20.0));
+    // A freshly erased simulator's LocalAuthentication daemon can take tens of seconds to answer
+    // the first LAContext allocation (measured 42 s on the iPad Pro 13-inch (M5) simulator on
+    // 2026-12-17), before evaluatePolicy is reached. Keep that cold-start readiness wait separate
+    // from the 20 s response wait so it cannot consume the response budget.
+    NSDate *askedAt=[NSDate date];
+    assert(PumpUntil(^{ return (BOOL)asked; }, 90.0));
+    NSLog(@"STAY_SIGNED_IN_ASKED_AFTER: %.1f s", -[askedAt timeIntervalSinceNow]);
+    assert(PumpUntil(^{ return [[self.controller valueForKey:@"browserLoginAllowed"] boolValue]; }, 20.0));
     assert(self.launches==launches);
     assert(self.controller.presentedViewController==nil);
     for (UIViewController *child in self.controller.childViewControllers)
