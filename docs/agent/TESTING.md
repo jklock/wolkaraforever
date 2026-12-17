@@ -48,11 +48,13 @@ loaded or inspected. This regression also runs in the Mac validation group.
 
 For a matched Mac interpreter diagnostic, run
 `python3 wolkaraforever/tools/compare_cpu_probe.py --baseline <commit> --candidate <commit>`
-while other validation is idle. It compiles both committed implementations with identical
-workloads, warms each, and alternates at least five sample pairs at Release and sanitizer
-settings. Reports include exact commits, compiler, timings and paired variation. Patched or
-overlaid inputs and differing workloads are refused. Generated samples stay under ignored
-`build/` and `logs/`; these synthetic loops do not establish game, frame or iPad performance.
+while other validation is idle. It materializes both commits' own layer patches and overlays,
+compiles the resulting implementations with identical workloads, warms each, and alternates at
+least five sample pairs at Release and sanitizer settings. Reports include exact commits,
+compiler, timings and paired variation. Differing workload or reference inputs are refused; layer
+patches and overlays that change the timed implementation are included. Generated samples stay
+under ignored `build/` and `logs/`; these synthetic loops do not establish game, frame or iPad
+performance.
 
 For local verification that requires a fresh simulator before each suite, use
 `SIMULATOR=iphone wolkaraforever/tools/validate.sh --group simulator-full --clean-simulator <UUID>`

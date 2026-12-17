@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Compare committed CPUProbe implementations with matched, alternating host samples.
 
+Each commit's own layer patches and overlays are materialized before timing, so
+implementation fixes are included and the workload/reference stays pinned.
 This runs only the project's synthetic scalar/load-store loops on the Mac.
 It does not measure native guest APIs, startup, frames, games or physical devices.
 """
 import argparse
 import datetime
+import io
 import json
 from pathlib import Path
 import platform
 import re
+import shutil
 import statistics
 import subprocess
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,23 +28,39 @@ def run(*args, cwd=ROOT):
     return subprocess.check_output(args, cwd=cwd, text=True, stderr=subprocess.STDOUT)
 
 
+def extract(sha, subtree, destination):
+    data = subprocess.check_output(
+        ["git", "archive", "--format=tar", sha + ":" + subtree], cwd=ROOT)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        try:
+            archive.extractall(destination, filter="data")
+        except TypeError:
+            archive.extractall(destination)
+
+
 def snapshot(ref, target):
     sha = run("git", "rev-parse", "--verify", ref + "^{commit}").strip()
-    # This narrow harness is valid only while no layer patch/overlay changes its inputs.
-    mapping = run("git", "show", sha + ":wolkaraforever/overlay.map")
-    destinations = {line.split()[1] for line in mapping.splitlines()
-                    if line.strip() and not line.startswith("#")}
-    patch_paths = run("git", "ls-tree", "-r", "--name-only", sha,
-                     "wolkaraforever/patches").splitlines()
-    for name in FILES:
-        source = "runtime/" + name
-        if source in destinations:
-            raise SystemExit("CPU comparison refuses an overlaid input: " + source)
-        (target / name).write_text(run("git", "show", sha + ":platform/" + source))
-    for patch in patch_paths:
-        text = run("git", "show", sha + ":" + patch)
-        if any("+++ b/runtime/" + name + "\n" in text for name in FILES):
-            raise SystemExit("CPU comparison refuses a patched input: " + patch)
+    tree = Path(tempfile.mkdtemp(prefix="layer-", dir=target.parent))
+    try:
+        platform_tree = tree / "platform"
+        layer_tree = tree / "wolkaraforever"
+        platform_tree.mkdir()
+        layer_tree.mkdir()
+        extract(sha, "platform", platform_tree)
+        extract(sha, "wolkaraforever", layer_tree)
+        apply_tool = layer_tree / "tools" / "apply.sh"
+        result = subprocess.run(
+            ["bash", str(apply_tool), str(platform_tree)], cwd=tree, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if result.returncode != 0:
+            raise SystemExit("CPU comparison could not prepare " + ref + ":\n" + result.stdout)
+        for name in FILES:
+            source = platform_tree / "runtime" / name
+            if not source.is_file():
+                raise SystemExit("CPU comparison is missing runtime/" + name)
+            shutil.copyfile(source, target / name)
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
     return sha
 
 
