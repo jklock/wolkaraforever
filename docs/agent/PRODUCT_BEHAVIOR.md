@@ -17,6 +17,8 @@ The launcher records only managed add-ons for removal, stages updates and restor
 
 A plain launch starts the game in the route the build carries: the `Tolkara` build uses Developer service, and the `TolkaraDiagnostics` package preselects External JIT. The route is stored on first use, and the shipped home page has no chooser and no library screen; the chooser and the library's **Execution Mode** button exist only on the development screens reached by a non-plain launch. `TOLKARA_MODE` and `--execution-mode=` are how a build and a development run choose the route.
 
+Steam is not part of WolkaraForever: Steam Cloud synchronization, the `--steam-cloud-sync` development path, Steam download profiles and Steam profile packaging are disabled. The product packages and exposes only the Forever profile.
+
 ## Refresh when
 
 Refresh after any user-visible launcher, lifecycle, localization, input, add-on, recovery, diagnostics, or execution-mode change.

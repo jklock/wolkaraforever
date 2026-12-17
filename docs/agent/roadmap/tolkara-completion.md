@@ -39,7 +39,7 @@ acceptance for b6aef42. Cover the later upstream delta and all downstream-only b
 | Input/touch/controller | Duo and interface modes, keyboard F key, cancellation/background transitions, pinch/camera, next-click delivery |
 | Audio/voice | Callback retirement, teardown silence, pooled reuse, route changes and dictation |
 | Shell/session | Real startup/progress/closing presentation, return classification, responsive bounded shutdown |
-| Steam Cloud | Opt-in preparation/cancellation, periodic/final flush, delayed flush versus exit deadline; no exposed generic profiles |
+| Steam | Disabled in the product: no Steam Cloud sync, no Steam download/profile exposure, packaging rejects Steam profiles; vendor tests remain upstream-only |
 | Product/data | Forever-only launcher/profile, downloads/repair/resume, Composer focus, localization/large text, app identity/data preservation |
 | Build/install | Product shims/roots, mode routing, unsigned simulator link, wrapper negative tests; signed proof separate |
 

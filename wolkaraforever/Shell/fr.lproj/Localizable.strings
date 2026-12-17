@@ -329,8 +329,6 @@
 "shell.elapsed.value" = "%@ et %@";
 "shell.preparationComplete" = "Préparation terminée. Chargement du jeu…";
 "shell.waitingForLocal" = "En attente de la connexion locale…\nSi vous utilisez les données cellulaires, coupez-les temporairement dans le centre de contrôle puis revenez ici. Nous réessayons pendant deux minutes sans fermer l’app.\nUne fois la préparation terminée, réactivez les données cellulaires pour vous connecter au jeu.";
-"shell.cloudSync" = "Synchronisation des sauvegardes Steam Cloud…";
-"shell.cloudFailed" = "Échec de la synchronisation Steam Cloud (%@:%ld). Sauvegardes conservées. Voir SteamCloud/%@/sync.log.";
 "shell.logUnavailable" = "Impossible d’ouvrir le journal d’exécution natif.";
 "shell.importFirst" = "Importez une app dans la bibliothèque avant de lancer le chargeur de développement.";
 "shell.retry.reopen" = "Fermez et rouvrez l’app pour réessayer.";

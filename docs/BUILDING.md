@@ -182,11 +182,9 @@ refuses aliases, non-matrix simulators and simulators that are not shut down.
 It builds the fixture before erasing, runs it after boot, and shuts down the
 simulator it started. Without the flag it does not erase. Run suites serially.
 
-The existing local Steam Cloud opt-in is unchanged: a configured
-`Documents/SteamCloud/<profile>/config.json` participates in startup, periodic and
-final synchronization. For a development run, `--steam-cloud-sync=<profile>`
-attempts a one-time synchronization without starting a guest. Normal launches
-without that file do not enable sync, and bundled Steam profiles are not used.
+Steam is not part of WolkaraForever. Steam Cloud synchronization,
+`--steam-cloud-sync`, Steam download profiles and Steam profile packaging are
+disabled; the product packages and exposes only the Forever profile.
 
 ## Build in Xcode
 

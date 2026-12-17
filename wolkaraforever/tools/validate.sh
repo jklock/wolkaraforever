@@ -480,8 +480,7 @@ run_step "bounded controller command path (simulator fixture)" wolkaraforever/to
 run_step "app language resolution, tables and formatting" wolkaraforever/tools/test_localization.sh || failures=$((failures+1))
 run_step "the previous game session's log is kept" wolkaraforever/tools/test_guest_log_rotation.sh || failures=$((failures+1))
 run_step "the closing page ends the process without the game's exit-time teardown" wolkaraforever/tools/test_process_end.sh || failures=$((failures+1))
-run_step "Steam Cloud final flush responds and respects the exit budget" wolkaraforever/tools/test_steam_cloud_shell.sh || failures=$((failures+1))
-run_step "Steam Cloud is opt-in and flushes on final paths" wolkaraforever/tools/test_steam_cloud_shell_wiring.sh || failures=$((failures+1))
+run_step "Steam is disabled across the product shell, project and packaging" wolkaraforever/tools/test_steam_disabled.sh || failures=$((failures+1))
 # The two touch fixtures are ours and nothing ran them: not this script, and not either
 # platform suite. That is how a fixture asserting whole-field replacement sat failing for a
 # day while every recorded run said PASS - the assertions were about behaviour the adapter

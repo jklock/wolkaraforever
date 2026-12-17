@@ -49,7 +49,6 @@
 // The checks the app can run on itself, on a device, for the two things a script cannot do:
 // press a pad button and speak. See SelfTest.h.
 #import "SelfTest.h"
-#import "../Cloud/SteamCloudCoordinator.h"
 #include "HostDiagnostics.h"
 #include <errno.h>
 #include <mach/mach_time.h>
@@ -103,8 +102,6 @@ static NSString *const AKChatComposerEnabledDefaultsKey = @"AKChatComposerEnable
 @property(nonatomic, strong) TKWoWViewController *wowController;
 @property(nonatomic, strong) TKAppLibrary *library;
 @property(nonatomic, strong, nullable) TKApp *launchingApp;
-@property(nonatomic, strong, nullable) TKSteamCloudCoordinator *pendingSteamCloud; // main thread only
-@property(atomic, strong, nullable) TKSteamCloudCoordinator *steamCloud; // read by the guest exit observer
 // The Composer's generation for the capture in flight: the answer to a request carries it back,
 // and the Composer drops anything older than the session it is showing.
 @property(nonatomic) NSUInteger chatComposerGeneration;
@@ -129,10 +126,23 @@ static NSString *const AKChatComposerEnabledDefaultsKey = @"AKChatComposerEnable
 // known applications and say where their files live under Documents. They
 // carry no code and no app data; the library adds a profile's app when its
 // files are present.
+// WolkaraForever does not offer Steam. Drop any profile that asks for a Steam
+// download or Steam Cloud sync, even if one is packaged into the app by mistake.
+static NSArray<NSDictionary *> *NonSteamProfiles(NSString *directory) {
+    NSMutableArray<NSDictionary *> *kept=[NSMutableArray array];
+    for (NSDictionary *profile in [TKAppLibrary profilesInDirectory:directory]) {
+        id download=profile[@"download"];
+        BOOL steamDownload=[download isKindOfClass:NSDictionary.class] &&
+            [download[@"service"] isEqual:@"steam"];
+        if (steamDownload || profile[@"steamCloud"]) continue;
+        [kept addObject:profile];
+    }
+    return kept;
+}
 static TKAppLibrary *OpenLibrary(void) {
     NSString *profiles=[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Guest/Profiles"];
     NSString *storage=[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"Tolkara"];
-    return [[TKAppLibrary alloc] initWithDocuments:TKDocumentsPath(@"") storage:storage profiles:[TKAppLibrary profilesInDirectory:profiles]];
+    return [[TKAppLibrary alloc] initWithDocuments:TKDocumentsPath(@"") storage:storage profiles:NonSteamProfiles(profiles)];
 }
 // Starting apps needs compatibility
 // libraries built for the imported executables (tools/install.sh).
@@ -141,29 +151,13 @@ static BOOL CanStartApps(void) {
     NSString *support=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libAKSupport.dylib"];
     return [NSFileManager.defaultManager fileExistsAtPath:support];
 }
-static void FlushSteamCloud(TKSteamCloudCoordinator *coordinator) {
-    if (!coordinator) return;
-    if (NSThread.isMainThread) {
-        [coordinator flush];
-        return;
-    }
-    // _exit may call this observer off-main, where upstream's flush waits
-    // synchronously on its queue. Keep that guest exit bounded as well.
-    dispatch_group_t completion = dispatch_group_create();
-    dispatch_group_async(completion, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [coordinator flush];
-    });
-    if (dispatch_group_wait(completion, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)))
-        WKLog("host", @"Steam Cloud final sync is still running after 20 s; not waited for");
-}
-
 // A guest may call _exit(0), bypassing atexit. Retain the product's clean-session
-// marker and the configured save flush on that path.
+// marker on that path.
 static void GuestExitObserver(int code, void *context) {
+    (void)context;
     if (code) return;
     @autoreleasepool {
         AKTouchCrashGuardEndSession();
-        FlushSteamCloud((__bridge TKSteamCloudCoordinator *)context);
     }
 }
 static const char *ModeIdentifier(TKExecutionMode mode) { return (TKExecutionModeIdentifier(mode)?:@"none").UTF8String; }
@@ -357,8 +351,6 @@ static NSString *TKModeUnavailableText(TKExecutionMode mode) {
 - (void)closeAfterGuestRefusedToQuit:(NSNotification *)note {
     (void)note;
     WKLog("host", @"the user chose to leave the game; closing WolkaraForever after the countdown");
-    self.pendingSteamCloud = nil;
-    FlushSteamCloud(self.steamCloud);
     AKTouchCrashGuardEndSession();
     [self showClosingPage:WKLocalized(@"shell.leaving")];
 }
@@ -1534,39 +1526,6 @@ static void EndClosingProcess(void) {
     [self showClosingPage:WKLocalized(@"shell.didNotStart")];
 }
 - (void)runNativeGame:(BOOL)fullStartup app:(TKApp *)app container:(NSString *)container {
-    if (self.pendingSteamCloud) return;
-    NSString *cloudDocuments = TKDocumentsPath(@"");
-    // Keep Wolkara's existing Documents opt-in. Do not expose built-in Steam
-    // profiles added to the vendored tree or turn sync on for a normal launch.
-    if (!self.steamCloud && [TKSteamCloudCoordinator configuredProfile:app.profile documents:cloudDocuments configuration:nil]) {
-        TKSteamCloudCoordinator *coordinator =
-            [[TKSteamCloudCoordinator alloc] initWithProfile:app.profile documents:cloudDocuments configuration:nil];
-        self.pendingSteamCloud = coordinator;
-        self.status.text = WKLocalized(@"shell.cloudSync");
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSError *error = nil;
-            NSString *report = nil;
-            BOOL ready = [coordinator prepareWithReport:&report error:&error];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (self.pendingSteamCloud != coordinator) return;
-                if (!ready) {
-                    self.pendingSteamCloud = nil;
-                    self.status.text = report ?: WKLocalizedFormat(@"shell.cloudFailed", error.domain, (long)error.code, app.profile);
-                    [self showStartStopped];
-                    return;
-                }
-                // Guest main must enter from a timer callout, not a dispatch block.
-                [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(__unused NSTimer *timer) {
-                    if (self.pendingSteamCloud != coordinator) return;
-                    self.pendingSteamCloud = nil;
-                    self.steamCloud = coordinator;
-                    [coordinator startPeriodicSync];
-                    [self runNativeGame:fullStartup app:app container:container];
-                }];
-            });
-        });
-        return;
-    }
     NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
     BOOL externalJIT = !container && self.executionMode==TKExecutionModeExternalJIT;
     WKHostLifetimeDiagnosticsBegin(self.executionModeSource);
@@ -1710,7 +1669,7 @@ static void EndClosingProcess(void) {
     ng_set_network_health(networkHealth);
     if(networkHealth) fprintf(log,"[host] network health: anonymous TCP counters enabled for this launch\n");
     AKTouchCrashGuardBeginSession();
-    ng_set_exit_observer(GuestExitObserver, (__bridge void *)self.steamCloud);
+    ng_set_exit_observer(GuestExitObserver, NULL);
     BOOL ok = ng_initialize(path.fileSystemRepresentation, NSBundle.mainBundle.privateFrameworksPath.fileSystemRepresentation, map.fileSystemRepresentation, log, fullStartup);
     int guestCode=0;
     BOOL guestClosed=fullStartup && ng_main_returned(&guestCode);
@@ -1750,7 +1709,6 @@ static void EndClosingProcess(void) {
         [self endSession:guestClosed?WKLocalized(@"shell.session.gameClosed"):
             WKLocalized(@"shell.session.didNotStart")];
     if (fullStartup && self.uiSession) {
-        FlushSteamCloud(self.steamCloud);
         fprintf(log,"[host] %s: the session is over; ending this process so the next launch can start the game\n",
                 guestClosed ? "guest closed" : "the guest did not start");
         fflush(log);
@@ -1983,26 +1941,6 @@ static void EndClosingProcess(void) {
         BOOL ok=HostSignedFileProbe(signedFilePath.fileSystemRepresentation,signedFileMode.UTF8String,signedFileExpect,log);
         fclose(log);
         self.status.text=ok?@"Signed file-mapped code executed natively.":@"Signed file probe failed. See probe log.";
-        return;
-    }
-    NSString *cloudPrefix = @"--steam-cloud-sync=";
-    for (NSString *argument in arguments) if ([argument hasPrefix:cloudPrefix]) {
-        NSString *profile = [argument substringFromIndex:cloudPrefix.length];
-        TKSteamCloudCoordinator *coordinator = [[TKSteamCloudCoordinator alloc]
-            initWithProfile:profile documents:TKDocumentsPath(@"") configuration:nil];
-        if (!coordinator) {
-            self.status.text = WKLocalizedFormat(@"shell.cloudFailed", @"TolkaraSteamCloudSetup", 0L, profile);
-            return;
-        }
-        self.status.text = WKLocalized(@"shell.cloudSync");
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSError *error = nil;
-            NSString *report = nil;
-            BOOL ready = [coordinator prepareWithReport:&report error:&error];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.status.text = ready ? report : (report ?: WKLocalizedFormat(@"shell.cloudFailed", error.domain, (long)error.code, profile));
-            });
-        });
         return;
     }
     if([arguments containsObject:@"--signed-cache-probe"]) { self.status.text=TKSignedCacheProbeReport();return; }
