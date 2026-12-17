@@ -242,7 +242,7 @@ PY_SERVER
     read -r port < "$port_file"
     console="$OUT/console.log"
     # A key already in the invoking environment cannot affect deterministic mode.
-    WK_LIVE_API_KEY= SIMCTL_CHILD_WK_LIVE_API_KEY= FIXTURE_STEP_LIMIT=210 \
+    WK_LIVE_API_KEY= SIMCTL_CHILD_WK_LIVE_API_KEY= FIXTURE_STEP_LIMIT=330 \
         fixture_launch "$console" "$bundle" --fixture-addons "$port"
     cat "$console"
     grep -Eq '^ADDON HUB FIXTURE PASS: [1-9][0-9]* passed, 0 failed, 0 not run' "$console" &&
