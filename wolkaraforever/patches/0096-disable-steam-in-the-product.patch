@@ -136,7 +136,7 @@
  - (void)offerDownloadOfProfile:(NSDictionary *)profile {
 +#if TOLKARA_DISABLE_STEAM
 +    if ([profile[@"download"][@"service"] isEqual:@"steam"]) {
-+        [self showError:[NSError errorWithDomain:TKGameDownloadErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey:@"Steam downloads are disabled in WolkaraForever."}]];
++        [self showError:[NSError errorWithDomain:TKGameDownloadErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey:@"Steam downloads are disabled in WolkaraForever."}] title:@"Cannot Download"];
 +        return;
 +    }
 +#endif
