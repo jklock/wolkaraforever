@@ -1766,6 +1766,10 @@ static void TestIPadM5RenderProfile(void) {
     if (![[self detail] isEqual:@"Downloading new data · 40 GB / 70 GB · 4.0 MB/s · ~2h 5m left"])
         fprintf(stderr, "WOW_DOWNLOADING_DETAIL_MISMATCH: %s\n", [[self detail] UTF8String]);
     assert([[self detail] isEqual:@"Downloading new data · 40 GB / 70 GB · 4.0 MB/s · ~2h 5m left"]);
+    // The iOS 26 system scroll-edge effect can still be settling after the detail line's layout
+    // change; freezing the layer clock during that fade differed by 204 pixels (13/255) on
+    // 2026-12-18. Let the system effect finish before the snapshot.
+    Pump(1.0);
     [self capture:@"wow-downloading.png"];
     // Let the held update finish, and the state goes with it.
     atomic_store(&holdUpdate,false);
