@@ -1612,6 +1612,20 @@ static void TestIPadM5RenderProfile(void) {
     PumpUntil(^{ return (BOOL)(self.controller.presentedViewController == nil); }, 20.0);
     assert(self.controller.presentedViewController==nil);
     assert(atomic_load(&requests)==requestsBeforePopup);
+    // UIKit normally delivers the first appearance right after the window is made
+    // visible. On a clean simulator launch it can arrive after this point (and on
+    // 2026-12-17 the iPad clean run had not delivered it yet). Deliver that one
+    // legitimate first appearance here, wait for its single check, then reset the
+    // snapshot before asserting that later appearances do not fetch again.
+    if (![[self.controller valueForKey:@"_checkedThisLaunch"] boolValue]) {
+        [self.controller viewDidAppear:NO];
+        BOOL settled = PumpUntil(^{
+            return (BOOL)([[self.controller valueForKey:@"_checkedThisLaunch"] boolValue] &&
+                          ![[self.controller valueForKey:@"_busy"] boolValue]);
+        }, 20.0);
+        assert(settled);
+        requestsBeforePopup=atomic_load(&requests);
+    }
     // And appearing again cannot either. This is the rule itself, called directly
     // so that it does not depend on how UIKit treats a sheet: the check runs once.
     [self.controller viewDidAppear:NO];
