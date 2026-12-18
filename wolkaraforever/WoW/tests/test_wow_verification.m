@@ -45,6 +45,53 @@ static NSData *ReceiptFile(NSDictionary *receipt) {
     NSMutableData *data=[NSMutableData dataWithBytes:"WKVERIFY" length:8];uint8_t digest[16];
     assert(TKWoWUnhex(TKWoWMD5(body),digest));[data appendBytes:digest length:16];[data appendData:body];return data;
 }
+// Reproduce the phone's all-segment ctime mismatch. Legacy stamps cannot
+// authorize a migration after the fact. A verified pass establishes the
+// generations needed for the next incremental patch.
+static void CheckMetadataChurn(NSString *base) {
+    NSString *root=[base stringByAppendingPathComponent:@"churn"];
+    NSString *cache=[root stringByAppendingPathComponent:@".wolkaraforever-verified"];
+    const unsigned count=66, size=64*1024;
+    NSMutableArray *keys=[NSMutableArray new],*files=[NSMutableArray new];
+    for(unsigned i=0;i<count;i++) { @autoreleasepool {
+        NSMutableData *data=[Object([NSString stringWithFormat:@"segment-%u",i]) mutableCopy];
+        data.length=size;
+        NSString *key=TKWoWMD5(data);
+        [keys addObject:key];
+        [files addObject:[root stringByAppendingPathComponent:[NSString stringWithFormat:@"data.%03u",i]]];
+        TKWoWCASCStore *writer=Open(root);
+        assert([writer addData:data key:key error:NULL]);Persist(writer);
+    }}
+    NSDictionary *prior=TKWoWCASCVerificationSnapshot(root);
+    assert([prior[@"exact"] unsignedIntegerValue]==count);
+    NSDictionary *legacy=@{@"version":@1,@"segments":prior[@"segments"],@"buckets":prior[@"buckets"]};
+    assert([ReceiptFile(legacy) writeToFile:cache atomically:YES]);
+    for(NSString *path in files)assert(!chmod(path.fileSystemRepresentation,0640));
+    NSDictionary *stale=TKWoWCASCUpgradeVerification(root);
+    assert([stale[@"ctimeOnly"] unsignedIntegerValue]==count && ![stale[@"segments"] count]);
+    assert([TKWoWCASCVerificationSnapshot(root)[@"legacy"] boolValue]);
+    TKWoWCASCStore *store=Open(root);
+    for(NSString *key in keys)assert([store verifyKey:key size:size]);
+    assert(store.verificationBytesRead==count*(size+30) && !store.verificationBytesReused);
+    Persist(store);store=nil;
+    for(NSString *path in files)assert(!chmod(path.fileSystemRepresentation,0600));
+    NSDictionary *snapshot=TKWoWCASCVerificationSnapshot(root);
+    NSUInteger supported=[snapshot[@"supported"] unsignedIntegerValue];
+    assert([snapshot[@"metadata"] unsignedIntegerValue]==supported);
+    NSString *stage=[base stringByAppendingPathComponent:@"churn-stage"];
+    Clone(root,stage);
+    assert(TKWoWCASCCloneVerification(snapshot,root,stage,NULL));
+    store=Open(stage);
+    for(NSString *key in keys)assert([store verifyKey:key size:size]);
+    assert(store.verificationBytesReused==supported*size && store.verificationBytesRead==(count-supported)*(size+30));
+    printf("CASC metadata churn: %u stale legacy segments, %lu supported, %llu bytes reused, %llu read after clone.\n",
+           count,(unsigned long)supported,store.verificationBytesReused,store.verificationBytesRead);
+    Persist(store);store=nil;
+    FlipAndRestoreMtime([stage stringByAppendingPathComponent:@"data.035"]);
+    store=Open(stage);
+    for(unsigned i=0;i<count;i++)assert([store verifyKey:keys[i] size:size]==(i!=35));
+    assert(store.verificationBytesReused==(count-1)*size && store.verificationBytesRead==size+30);
+}
 int main(void) {@autoreleasepool {
     NSFileManager *fm=NSFileManager.defaultManager;
     NSString *base=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -92,15 +139,28 @@ int main(void) {@autoreleasepool {
     assert(!TKWoWCASCVerificationSnapshot(directory));
     assert([fm removeItemAtPath:legacyCache error:NULL]);
     assert([migrated writeToFile:cache atomically:YES]);
+    NSDictionary *old=TKWoWCASCVerificationSnapshot(directory);
+    assert([ReceiptFile(@{@"version":@1,@"segments":old[@"segments"],@"buckets":old[@"buckets"]}) writeToFile:cache atomically:YES]);
+    assert([TKWoWCASCUpgradeVerification(directory)[@"legacy"] boolValue]);
+    assert(![TKWoWCASCVerificationSnapshot(directory)[@"legacy"] boolValue] || ![old[@"supported"] unsignedIntegerValue]);
+    // Permission changes alter ctime. Reuse only when Darwin confirms identical data.
+    NSString *first=[directory stringByAppendingPathComponent:@"data.000"];
+    assert(!chmod(first.fileSystemRepresentation,0600));
+    NSDictionary *probe=TKWoWCASCVerificationSnapshot(directory);
+    printf("CASC generation available=%lu metadata reuse=%lu\n",(unsigned long)[probe[@"supported"] unsignedIntegerValue],
+        (unsigned long)[probe[@"metadata"] unsignedIntegerValue]);
+    store=Open(directory);assert([store verifyKey:ka size:a.length]);
+    if([probe[@"supported"] unsignedIntegerValue]==2)assert(store.verificationBytesRead==0);
+    Persist(store);store=nil;
     // APFS cloning changes inodes: carry trust only over our completed clone.
     NSDictionary *snapshot=TKWoWCASCVerificationSnapshot(directory);assert(snapshot);
     NSString *cloned=[base stringByAppendingPathComponent:@"cloned"];Clone(directory,cloned);
     store=Open(cloned);assert([store verifyKey:ka size:a.length]);assert(store.verificationBytesRead>0);store=nil;
+    if([snapshot[@"identity"][@"0"] length])assert(!chmod(first.fileSystemRepresentation,0640));
     assert(TKWoWCASCCloneVerification(snapshot,directory,cloned,NULL));
     store=Open(cloned);assert([store verifyKey:ka size:a.length] && [store verifyKey:kb size:b.length]);
     assert(store.verificationBytesRead==0);store=nil;
     // A same-size edit with restored mtime invalidates only its segment, via ctime.
-    NSString *first=[directory stringByAppendingPathComponent:@"data.000"];
     FlipAndRestoreMtime(first);store=Open(directory);
     assert([store verifyKey:kb size:b.length] && store.verificationBytesRead==0);
     assert(![store verifyKey:ka size:a.length] && store.verificationBytesRead>0);store=nil;
@@ -226,6 +286,7 @@ int main(void) {@autoreleasepool {
     assert(store.verificationBytesRead==0);
     printf("Synthetic 100k warm keys: formatted %.4fs, binary %.4fs; payload reads=0.\n",formatted,NSDate.timeIntervalSinceReferenceDate-start);
     store=nil;
+    CheckMetadataChurn(base);
     assert([fm removeItemAtPath:base error:NULL]);
     printf("WoW verification PASS: cold payload reads=%llu; warm payload reads=0; clone rebinding, full keys/extents, repair, changed/deleted/truncated/symlink data, malformed records, metadata-only recovery, append corruption, 64 MiB checkpoint/resume.\n",cold);
 }return 0;}
