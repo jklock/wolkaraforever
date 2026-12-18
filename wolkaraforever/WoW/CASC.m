@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/attr.h>
 // Public TACT/CASC format; reference readers: TACTSharp and CascLib (MIT).
 // Jenkins mixing adapted from Bob Jenkins' lookup3 (May 2006, public domain).
 static uint64_t BE(const uint8_t *p, NSUInteger n) { uint64_t v=0; while(n--) v=(v<<8)|*p++; return v; }
@@ -149,6 +150,21 @@ static NSArray *Stamp(const struct stat *s) {
 static NSArray *SegmentStamp(NSString *directory,uint64_t segment) {
     struct stat s;return lstat(SegmentPath(directory,segment).fileSystemRepresentation,&s)?nil:Stamp(&s);
 }
+// Darwin's generation count tracks data changes, unlike ctime which also
+// tracks file protection and permissions. Bind it to this exact file and
+// timestamp. Never derive a new identity from a stale receipt.
+static NSString *ContentIdentity(NSString *directory,NSString *name,NSArray *stamp) {
+    if(!stamp)return nil;
+    NSString *path=SegmentPath(directory,name.integerValue);
+    struct attrlist attrs={.bitmapcount=ATTR_BIT_MAP_COUNT,.commonattr=ATTR_CMN_RETURNED_ATTRS|ATTR_CMN_GEN_COUNT};
+    struct { uint32_t length; attribute_set_t returned; uint32_t generation; } result={0};
+    if(getattrlist(path.fileSystemRepresentation,&attrs,&result,sizeof(result),FSOPT_ATTR_CMN_EXTENDED|FSOPT_NOFOLLOW) ||
+       result.length!=sizeof(result) || !(result.returned.commonattr&ATTR_CMN_GEN_COUNT) || !result.generation)return nil;
+    struct stat st;
+    if(lstat(path.fileSystemRepresentation,&st) || ![stamp isEqual:Stamp(&st)])return nil;
+    return [NSString stringWithFormat:@"%llu:%llu:%lld:%ld:%@:%u",(uint64_t)st.st_dev,(uint64_t)st.st_ino,
+        (int64_t)st.st_birthtimespec.tv_sec,st.st_birthtimespec.tv_nsec,stamp[1],result.generation];
+}
 static NSData *ReadEnvelope(int fd,uint64_t packed,uint64_t size,uint64_t fileSize,const uint8_t *key,uint64_t *bytesRead) {
     uint64_t offset=packed&0x3fffffff;
     if(size<39 || size>256*1024*1024+30 || offset+size>fileSize)return nil;
@@ -167,7 +183,13 @@ static NSArray *EmptyReceipts(void) {
     NSMutableArray *buckets=[NSMutableArray new];for(unsigned i=0;i<16;i++)[buckets addObject:[NSMutableData new]];return buckets;
 }
 static BOOL WriteVerification(NSDictionary *receipt,NSString *directory,NSError **error) { @autoreleasepool {
-    NSData *body=[NSPropertyListSerialization dataWithPropertyList:receipt format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+    NSMutableDictionary *identity=[NSMutableDictionary new];
+    for(NSString *name in receipt[@"segments"]) {
+        NSString *value=ContentIdentity(directory,name,receipt[@"segments"][name]);
+        if(value)identity[name]=value;
+    }
+    NSMutableDictionary *record=[receipt mutableCopy];record[@"identity"]=identity;
+    NSData *body=[NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
     if(!body || body.length>CacheLimit-24) { Fail(error,@"Verification record exceeds its storage limit.");return NO; }
     NSMutableData *data=[[NSData dataWithBytes:"WKVERIFY" length:8] mutableCopy];
     uint8_t digest[16];TKWoWUnhex(TKWoWMD5(body),digest);[data appendBytes:digest length:16];[data appendData:body];
@@ -196,12 +218,32 @@ NSDictionary *TKWoWCASCVerificationSnapshot(NSString *directory) { @autoreleasep
        ![receipt[@"segments"] isKindOfClass:NSDictionary.class] || [receipt[@"segments"] count]>1024 ||
        ![receipt[@"buckets"] isKindOfClass:NSArray.class] || [receipt[@"buckets"] count]!=16)return nil;
     NSDictionary *segments=receipt[@"segments"];NSMutableDictionary *valid=[NSMutableDictionary new];BOOL allowed[1024]={NO};
+    NSDictionary *identity=receipt[@"identity"];
+    if(identity && ![identity isKindOfClass:NSDictionary.class])return nil;
+    NSMutableDictionary *currentIdentity=[NSMutableDictionary new];
+    NSUInteger exact=0,metadata=0,supported=0,ctimeOnly=0;
     for(id name in segments) {
         if(![name isKindOfClass:NSString.class] || ![name isEqual:@([name integerValue]).stringValue] || [name integerValue]<0 || [name integerValue]>=1024)return nil;
         id stamp=segments[name];
         if(![stamp isKindOfClass:NSArray.class] || [stamp count]!=2 ||
            ![stamp[0] isKindOfClass:NSString.class] || ![stamp[1] isKindOfClass:NSString.class])return nil;
-        if([stamp isEqual:SegmentStamp(directory,[name integerValue])]) { valid[name]=stamp;allowed[[name integerValue]]=YES; }
+        NSArray *current=SegmentStamp(directory,[name integerValue]);
+        NSString *value=ContentIdentity(directory,name,current);
+        if(value)supported++;
+        if([stamp isEqual:current]) {
+            if(value && identity[name] && ![value isEqual:identity[name]])continue;
+            exact++;
+        }
+        else if(value && [value isEqual:identity[name]])metadata++;
+        else {
+            if(current && [stamp[1] isEqual:current[1]] &&
+               [[stamp[0] componentsSeparatedByString:@":"] count]==7 &&
+               [[[stamp[0] componentsSeparatedByString:@":"] subarrayWithRange:NSMakeRange(0,2)]
+                isEqual:[[current[0] componentsSeparatedByString:@":"] subarrayWithRange:NSMakeRange(0,2)]])ctimeOnly++;
+            continue;
+        }
+        if(value)currentIdentity[name]=value;
+        valid[name]=current;allowed[[name integerValue]]=YES;
     }
     NSMutableArray *filtered=[NSMutableArray new];NSUInteger count=0;
     for(unsigned bucket=0;bucket<16;bucket++) {
@@ -217,8 +259,20 @@ NSDictionary *TKWoWCASCVerificationSnapshot(NSString *directory) { @autoreleasep
         }
         [filtered addObject:kept];
     }
-    return @{@"version":@1,@"segments":valid,@"buckets":filtered};
+    return @{@"version":@1,@"segments":valid,@"buckets":filtered,@"total":@(segments.count),
+             @"exact":@(exact),@"metadata":@(metadata),@"supported":@(supported),@"ctimeOnly":@(ctimeOnly),
+             @"identity":currentIdentity,@"legacy":@(!identity)};
 }}
+// Caller holds the update lock. Only migrate a fully matching legacy record.
+NSDictionary *TKWoWCASCUpgradeVerification(NSString *directory) {
+    NSDictionary *snapshot=TKWoWCASCVerificationSnapshot(directory);
+    if([snapshot[@"legacy"] boolValue] && [snapshot[@"identity"] count] &&
+       [snapshot[@"exact"] isEqual:snapshot[@"total"]]) {
+        NSDictionary *record=@{@"version":@1,@"segments":snapshot[@"segments"],@"buckets":snapshot[@"buckets"]};
+        if(!WriteVerification(record,directory,NULL))return nil;
+    }
+    return snapshot;
+}
 BOOL TKWoWCASCCloneVerification(NSDictionary *snapshot,NSString *source,NSString *destination,NSError **error) { @autoreleasepool {
     // The caller captured this snapshot before clonefile, and finished cloning
     // before calling here. A changed source cannot bless a stale/partial clone.
@@ -226,7 +280,8 @@ BOOL TKWoWCASCCloneVerification(NSDictionary *snapshot,NSString *source,NSString
     for(NSString *name in snapshot[@"segments"]) {
         NSArray *before=snapshot[@"segments"][name],*now=SegmentStamp(source,name.integerValue);
         NSArray *cloned=SegmentStamp(destination,name.integerValue);
-        if([before isEqual:now] && [before[1] isEqual:cloned[1]]) { segments[name]=cloned;allowed[name.integerValue]=YES; }
+        BOOL stable=[before isEqual:now] || [ContentIdentity(source,name,now) isEqual:snapshot[@"identity"][name]];
+        if(stable && [before[1] isEqual:cloned[1]]) { segments[name]=cloned;allowed[name.integerValue]=YES; }
     }
     NSMutableArray *buckets=[NSMutableArray new];
     for(NSData *entries in snapshot[@"buckets"]?:EmptyReceipts()) {

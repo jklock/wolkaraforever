@@ -923,7 +923,7 @@
 "login.stay.turnOn" = "Angemeldet bleiben";
 "login.stay.turnOff" = "Nicht mehr angemeldet bleiben";
 "login.stay.title" = "Angemeldet bleiben?";
-"login.stay.message" = "Das funktioniert wie bei jeder App, die dich angemeldet hält: Deine Battle.net-Anmeldung bleibt auf diesem Gerät, sodass „Spielen“ dich ohne Browser und ohne Authenticator anmeldet, bis Battle.net die Sitzung beendet. Jedes „Spielen“ fragt zuerst nach Face ID oder deinem Code, und ohne startet das Spiel nicht. Ausschalten, die experimentelle Anmeldung deaktivieren oder „Anmeldedaten löschen“ entfernt sie.";
+"login.stay.message" = "Deine Battle.net-Sitzung bleibt auf diesem Gerät. Spielen erfordert Face ID oder deinen Code. Battle.net kann eine erneute Anmeldung verlangen. Schalte diese Option aus oder lösche die Anmeldedaten, um die Sitzung zu entfernen.";
 "login.stay.confirm" = "Angemeldet bleiben";
 "login.stay.reason" = "Melde dich bei Battle.net an, um zu spielen.";
 "login.stay.off.title" = "Nicht mehr angemeldet";

@@ -1652,6 +1652,9 @@ static void TestIPadM5RenderProfile(void) {
 }
 - (void)startThenBackground {
     assert([self primary].enabled);
+    // A completed check may only be reused in the same foreground interval.
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     atomic_store(&slow,true); [self tap];
     assert(UIApplication.sharedApplication.idleTimerDisabled);
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
@@ -1831,14 +1834,22 @@ static void TestIPadM5RenderProfile(void) {
     sheet=[self openLoginSheet];
     UIAlertAction *stay=[self action:@"Stay signed in" in:sheet];
     assert(stay && ![self action:@"Stop staying signed in" in:sheet]);
-    [self runAndDismiss:stay];
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    [self.controller render];
+    UISwitch *toggle=(UISwitch *)Find(self.controller.view, @"wow.staySignedIn.switch");
+    assert(toggle && toggle.enabled && !toggle.on);
+    toggle.on=YES;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    assert(!toggle.on);
     UIAlertController *confirm=WaitForSheetTitled(self.controller, @"Stay signed in?", 20.0);
     assert(confirm && CancelActions(confirm)==1);
-    assert([confirm.message containsString:@"same way as any app that keeps you logged in"]);
+    assert([confirm.message containsString:@"Battle.net may ask you to sign in again"]);
     assert([confirm.message containsString:@"Face ID"]);
     assert(![defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]);
     [self runAndDismiss:[self action:@"Stay signed in" in:confirm]];
     assert(PumpUntil(^{ return [defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]; }, 20.0));
+    assert(toggle.on);
     // A session kept from an earlier sign-in, then Play, and the person cancels Face ID. The
     // simulator's own Face ID waits for a match nobody gives, so the answer is the fixture's.
     Method evaluate=class_getInstanceMethod(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:));
@@ -1852,9 +1863,12 @@ static void TestIPadM5RenderProfile(void) {
     ((TKFixtureApp *)fixture.apps[0]).profile=@"wow-forever";
     [defaults setBool:YES forKey:@"WoWBrowserLoginSessionKept"];
     NSUInteger launches=self.launches;
-    assert([self primary].enabled);
+    [self.controller refresh];
+    assert(PumpUntil(^{ return [self primary].enabled; }, 20.0));
+    unsigned beforePlay=atomic_load(&requests);
     [self tap];
     Pump(3.0);
+    assert(atomic_load(&requests)==beforePlay);
     assert(self.launches==launches);
     assert(self.controller.presentedViewController==nil);
     for (UIViewController *child in self.controller.childViewControllers)
@@ -2171,7 +2185,7 @@ static void TestIPadM5RenderProfile(void) {
         // experimental browser-login setting belongs here because it is a Forever
         // launch choice, not a general launcher preference.
         @"wow.box.edition": @[@"wow.heading.edition", @"wow.edition", @"wow.preferences",
-                              @"wow.language", @"wow.browserLogin"],
+                              @"wow.language", @"wow.browserLogin", @"wow.staySignedIn"],
         // The Add-On Manager card. The recommendation row is not drawn here any more; the
         // page's own Browse tab reaches it. What is left is what a person uses day to day,
         // plus the two whole-folder rows.
