@@ -2095,7 +2095,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
 // file identity. Version strings are not compared: two uploads can carry the same display
 // version, and a package's own version string is whatever its TOC says.
 - (void)checkForUpdates {
-    if (_checkingUpdates) return;
+    if (_checkingUpdates || self.bulkUpdating || _downloadingPackages.count || _installing.count) return;
     // Every record gets a route decision first, including the ones that will not be asked
     // about: an unlinked package is a named state, not an empty one.
     for (TKAddonRecord *record in _store.records) {
@@ -2214,6 +2214,17 @@ static NSString *BrowseSortLabel(NSInteger field) {
     }];
 }
 
+// A metadata sweep persists its answers through the same update lock an archive
+// transaction needs. Stop it before an update starts writing the store; late
+// answers are ignored by the generation check and must not touch in-flight rows.
+- (void)cancelUpdateSweep {
+    _updateGeneration+=1;
+    _checkingUpdates=NO;
+    _updateQueue=nil;
+    _updateClient=nil;
+    [_checkingPackages removeAllObjects];
+}
+
 - (void)updateRecord:(TKAddonRecord *)record completion:(void (^)(BOOL ok, NSError *error))completion {
     [self updateRecord:record allowBrowser:YES completion:completion];
 }
@@ -2224,6 +2235,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
           completion:(void (^)(BOOL ok, NSError *error))completion {
     NSString *key=record.uuid ?: record.identifier;
     if (!record.linked) {
+    [self cancelUpdateSweep];
         if (completion) completion(NO, [NSError errorWithDomain:@"WolkaraForever.AddOns" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.update.noProvider")}]);
         return;
     }
