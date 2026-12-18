@@ -17,6 +17,8 @@
 #import "BatterySaverOptionsViewController.h"
 #import "AddonDiagnosticsViewController.h"
 #import "Updater.h"
+#import "CASC.h"
+#import "UpdateLock.h"
 #import "../App/LaunchProgressView.h"
 #import "../Controller/ControllerInspector.h"
 #import "../Input/InputRouter.h"
@@ -246,6 +248,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     NSString *_region, *_locale;
     NSError *_error;
     NSDate *_checkedAt;
+    NSTimeInterval _readyUntil;
     NSUInteger _generation;
     BOOL _busy, _updating, _updateError, _starting, _running, _browserSignInPresented;
     // A Forever UI file operation is running (backup, reset, restore, gamepad).
@@ -285,7 +288,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // The section headings, by their box's identifier, so a language change can rewrite
     // them where they were made instead of rebuilding the page.
     NSMutableDictionary<NSString *, UILabel *> *_headings;
-    TKWoWSwitchRow *_gamepadRow, *_batterySaverModeRow;
+    TKWoWSwitchRow *_staySignedInRow, *_gamepadRow, *_batterySaverModeRow;
     UIButton *_interfaceSetupButton;
     // Set while the layout-import picker is up, so a document chosen there is read as a layout
     // backup and never mistaken for the UI restore's snapshot.
@@ -472,6 +475,8 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _backupButton=[self button:@"wow.performance.backup" action:@selector(backupUI)];
     _resetButton=[self button:@"wow.performance.reset" action:@selector(resetGraphics)];
     _restoreButton=[self button:@"wow.performance.restore" action:@selector(restoreUI)];
+    _staySignedInRow=[[TKWoWSwitchRow alloc] initWithTitle:@"" identifier:@"wow.staySignedIn"
+        target:self action:@selector(staySignedInChanged:)];
     _gamepadRow=[[TKWoWSwitchRow alloc] initWithTitle:@"" identifier:@"wow.performance.gamepad"
         target:self action:@selector(gamepadChanged:)];
     // Battery Saver is one switch and one page. The switch is the decision - off is full
@@ -503,7 +508,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // files, and keeping them apart is what makes either safe to press. Every word in them
     // comes from -localize, below, which is also what a language change runs.
     UIView *editionBox=[self sectionBoxWithIdentifier:@"wow.box.edition"
-        rows:@[_editionButton,_preferencesButton,_languageButton,_browserLoginButton]];
+        rows:@[_editionButton,_preferencesButton,_languageButton,_browserLoginButton,_staySignedInRow]];
     UIView *addonsBox=[self sectionBoxWithIdentifier:@"wow.box.addons"
         rows:@[_addonsButton,_addonsDirectoryButton,_addonsBackupButton,_addonsRestoreButton]];
     UIView *voiceBox=[self sectionBoxWithIdentifier:@"wow.box.voice"
@@ -700,7 +705,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // A pending Play action, however, must not launch after the user leaves.
     _launchWhenReady=NO;
 }
-- (void)background:(NSNotification *)note { (void)note; _sawActive=NO; [self pauseCheck]; }
+- (void)background:(NSNotification *)note { (void)note; _sawActive=NO; _readyUntil=0; [self pauseCheck]; }
 // Whether this page may act as if the user is looking at it. A device answers that with
 // applicationState; a fixture, which simctl keeps in an Inactive state for its whole life,
 // answers with the notification it posts. Both are the same question, and the notification is
@@ -714,6 +719,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _checkOwnsIdleTimer=NO;
 }
 - (void)cancel {
+    _readyUntil=0;
     [_client cancel]; _client=nil; _generation++; _busy=NO; _updating=NO; _launchWhenReady=NO;
     [self releaseCheckIdleTimer];
 }
@@ -781,6 +787,21 @@ static dispatch_queue_t TKForeverUIQueue(void) {
             if(root && [updater repairBuildInfoForPlan:plan root:root error:&error]) {
                 [self->_library discover];
                 installation=TKWoWInspectInstallation(self->_library,product,plan);
+            }
+        }
+        // Migrate the existing receipt once, without reading any game payload.
+        NSString *probeKey=@"WoWReceiptProbeGeneration1";
+        if (installation.state==TKWoWInstallationReady && installation.app && !client.cancelled && ![NSUserDefaults.standardUserDefaults boolForKey:probeKey]) {
+            NSString *work=[self->_library workingDirectoryForApp:installation.app error:NULL];
+            NSString *root=work.stringByDeletingLastPathComponent;
+            int lock=root?TKWoWAcquireUpdateLock(root,NULL):-1;
+            if (lock>=0) {
+                NSDictionary *stats=nil;
+                @try { stats=TKWoWCASCUpgradeVerification([root stringByAppendingPathComponent:@"Data/data"]); }
+                @finally { TKWoWReleaseUpdateLock(lock); }
+                WKLog("wow", @"receipt total=%@ exact=%@ metadata=%@ generation=%@ staleCtime=%@", stats[@"total"],
+                      stats[@"exact"], stats[@"metadata"], stats[@"supported"], stats[@"ctimeOnly"]);
+                [NSUserDefaults.standardUserDefaults setBool:YES forKey:probeKey];
             }
         }
         BOOL updateAttempted=plan && (install || installation.state==TKWoWInstallationOutdated) && !client.cancelled;
@@ -855,6 +876,9 @@ static dispatch_queue_t TKForeverUIQueue(void) {
             if (generation!=self->_generation) return;
             self->_plan=plan; self->_installation=installation; self->_error=error;
             [self releaseCheckIdleTimer];
+            if (!error && !client.cancelled && installation.state==TKWoWInstallationReady && installation.app &&
+                [self inFront] && [product isEqual:self->_product] && [region isEqual:self->_region] && [locale isEqual:self->_locale])
+                self->_readyUntil=NSProcessInfo.processInfo.systemUptime+30;
             self->_checkedAt=plan?NSDate.date:nil; self->_busy=NO; self->_updating=NO; self->_updateError=updateAttempted && error; [self render];
             WKLog("wow", @"checked: state=%ld error=%@", (long)installation.state, error.localizedDescription ?: @"none");
             // Returning from the background or changing edition invalidates this request.
@@ -898,6 +922,13 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     }
     if (_installation.state!=TKWoWInstallationReady) return;
     if (_executionMode==TKExecutionModeNone) return;
+    // Reuse only this foreground check. Session and device authentication still run.
+    if (_installation.app && _readyUntil>NSProcessInfo.processInfo.systemUptime &&
+        self.view.window && self.navigationController.topViewController==self && [self inFront]) {
+        WKLog("wow", @"Play using recent ready check");
+        [self launchReadyApp:_installation.app];
+        return;
+    }
     [self checkForUpdatesAndLaunch:YES];
 }
 - (void)repairInstallation {
@@ -949,6 +980,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _headings[@"wow.box.launcherManager"].text=WKLocalized(@"home.box.launcherManager").uppercaseString;
     [_gamepadRow applyTitle:WKLocalized(@"home.performance.gamepad")];
     [_batterySaverModeRow applyTitle:WKLocalized(@"home.performance.batterySaverMode")];
+    [_staySignedInRow applyTitle:WKLocalized(@"login.stay.turnOn")];
     _browserLoginButton.accessibilityLabel=WKLocalized(@"login.row");
     [_diagnosticsButton setTitle:WKLocalized(@"home.diagnostics") forState:UIControlStateNormal];
     _updatesLabel.text=WKLocalized(@"home.updates.note");
@@ -1167,6 +1199,8 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         WKLocalized(browserLoginState)) filled:NO];
     _browserLoginButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     _browserLoginButton.enabled=browserLoginAvailable;
+    _staySignedInRow.enabled=browserLoginOn && [self browserLoginAllowed];
+    _staySignedInRow.toggle.on=browserLoginOn && [TKBattleNetBrowser staySignedIn];
     self.navigationItem.rightBarButtonItem.enabled=!_updating && !_starting && !_running;
     _primaryButton.hidden=_starting || _running;
     _updatesLabel.hidden=_starting || _running;
@@ -1471,6 +1505,13 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     }]];
     [self presentSheet:sheet anchor:_browserLoginButton];
 }
+- (void)staySignedInChanged:(UISwitch *)sender {
+    // The switch reflects committed consent, including after Cancel.
+    BOOL wasOn=[TKBattleNetBrowser staySignedIn];
+    sender.on=wasOn;
+    if (![self browserLoginAllowed] || ![NSUserDefaults.standardUserDefaults boolForKey:@"WoWBrowserLogin"]) return;
+    if (wasOn) [self turnOffStaySignedIn]; else [self confirmStaySignedIn];
+}
 - (void)confirmStaySignedIn {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"login.stay.title")
         message:WKLocalized(@"login.stay.message") preferredStyle:UIAlertControllerStyleAlert];
@@ -1483,7 +1524,10 @@ static dispatch_queue_t TKForeverUIQueue(void) {
 }
 - (void)turnOffStaySignedIn {
     if (![self browserLoginAllowed]) return;
+    _browserSignInPresented=YES;
+    [self render];
     [TKBattleNetBrowser setStaySignedIn:NO completion:^{
+        self->_browserSignInPresented=NO;
         [self render];
         [self presentMessage:WKLocalized(@"login.stay.off.title") message:WKLocalized(@"login.stay.off.message")];
     }];
@@ -1563,6 +1607,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         self->_browserSignInPresented=NO;
         if (generation!=self->_generation || ![self inFront] || !self.view.window ||
             self.navigationController.topViewController!=self) {
+            [TKBattleNetSession clear];
             WKLog("battle-login", @"kept sign-in result not used: the app or page changed meanwhile");
             [self render];
             return;
@@ -1596,6 +1641,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         self->_browserSignInPresented=NO;
         if (received && generation==self->_generation && [self inFront] && self.view.window &&
             self.navigationController.topViewController==self) [self primaryAction];
+        else [TKBattleNetSession clear];
     };
     UINavigationController *navigation=[[UINavigationController alloc] initWithRootViewController:browser];
     navigation.modalInPresentation=YES;

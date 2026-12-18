@@ -14,6 +14,8 @@ uint32_t TKWoWJenkins(const void *bytes, size_t length, uint32_t * _Nullable low
 // Capture before an APFS clone, then rebind only receipts whose source stayed
 // unchanged throughout cloning. Missing/invalid receipts simply disable reuse.
 NSDictionary * _Nullable TKWoWCASCVerificationSnapshot(NSString *directory);
+// Under the update lock, add content identities to an unchanged legacy record.
+NSDictionary * _Nullable TKWoWCASCUpgradeVerification(NSString *directory);
 BOOL TKWoWCASCCloneVerification(NSDictionary * _Nullable snapshot, NSString *source,
     NSString *destination, NSError **error);// Repairs a CASC index set a client can leave unusable: when its own index
 // commit is interrupted it writes a truncated generation and then refuses to
