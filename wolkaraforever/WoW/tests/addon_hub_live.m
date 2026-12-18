@@ -163,6 +163,22 @@ static NSUInteger FixtureRequestsForPath(NSString *path) {
 @end
 
 static IMP originalConfiguration, originalAssetRequest, originalProjectURL, originalArchiveTrust, originalFileIdentity;
+static IMP originalConfigurationCopy, originalFraudulentWarning;
+static WKWebViewConfiguration *FixtureConfigurationCopy(id receiver, SEL sel, NSZone *zone)
+    __attribute__((ns_returns_retained));
+static WKWebViewConfiguration *FixtureConfigurationCopy(id receiver, SEL sel, NSZone *zone) {
+    WKWebViewConfiguration *configuration =
+        ((WKWebViewConfiguration *(*)(id, SEL, NSZone *))originalConfigurationCopy)(receiver, sel, zone);
+    // A clean simulator's Safari Safe Browsing database update can delay a WKDownload
+    // callback for minutes. The fixture serves only loopback addresses and keeps the
+    // download policy, WKDownload delegate, digest and provenance assertions intact.
+    configuration.preferences.fraudulentWebsiteWarningEnabled = NO;
+    return configuration;
+}
+static BOOL FixtureFraudulentWarning(id receiver, SEL sel) {
+    (void)receiver; (void)sel;
+    return NO;
+}
 static NSURLSessionConfiguration *FixtureConfiguration(id receiver, SEL sel) {
     NSURLSessionConfiguration *configuration = ((NSURLSessionConfiguration *(*)(id, SEL))originalConfiguration)(receiver, sel);
     configuration.protocolClasses = @[TKAddonFixtureProtocol.class];
@@ -203,6 +219,11 @@ static void FixtureInstallBoundaries(void) {
         @selector(isTrustedArchiveURL:)), (IMP)FixtureArchiveTrust);
     originalFileIdentity = method_setImplementation(class_getClassMethod(TKWoWAddonBrowserViewController.class,
         @selector(fileIDFromCurseForgeURL:)), (IMP)FixtureFileIdentity);
+    Method configurationCopy = class_getInstanceMethod(WKWebViewConfiguration.class, @selector(copyWithZone:));
+    if (configurationCopy)
+        originalConfigurationCopy = method_setImplementation(configurationCopy, (IMP)FixtureConfigurationCopy);
+    Method warning = class_getInstanceMethod(WKPreferences.class, @selector(isFraudulentWebsiteWarningEnabled));
+    if (warning) originalFraudulentWarning = method_setImplementation(warning, (IMP)FixtureFraudulentWarning);
 }
 
 static WKWebView *LiveFindBrowser(UIView *view) {
@@ -224,10 +245,11 @@ static WKWebView *LiveOpenFixtureBrowser(TKWoWAddonManagerViewController *page, 
     __block WKWebView *web = nil;
     NSDate *started = NSDate.date;
     // A freshly erased original iPad finished its first WebKit page after about
-    // 21 s, after the former 15 s cutoff. This is readiness synchronization, not
-    // a latency assertion. Keep the DOM checks and the existing bounded WebKit
-    // budget used below for download delivery; never turn a missing page into a pass.
-    LiveWait(60.0, ^BOOL {
+    // 21 s, after the former 15 s cutoff, and a second browser on a clean simulator
+    // measured 54 s while WebKit started its WebContent process. This is readiness
+    // synchronization, not a latency assertion. Keep the DOM checks and the
+    // existing bounded WebKit budget; never turn a missing page into a pass.
+    LiveWait(180.0, ^BOOL {
         UIViewController *top = page.presentedViewController;
         if (![top isKindOfClass:UINavigationController.class]) return NO;
         UIViewController *browser = ((UINavigationController *)top).topViewController;
