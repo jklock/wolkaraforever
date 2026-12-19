@@ -2,7 +2,7 @@
 
 > Verified: 2026-11-21 · Source: `8375cbb` · Proof: launcher source, localized strings, and focused suites
 
-WolkaraForever lets a user choose a Forever region and game language; download, resume, verify, repair, and update game data; then start the unchanged executable through an available execution mode. The launcher also supports app localization, interface-mode selection, opt-in experimental Battle.net browser login (including one saved game password on the device), add-ons, UI recovery, keyboard/controller/touch input, dictation, Battery Saver Mode (one master switch over a frame limit and an AFK dim), measured device render profiles, an always-on battery-saving sound path, and diagnostics.
+WolkaraForever lets a user choose a Forever region and game language; download, resume, verify, repair, and update game data; then start the unchanged executable through an available execution mode. A successful foreground readiness check is reused for 30 seconds, and cached verification binds each segment to its content identity so metadata-only changes do not rescan unchanged game data; Repair still verifies the whole installation. With the experimental login enabled, the home-page **Stay signed in** switch keeps an isolated browser session and is cleared by turning it off, disabling the feature or clearing sign-in data. The launcher also supports app localization, interface-mode selection, opt-in experimental Battle.net browser login (including one saved game password on the device), add-ons, UI recovery, keyboard/controller/touch input, dictation, Battery Saver Mode (one master switch over a frame limit and an AFK dim), measured device render profiles, an always-on battery-saving sound path, and diagnostics.
 
 | Behavior | Human guide |
 | --- | --- |

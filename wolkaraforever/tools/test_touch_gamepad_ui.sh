@@ -57,8 +57,17 @@ if [[ " $* " == *" --stay "* ]]; then
     # Visual inspection is explicit so the documented test command cannot hang.
     xcrun simctl launch --console "$SIM_ID" org.tolkara.tests.touch-gamepad "$@"
 else
-    if [[ " $* " != *" --self-test "* && " $* " != *" --self-test-input "* ]]; then
+    if [[ " $* " != *" --self-test "* && " $* " != *" --self-test-input "* && " $* " != *" --guide-captures "* ]]; then
         set -- --self-test "$@"
+    fi
+    if [[ " $* " == *" --guide-captures "* ]]; then
+        LOG="build/touch-gamepad-fixture/guide.log"
+        fixture_launch "$LOG" org.tolkara.tests.touch-gamepad "$@"
+        grep -q 'TOUCH_GAMEPAD_GUIDE: PASS' "$LOG"
+        screenshots="$(xcrun simctl get_app_container "$SIM_ID" org.tolkara.tests.touch-gamepad data)/Documents"
+        [ -s "$screenshots/guide-touch-settings.png" ] || { echo "touch gamepad guide capture is missing" >&2; exit 1; }
+        echo "screenshots: $screenshots"
+        exit 0
     fi
     # Exercise all four product interfaces; the ordinary mobile case is not the Duo
     # layout, and the iPad touch case also has its own TouchPlay contract.

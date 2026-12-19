@@ -2,7 +2,7 @@
 # Draw every launcher page and sheet once, for the user guide, and put the pictures in
 # docs/screenshots/ as `ui-<name>.jpg`.
 #
-#   usage: wolkaraforever/tools/capture_ui_guide.sh [--out <ignored QA directory>]
+#   usage: wolkaraforever/tools/capture_ui_guide.sh [--out <ignored QA directory> | --clean-simulator <matrix-UUID>]
 #
 # This is a capture walk, not a test: `test_wow_launcher_ui.sh --guide-captures` asserts nothing
 # and compares nothing. The reviewed baselines stay where they are, and `check_ui_policy.sh` is
@@ -10,16 +10,25 @@
 #
 # Canonical guide assets are always from the matrix iPad. Evidence captures can use
 # either matrix simulator and must never overwrite the tracked guide assets.
+# --clean-simulator cleans and owns one named matrix slot for the default guide output,
+# then verifies Shutdown through the project lifecycle wrapper.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-usage() { echo "usage: $0 [--out <ignored QA directory>]" >&2; exit 2; }
+usage() { echo "usage: $0 [--out <ignored QA directory> | --clean-simulator <matrix-UUID>]" >&2; exit 2; }
 . wolkaraforever/tools/env.sh
 
 out=docs/screenshots
+clean=""
 simulator=ipad
-if [ "$#" -ne 0 ]; then
-    [ "$#" -eq 2 ] && [ "$1" = --out ] && [ -n "$2" ] || usage
-    out=$(python3 - "$2" <<'OUT'
+case "$#" in
+    0) ;;
+    2)
+        case "$1" in
+            --clean-simulator)
+                clean=$2
+                ;;
+            --out)
+                out=$(python3 - "$2" <<'OUT'
 from pathlib import Path
 import sys
 
@@ -33,10 +42,27 @@ if len(rel.parts) < 2 or rel.parts[0] not in {"build", "logs"}:
     raise SystemExit("capture_ui_guide: --out must be beneath build/ or logs/")
 print(rel)
 OUT
-    ) || exit 2
-    git check-ignore -q -- "$out/ui-home.jpg" || {
-        echo "capture_ui_guide: --out must be Git-ignored" >&2; exit 2; }
-    simulator=${SIMULATOR:-ipad}
+                ) || exit 2
+                git check-ignore -q -- "$out/ui-home.jpg" || {
+                    echo "capture_ui_guide: --out must be Git-ignored" >&2; exit 2; }
+                simulator=${SIMULATOR:-ipad}
+                ;;
+            *) usage ;;
+        esac
+        ;;
+    *) usage ;;
+esac
+
+if [ -n "$clean" ] && [ "${CAPTURE_UI_GUIDE_IN_CLEAN:-0}" != 1 ]; then
+    . wolkaraforever/tools/simulators.sh
+    name=$(simulator_name "$clean") || exit $?
+    case "$simulator:$name" in
+        "ipad:iPad Pro 13-inch"*|"iphone:iPhone Duo"*) ;;
+        *) echo "capture_ui_guide: $clean is $name, not the $simulator matrix slot" >&2; exit 2;;
+    esac
+    CAPTURE_UI_GUIDE_IN_CLEAN=1 simulator_clean_row "$clean" \
+        env CAPTURE_UI_GUIDE_IN_CLEAN=1 SIMULATOR="$clean" wolkaraforever/tools/capture_ui_guide.sh
+    exit $?
 fi
 
 # The images the guide embeds. A name that the walk did not draw fails this script, so a page that

@@ -2900,8 +2900,12 @@ static void TestLifecycle(UIView *host) {
         [NSProcessInfo.processInfo.arguments containsObject:@"--activate"])
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     [self.gamepad refresh];
-    // A panel to photograph, for the same reason: it is the real one.
-    if ([arguments containsObject:@"--demo-settings"]) [self performSelector:@selector(openSettings) withObject:nil afterDelay:1.5];
+    // A panel to photograph, for the same reason: it is the real one. The guide path
+    // exits after writing its own deterministic capture; it is not an interactive run.
+    BOOL guide=[arguments containsObject:@"--guide-captures"];
+    if ([arguments containsObject:@"--demo-settings"] || guide)
+        [self performSelector:@selector(openSettings) withObject:nil afterDelay:1.5];
+    if (guide) [self performSelector:@selector(captureGuideSettings) withObject:nil afterDelay:2.0];
     [self performSelector:@selector(report) withObject:nil afterDelay:2];
     // The guest owns the main thread after a timer callout and polls UIKit
     // re-entrantly. Keep an interactive fixture for that distinct input path.
@@ -2986,6 +2990,20 @@ static void TestLifecycle(UIView *host) {
     fflush(stdout); exit(0);
 }
 - (void)openSettings { [self.gamepad toggleSettings]; }
+- (void)captureGuideSettings {
+    UIView *view=self.window.rootViewController.view;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds];
+    UIImage *image=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+        [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:YES];
+    }];
+    NSURL *documents=[[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                            inDomains:NSUserDomainMask] firstObject];
+    NSURL *destination=[documents URLByAppendingPathComponent:@"guide-touch-settings.png"];
+    BOOL wrote=[UIImagePNGRepresentation(image) writeToURL:destination options:NSDataWritingAtomic error:NULL];
+    fprintf(stderr,"TOUCH_GAMEPAD_GUIDE: %s %s\n",wrote?"PASS":"FAIL",destination.path.UTF8String);
+    fflush(stderr);
+    exit(wrote?0:1);
+}
 - (void)report {
     NSLog(@"FIXTURE_GAMEPAD: active=%d key=%d hidden=%d visible=%d controllers=%lu",UIApplication.sharedApplication.applicationState==UIApplicationStateActive,self.window.isKeyWindow,self.window.hidden,self.gamepad.visible,(unsigned long)GCController.controllers.count);
 }

@@ -6,13 +6,11 @@ This page is the reference for the launcher: every row, switch, button and sheet
 how to use it. The task-by-task instructions are in [Use WolkaraForever](USING_WOLKARAFOREVER.md);
 this page is the list you check when you want to know what one control is for.
 
-The pictures are drawn by the project's own launcher fixture on the matrix iPad Pro 13-inch (M5),
-so they show the shipped layout and text. The fixture is a synthetic installation: it has no game
-and no account, which is why the pictures show a demo version, no add-ons, and "this device
-(unrecognised)" where your own iPad would name its model. Two surfaces have no picture here
-because they only exist while a game is running — the
-[in-game toolbar and touch settings](#in-game-toolbar-and-touch-settings) — and they are described
-in words instead.
+The pictures are drawn by the project's own fixtures on the matrix iPad Pro 13-inch (M5), so they
+show the shipped layout and text. The fixtures are synthetic installations: they have no game or
+account, which is why the launcher pictures show a demo version, no add-ons, and "this device
+(unrecognised)" where your own iPad would name its model. The in-game controls image is likewise a
+fixture view of WolkaraForever's own toolbar and settings panel, never a game capture.
 
 A control that changes also changes its picture and this page; the build-and-test side of that is
 in the contributor documentation, not here.
@@ -330,9 +328,10 @@ when the controller contact ends.
 
 ## In-game toolbar and touch settings
 
-These controls are drawn over the game while it runs, so they cannot appear in the launcher pictures
-above. [Use WolkaraForever](USING_WOLKARAFOREVER.md) covers how to use them; the list here is what
-each one is.
+These controls are drawn over the game while it runs. [Use WolkaraForever](USING_WOLKARAFOREVER.md)
+covers how to use them; the list here is what each one is.
+
+![The on-screen controller settings](screenshots/ui-touch-settings.jpg)
 
 | Option | What it does |
 | --- | --- |

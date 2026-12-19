@@ -53,5 +53,7 @@ Before merge, preserve the required two-parent import on this intentional integr
 AGENTS.md reserves merge commits for intentional integration branches, and OPERATIONS.md
 requires never squashing or rebasing the vendor merge, so there is no linear-history
 conflict. Maintainer code-owner review follows CODEOWNERS; do not change policy or claim
-skipped native CI as proof. Reconcile #174–176 by provenance; iPad mini request #177 remains
-outside this integration. No publication until explicit sign-off.
+skipped native CI as proof. Open issue dispositions for v1.0.26: #174 fixed (`6614efd`);
+#175/#176 integrated (`1e370a0`, `cda9793`); #180 integrated (`6d11b06`); #177, #178 and
+#179 closed without code change by maintainer decision. Maintainer sign-off for the v1.0.26
+release was given on 2026-12-19.
