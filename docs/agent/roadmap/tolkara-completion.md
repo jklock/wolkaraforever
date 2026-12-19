@@ -49,7 +49,9 @@ Live-provider requests, real Steam transfers, signed builds, physical QA, manual
 merge and publication are separate gates. No IPA is part of this task. Physical claims require
 the installed build and the relevant Device Hub interaction after both simulator lanes pass.
 
-Before merge, the maintainer must resolve the conflict between linear history and the required
-two-parent import, plus an eligible author/code-owner review arrangement. Do not squash, rebase,
-force-push, change policy or claim skipped native CI as proof. Reconcile #174–176 by provenance;
-iPad mini request #177 remains outside this integration. No publication until explicit sign-off.
+Before merge, preserve the required two-parent import on this intentional integration branch:
+AGENTS.md reserves merge commits for intentional integration branches, and OPERATIONS.md
+requires never squashing or rebasing the vendor merge, so there is no linear-history
+conflict. Maintainer code-owner review follows CODEOWNERS; do not change policy or claim
+skipped native CI as proof. Reconcile #174–176 by provenance; iPad mini request #177 remains
+outside this integration. No publication until explicit sign-off.
