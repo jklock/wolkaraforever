@@ -3512,22 +3512,28 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
     UITableViewCell *logRow = [page tableView:page.tableView
                        cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
     assert([logRow.accessibilityIdentifier isEqual:@"wow.addons.diagnostics.log"]);
-    [self.controller dismissViewControllerAnimated:NO completion:nil];
-    Pump(0.7);
+    [self dismissPresented];
     // ... and About, which pushes its page onto the launcher's own stack.
     TapBarItem(gear);
-    Pump(0.7);
-    settings = [self settledPresentedController];
-    assert([settings isKindOfClass:UIAlertController.class]);
+    settings = WaitForSheetTitled(self.controller, @"Settings", 20.0);
+    assert(settings != nil);
     UIAlertAction *about = nil;
     for (UIAlertAction *action in settings.actions) if ([action.title isEqual:@"About and open-source licenses"]) about = action;
     assert(about != nil);
-    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    // UIKit invokes an alert action's handler after the sheet has finished
+    // dismissing. Calling the handler while dismissal is still in flight can
+    // delay or drop the navigation push on a freshly erased simulator.
+    [self dismissPresented];
     RunAction(about);
-    Pump(0.8);
-    assert([self.controller.navigationController.topViewController.title isEqual:@"About"]);
+    assert(PumpUntil(^{
+        UINavigationController *stack = self.controller.navigationController;
+        return (BOOL)([stack.topViewController.title isEqual:@"About"] &&
+                      stack.transitionCoordinator == nil);
+    }, 10.0));
     [self.controller.navigationController popToRootViewControllerAnimated:NO];
-    assert(self.controller.navigationController.topViewController == self.controller);
+    assert(PumpUntil(^{
+        return (BOOL)(self.controller.navigationController.topViewController == self.controller);
+    }, 10.0));
 
     // --- and no control on the page is dead: every one has a target and an action
     for (NSString *identifier in @[@"wow.edition", @"wow.preferences", @"wow.language",
