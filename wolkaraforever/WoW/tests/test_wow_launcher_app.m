@@ -172,6 +172,15 @@ static void RemoveAnimations(CALayer *layer) {
     [layer removeAllAnimations];
     for (CALayer *child in layer.sublayers) RemoveAnimations(child);
 }
+// Button-configuration changes animate a title crossfade on the button's own layers. Remove
+// those transitions so a snapshot taken with the clock held at zero draws the settled title.
+// Leave the search bar alone: its system-owned layers are not a configuration transition, and
+// removing them changed the drawn search bar on the clean iPad lane (measured 2026-12-20).
+static void RemoveButtonAnimations(UIView *view) {
+    if ([view isKindOfClass:UISearchBar.class]) return;
+    if ([view isKindOfClass:UIButton.class]) RemoveAnimations(view.layer);
+    for (UIView *child in view.subviews) RemoveButtonAnimations(child);
+}
 static NSString *ButtonTitle(UIButton *button) {
     return button.configuration.title ?: [button titleForState:UIControlStateNormal] ?: button.titleLabel.text;
 }
@@ -1925,18 +1934,6 @@ static void TestIPadM5RenderProfile(void) {
     NSLog(@"STAY_SIGNED_IN: offered with experimental login, confirmed, no start and no browser without Face ID, removed when off");
 }
 - (void)capture:(NSString *)name {
-    // UIKit can still be committing a button-configuration colour/title change made by the
-    // step that put the page in this state; freezing the layer clock before that commits
-    // can draw the affected rows without their labels (seen on the clean iPad UI lane).
-    // Let the transaction finish before the deterministic draw, without changing the page's
-    // asserted state. Guide pages keep their own settle steps: an extra wait here drew the
-    // About page's system Back control as a bare glass capsule rather than its settled title.
-    static BOOL guide;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        guide=[NSProcessInfo.processInfo.arguments containsObject:@"--guide-captures"];
-    });
-    if (!guide) Pump(0.35);
     // Presenting is asynchronous: `presentedViewController` is set before the transition has
     // finished, and a draw taken during it shows the page underneath. That is exactly how the
     // add-on popup's baseline came out as a picture of the home page in one matrix run on
@@ -1983,6 +1980,18 @@ static void TestIPadM5RenderProfile(void) {
     NSMutableArray<NSNumber *> *indicatorsHidden=[NSMutableArray array];
     for (UIView *indicator in indicators) { [indicatorsHidden addObject:@(indicator.hidden)]; indicator.hidden=YES; }
     [self.window layoutIfNeeded];
+    // Button-configuration changes made by the render that runs just above (and by the
+    // state step before this capture) are UIKit crossfades. With the layer clock held at
+    // zero the snapshot draws the old or empty title, which is how the clean iPad lane
+    // lost the Add-On Manager row labels on 2026-12-20. Remove those button transitions
+    // here, after the spinners are stopped, so the picture is the page's settled model
+    // state. The guide capture keeps its existing draw path.
+    static BOOL guide;
+    static dispatch_once_t guideOnce;
+    dispatch_once(&guideOnce, ^{
+        guide=[NSProcessInfo.processInfo.arguments containsObject:@"--guide-captures"];
+    });
+    if (!guide) RemoveButtonAnimations(self.window);
     // Hold the layer tree's clock still for the draw. The launch page spins a ring and steps
     // an elapsed-time counter from Core Animation, and without this the picture is taken at
     // whatever phase the run happened to reach: the matrix measured a 64x66 region differing
