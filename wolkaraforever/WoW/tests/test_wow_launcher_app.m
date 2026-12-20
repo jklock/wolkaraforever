@@ -1925,6 +1925,18 @@ static void TestIPadM5RenderProfile(void) {
     NSLog(@"STAY_SIGNED_IN: offered with experimental login, confirmed, no start and no browser without Face ID, removed when off");
 }
 - (void)capture:(NSString *)name {
+    // UIKit can still be committing a button-configuration colour/title change made by the
+    // step that put the page in this state; freezing the layer clock before that commits
+    // can draw the affected rows without their labels (seen on the clean iPad UI lane).
+    // Let the transaction finish before the deterministic draw, without changing the page's
+    // asserted state. Guide pages keep their own settle steps: an extra wait here drew the
+    // About page's system Back control as a bare glass capsule rather than its settled title.
+    static BOOL guide;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        guide=[NSProcessInfo.processInfo.arguments containsObject:@"--guide-captures"];
+    });
+    if (!guide) Pump(0.35);
     // Presenting is asynchronous: `presentedViewController` is set before the transition has
     // finished, and a draw taken during it shows the page underneath. That is exactly how the
     // add-on popup's baseline came out as a picture of the home page in one matrix run on
