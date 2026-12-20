@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "tolkara pin: $*" >&2; exit 2; }
-marker=$(git log --first-parent --grep='^git-subtree-dir: platform$' -n 1 --format=%H)
+# The vendor import is kept on the intentional integration branch; when that branch is merged,
+# the import is reached through the merge commit's second parent, not its first-parent line.
+marker=$(git log --grep='^git-subtree-dir: platform$' -n 1 --format=%H)
 [ -n "$marker" ] || fail 'missing platform subtree provenance'
 body=$(git show -s --format=%B "$marker")
 pin=$(printf '%s\n' "$body" | sed -n 's/^git-subtree-split: //p')

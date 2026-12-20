@@ -71,4 +71,10 @@ printf 'legacy\n\ngit-subtree-dir: platform\ngit-subtree-split: %s\n' "$pin" |
     git commit-tree "$root_tree" -p "$product" > "$work/legacy"
 git reset -q --hard "$(cat "$work/legacy")"
 [ "$(wolkaraforever/tools/tolkara_pin.sh)" = "$pin" ]
-echo 'TOLKARA PIN PASS: exact tree/parents, moving or missing ref, changed vendor, malformed provenance, legacy squash'
+# An intentional integration merge reaches the two-parent import through its second parent,
+# while the merge's first parent is the prior product line.
+git reset -q --hard "$product"
+merge=$(printf 'merge integration branch\n' | git commit-tree "$root_tree" -p "$product" -p "$import")
+git reset -q --hard "$merge"
+[ "$(wolkaraforever/tools/tolkara_pin.sh)" = "$pin" ]
+echo 'TOLKARA PIN PASS: exact tree/parents, moving or missing ref, changed vendor, malformed provenance, legacy squash, merged integration branch'
