@@ -1,0 +1,92 @@
+# WolkaraForever layer patch 0092 - refresh the local endpoint on certified retries
+#
+# Preserve the original deadline, provider identity checks and terminal errors.
+# After an unavailable attempt, use a short browse to learn a late or moved
+# local endpoint rather than continually retrying the first result.
+#
+# Applies to: authorization/App/LocalAuthorization.m
+# Upstream: candidate.
+#
+diff --git a/authorization/App/LocalAuthorization.m b/authorization/App/LocalAuthorization.m
+--- a/authorization/App/LocalAuthorization.m
++++ b/authorization/App/LocalAuthorization.m
+@@ -124,21 +124,24 @@
+                 fprintf(stderr,"[local-launch] %s\n",path.UTF8String);
+             });
+             __block __weak TKLocalServiceRetry *weakRetry;
+-            // Resolve once per setup, not once per retry: a 30 s Bonjour browse
+-            // must not become the cadence of the bounded TCP retry loop.
+-            __block uint16_t servicePort=0;
++            // Refresh the endpoint after helper-certified unavailability, within
++            // the same retry deadline. Keep the last port only as a fallback.
++            __block uint16_t previousPort=0;
+             // The most recent attempt's cause, so a refusal names the step that
+             // failed rather than only the report text.
+             __block NSString *blockedState=nil;
+             self.serviceRetry=[[TKLocalServiceRetry alloc] initWithTimeout:mode==3?120:60 interval:2 attempt:^(TKLocalServiceReply reply) {
+                 TKLocalAuthorization *self=weakSelf;
+                 if(!self) {reply(TKLocalServiceFailed,@"Local authorization owner unavailable.");return;}
++                BOOL (^isCurrent)(void)=^BOOL {
++                    return weakRetry && self.serviceRetry==weakRetry && self.serviceGeneration==generation;
++                };
+                 void (^probeComplete)(uint16_t,NSString *)=^(uint16_t port,NSString *result) {
+-                    if(!weakRetry || self.serviceRetry!=weakRetry || self.serviceGeneration!=generation)return;
++                    if(!isCurrent())return;
+                     if(self.manager.connection.status!=NEVPNStatusConnected) {
+                         reply(TKLocalServiceFailed,@"Local route disconnected before service setup.");return;
+                     }
+-                    servicePort=port;
++                    previousPort=port;
+                     NSString *device=[NSUserDefaults.standardUserDefaults stringForKey:@"TKEnrolledDeviceIdentifier"]?:@"";
+                     NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@TK_AUTH_PROTOCOL_VERSION,
+                         @"operation":mode==3?@"prepareAuthorization":mode==2?@"verifyTunnel":mode==1?@"verifyPairing":@"probeService",@"deviceIdentifier":device,
+@@ -167,13 +170,7 @@
+                     }];
+                     if(!sent)reply(TKLocalServiceFailed,[result stringByAppendingString:@" Provider status unavailable."]);
+                 };
+-                if(servicePort) {
+-                    [TKLocalServiceProbe probeService:YES address:TK_AUTH_PEER port:servicePort completion:^(NSString *result,BOOL answered) {
+-                        (void)answered;probeComplete(servicePort,result);
+-                    }];
+-                } else {
+-                    [TKLocalAuthorization findServicePort:probeComplete];
+-                }
++                [TKLocalAuthorization findServicePortAfter:previousPort isCurrent:isCurrent completion:probeComplete];
+             }];
+             weakRetry=self.serviceRetry;
+             [self.serviceRetry startWithWaiting:^{
+@@ -199,23 +196,18 @@
+ + (void)probeLocalRouteService:(void (^)(NSString *))completion {
+     [self findServicePort:^(uint16_t port,NSString *report) { (void)port;completion(report); }];
+ }
+-// The developer service usually answers on 49152 through the route; that is
+-// tried first, so a device where it does never needs Local Network access.
+-// Otherwise the port this device advertises over Bonjour is tried
+-// (ServicePort.h). Completes on the main queue with the port to use and the
+-// probes' report; 49152 when nothing better was found.
+ + (void)findServicePort:(void (^)(uint16_t port,NSString *report))completion {
+-    [TKLocalServiceProbe probeService:YES address:TK_AUTH_PEER port:TK_AUTH_SERVICE_PORT completion:^(NSString *first,BOOL answered) {
+-        if(answered) {completion(TK_AUTH_SERVICE_PORT,first);return;}
+-        // Long enough for the one-time Local Network question to be answered.
+-        [TKServicePort discoverWithTimeout:30 completion:^(uint16_t port,NSString *note) {
+-            if(!port || port==TK_AUTH_SERVICE_PORT) {completion(TK_AUTH_SERVICE_PORT,[first stringByAppendingFormat:@" %@",note]);return;}
+-            [TKLocalServiceProbe probeService:YES address:TK_AUTH_PEER port:port completion:^(NSString *second,BOOL found) {
+-                (void)found;
+-                completion(port,[NSString stringWithFormat:@"%@ %@ %@",first,note,second]);
+-            }];
+-        }];
+-    }];
++    [self findServicePortAfter:0 isCurrent:^BOOL{return YES;} completion:completion];
++}
++// Preserve the fast path unless discovery must refresh an unavailable endpoint.
+++ (void)findServicePortAfter:(uint16_t)previousPort isCurrent:(BOOL (^)(void))isCurrent
++                  completion:(void (^)(uint16_t port,NSString *report))completion {
++    TKResolveLocalServicePort(TK_AUTH_SERVICE_PORT,previousPort,isCurrent,
++                              ^(uint16_t port, void (^reply)(NSString *,BOOL)) {
++        [TKLocalServiceProbe probeService:YES address:TK_AUTH_PEER port:port completion:reply];
++    },^(NSTimeInterval timeout, void (^reply)(uint16_t,NSString *)) {
++        [TKServicePort discoverWithTimeout:timeout completion:reply];
++    },completion);
+ }
+ + (void)probeDirectAccess:(void (^)(NSString *))completion {
+     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{

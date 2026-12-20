@@ -1,29 +1,23 @@
 #!/bin/bash
-# The Add-on Hub's live run, in the simulator, against the real things.
-#
-# It builds a small app out of the production page (plus the Swift archive half, so backup and
-# restore are the shipped ones), fabricates the installation a player's own folder is - every
-# directory the client and the launcher use, with the game's code replaced by a placeholder file -
-# and then drives the hub the way a person does: a real CurseForge search, Discover, a real API
-# install, a real downloaded archive through the in-app browser, a real Files import, a folder
-# found on disk, Link project, Update, Update All, a cancel, a relaunch, and the launcher's own
-# backup and restore of the installation.
-#
-# The page is opened on that fabricated installation's own Interface/AddOns, which is the path the
-# launcher's manageAddons route resolves for it.
-#
-# The whole screen is recorded while it runs. A web view draws in another process, so no in-process
-# capture can show its page; a recording of the device can, and it is also the honest record of
-# what the run did.
-#
-# The API key is read from WK_LIVE_API_KEY and handed to the app in its environment. It is never
-# written to the repository, the container or the log, and the run asserts the last of those.
-#
-#   WK_LIVE_API_KEY='$2a$10$...' wolkaraforever/tools/test_addon_hub_live.sh
-#   SIMULATOR=ipad WK_LIVE_API_KEY=... wolkaraforever/tools/test_addon_hub_live.sh
-#
-# Without a key the API steps report NOT RUN and every other step still runs.
+# Add-on Hub production UI + archive/restore end-to-end on one named simulator.
+# Default: modeled provider API and downloadable fixture files served on loopback,
+# including a rendered project page and real WebKit download. No provider key.
+# Optional: --live-provider, with WK_LIVE_API_KEY in the invoking environment
+# forwarded to the app for the real provider smoke test. Any NOT RUN fails the smoke.
 set -euo pipefail
+mode=fixture
+case ${1:-} in
+    '') ;;
+    --live-provider)
+        [ $# = 1 ] && [ -n "${WK_LIVE_API_KEY:-}" ] || {
+            echo 'Add-on Hub live provider requires WK_LIVE_API_KEY and no other arguments' >&2; exit 2;
+        }
+        mode=live ;;
+    --probe-transport)
+        [ $# = 1 ] || { echo 'Use --probe-transport alone' >&2; exit 2; }
+        mode=transport ;;
+    *) echo "usage: $0 [--live-provider|--probe-transport]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../.."
 . wolkaraforever/tools/env.sh
 . wolkaraforever/tools/simulators.sh
@@ -47,12 +41,32 @@ simctl() {
     wait "$child"
 }
 
+if [ "${ADDON_HUB_BUILD_ONLY:-0}" != 1 ]; then
+    simulator_use "${SIMULATOR:-ipad}"
+    simulator_ui_lock test_addon_hub_live
+    # Existing per-simulator lock plus this suite's children. Keep the helper's lock
+    # held while cleaning up so another suite cannot race the old recording.
+    cleanup() {
+        if [ -n "${server_pid:-}" ]; then
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+        fi
+        if [ -n "${record_pid:-}" ]; then
+            kill -INT "$record_pid" 2>/dev/null || true
+            wait "$record_pid" 2>/dev/null || true
+        fi
+        rm -rf "$SIM_UI_LOCK"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # A cold simulator can take minutes to start; use the other UI suites' boot budget.
+    FIXTURE_STEP_LIMIT=900 fixture_step "boot of $SIM_NAME" xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
+fi
+
 # An unchanged prepared tree is reused (prepare.sh), so a second suite does not rebuild it.
 WOLKARA_PREPARE_REUSE=1 wolkaraforever/tools/prepare.sh
 cd build/platform
-simulator_use "${SIMULATOR:-ipad}"
-simctl bootstatus "$SIM_ID" -b > /dev/null
-
 APP=build/addon-hub-live/AddonHubLive.app
 APP_ABS=$PWD/$APP
 OBJ=build/addon-hub-live/obj
@@ -122,6 +136,7 @@ cat > "$APP/Info.plist" <<'PLIST'
 <key>MinimumOSVersion</key><string>17.0</string>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 </dict></plist>
@@ -139,23 +154,102 @@ mkdir -p "$staging"
 printf '## Title: Live Imported\n## Version: 3.0\n## Author: Nobody\n## Interface: 16001\n' > "$staging/LiveImported.toc"
 printf -- '-- lua\n' > "$staging/Core.lua"
 ( cd build/addon-hub-live/staging && zip -qr "$APP_ABS/LiveAddon.zip" LiveImported )
-codesign --force --sign - "$APP" > /dev/null
-fixture_refuse_if_running org.tolkara.tests.addon-hub-live || exit 1
-simctl uninstall "$SIM_ID" org.tolkara.tests.addon-hub-live > /dev/null 2>&1 || true
-simctl install "$SIM_ID" "$APP"
-# The page pulls in the launcher's voice source, which asks for the microphone at launch, and a
-# WolkaraForever build left by an earlier session can have its own permission alert on the spring
-# board. Both are cleared so the recording shows the page and not a system alert.
-for bundle in org.tolkara.tests.addon-hub-live local.wolkaraforever.johnklock local.tolkara.app; do
-    simctl privacy "$SIM_ID" grant microphone "$bundle" > /dev/null 2>&1 || true
-    simctl terminate "$SIM_ID" "$bundle" > /dev/null 2>&1 || true
+# Distinct archives allow the install, update and browser tests to check exact identity.
+for addon in APIInstalled HandMade BrowserInstalled CancelQueued; do
+    mkdir -p "$OUT/staging/$addon"
+    printf '## Title: %s\n## Version: 2.0\n## Interface: 16001\n' "$addon" > "$OUT/staging/$addon/$addon.toc"
+    printf '%s\n' '-- fixture archive' > "$OUT/staging/$addon/Core.lua"
+    ( cd "$OUT/staging" && zip -qr "$OUT/$addon.zip" "$addon" )
 done
+codesign --force --sign - "$APP" > /dev/null
+if [ "${ADDON_HUB_BUILD_ONLY:-0}" = 1 ]; then
+    echo "Add-on Hub fixture build: PASS (no simulator touched)"
+    exit 0
+fi
+bundle=org.tolkara.tests.addon-hub-live
+fixture_refuse_if_running "$bundle" || exit 1
+simctl uninstall "$SIM_ID" "$bundle" > /dev/null 2>&1 || true
+simctl install "$SIM_ID" "$APP"
+echo "add-on hub $mode: $(simulator_name "$SIM_ID")"
 
-echo "add-on hub live: $(simulator_name "$SIM_ID")"
-if [ -n "${WK_LIVE_API_KEY:-}" ]; then
-    echo "add-on hub live: running with the stored API key"
-else
-    echo "add-on hub live: no WK_LIVE_API_KEY - the API steps will report NOT RUN"
+if [ "$mode" = transport ]; then
+    console="$OUT/console.log"
+    WK_LIVE_API_KEY= SIMCTL_CHILD_WK_LIVE_API_KEY= FIXTURE_STEP_LIMIT=85 \
+        fixture_launch "$console" "$bundle" --probe-addon-transport
+    cat "$console"
+    grep -qx 'ADDON HUB TRANSPORT PASS' "$console"
+    exit
+fi
+
+# Only this test's files are served and only the loopback interface is bound. The OS
+# assigns a port so an unrelated process is neither reused nor evicted.
+if [ "$mode" = fixture ]; then
+    port_file="$OUT/loopback.port"
+    python3 - "$OUT" "$port_file" <<'PY_SERVER' &
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import sys
+import time
+from urllib.parse import urlsplit
+
+root, port_file = map(Path, sys.argv[1:])
+assets = {
+    "/assets/api.zip": "APIInstalled.zip",
+    "/assets/handmade.zip": "HandMade.zip",
+    "/assets/cancel.zip": "CancelQueued.zip",
+    "/project/download/1404": "BrowserInstalled.zip",
+}
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        route = urlsplit(self.path).path
+        if route == "/project":
+            payload = (b"<!doctype html><title>Fixture Add-on Project</title>"
+                       b"<main><h1>Fixture Add-on Project</h1>"
+                       b"<a id='download' href='/project/download/1404'>Download</a></main>")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+        elif route in assets:
+            # Leave an update in flight long enough for the cancel action. Its commit
+            # is allowed to complete; the following queued update must not start.
+            if route == "/assets/handmade.zip":
+                time.sleep(0.75)
+            payload = (root / assets[route]).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", "attachment; filename=" + assets[route])
+        else:
+            self.send_error(404)
+            return
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as http:
+    port_file.write_text(str(http.server_port) + "\n")
+    http.serve_forever()
+PY_SERVER
+    server_pid=$!
+    for _ in $(seq 1 50); do
+        [ -s "$port_file" ] && break
+        kill -0 "$server_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    [ -s "$port_file" ] || { echo 'Add-on Hub fixture server did not start' >&2; exit 1; }
+    read -r port < "$port_file"
+    console="$OUT/console.log"
+    # A key already in the invoking environment cannot affect deterministic mode.
+    WK_LIVE_API_KEY= SIMCTL_CHILD_WK_LIVE_API_KEY= FIXTURE_STEP_LIMIT=330 \
+        fixture_launch "$console" "$bundle" --fixture-addons "$port"
+    cat "$console"
+    grep -Eq '^ADDON HUB FIXTURE PASS: [1-9][0-9]* passed, 0 failed, 0 not run' "$console" &&
+        ! grep -Eq '^FIXTURE (FAIL|NOT RUN)' "$console" || {
+        echo 'Add-on Hub fixture: missing a complete passing verdict' >&2; exit 1;
+    }
+    exit 0
 fi
 
 # The whole screen, recorded. `recordVideo` finishes on SIGINT and writes the file then.
@@ -172,7 +266,7 @@ started=$(date +%s)
 # rather than the console relay, which drops the end of a run (fixtures.sh). It runs in the
 # background so the loop below can answer the app while it runs; the console file is written
 # when the app exits.
-WK_LIVE_API_KEY="${WK_LIVE_API_KEY:-}" FIXTURE_STEP_LIMIT=330 \
+SIMCTL_CHILD_WK_LIVE_API_KEY="$WK_LIVE_API_KEY" FIXTURE_STEP_LIMIT=330 \
     fixture_launch "$console" org.tolkara.tests.addon-hub-live --live-addons > /dev/null 2>&1 &
 launch_pid=$!
 documents="$(simctl get_app_container "$SIM_ID" org.tolkara.tests.addon-hub-live data)/Documents"
@@ -188,8 +282,10 @@ done
 wait "$launch_pid" || true
 kill -INT "$record_pid" 2>/dev/null || true
 wait "$record_pid" 2>/dev/null || true
+unset record_pid
 cat "$console"
-if ! grep -q "ADDON HUB LIVE PASS" "$console"; then
+if ! grep -Eq '^ADDON HUB LIVE PASS: [1-9][0-9]* passed, 0 failed, 0 not run( |$)' "$console" ||
+   grep -Eq '^LIVE (FAIL|NOT RUN)( |$)' "$console"; then
     echo "add-on hub live: FAILED" >&2
     grep -E "^LIVE " "$console" || true
     exit 1

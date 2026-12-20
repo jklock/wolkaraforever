@@ -949,7 +949,11 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
 - (BOOL)linkRecord:(TKAddonRecord *)record provider:(NSDictionary *)provider
         provenance:(NSString *)provenance error:(NSError **)error {
     NSDictionary *clean = CleanProvider(provider);
-    if (!TKAddonProviderIsCurseForge(clean))
+    // Link Project identifies the source, not the archive already on disk. Only a
+    // download/import may claim its file identity; a link must not manufacture it.
+    id projectID = clean[TKAddonProviderProjectID];
+    if (![clean[TKAddonProviderKind] isEqual:@"curseforge"] ||
+        ![projectID isKindOfClass:NSNumber.class] || [projectID longLongValue] <= 0)
         return Fail(error, @"That is not a CurseForge project this app can update from.");
     NSString *route = TKAddonProvenanceIsValid(provenance) ? provenance : nil;
     if (!route) return Fail(error, @"That add-on's acquisition route is not one this app records.");

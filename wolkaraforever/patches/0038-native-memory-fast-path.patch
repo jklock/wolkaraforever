@@ -8,11 +8,12 @@
 #
 # Applies to: runtime/NativeGuest.m
 # Upstream: candidate.
-
 diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
+index 4166d9f9d30ef5404bcfd26e67f7d0365bbd1e56..d47272146e6825ee2b0d1bba786832fd789fed39 100644
 --- a/runtime/NativeGuest.m
 +++ b/runtime/NativeGuest.m
-@@ -510,5 +510,12 @@ static void *write_view(void *destination, size_t size) {
+@@ -601,6 +601,13 @@ static void *write_view(void *destination, size_t size) {
+     return destination;
  }
  static void *guest_memcpy(void *destination, const void *source, size_t size) {
 +    // Outside the guest arena, native libc owns both mappings. This is the
@@ -25,7 +26,8 @@ diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
      if (inside_exec(destination,size)) {
          if (!final_image_write(destination,source,size)) abort();
          return destination;
-@@ -523,5 +530,7 @@ static void *guest_memcpy(void *destination, const void *source, size_t size) {
+@@ -614,6 +621,8 @@ static void *guest_memcpy(void *destination, const void *source, size_t size) {
+     return destination;
  }
  static void *guest_memmove(void *destination, const void *source, size_t size) {
 +    if (!gsv_enabled() && !inside(destination,size)) return memmove(destination,source,size);
@@ -33,9 +35,19 @@ diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
      if (inside_exec(destination,size)) {
          if (!final_image_write(destination,source,size)) abort();
          return destination;
-@@ -538,5 +547,7 @@ static void *guest_memmove(void *destination, const void *source, size_t size) {
+@@ -628,12 +637,15 @@ static void *guest_memmove(void *destination, const void *source, size_t size) {
+     if (alias != destination) { sys_dcache_flush(alias,size); sys_icache_invalidate(destination,size); }
+     return destination;
  }
++static bool trace_memory_operations(void);
  static void *guest_memset(void *destination, int value, size_t size) {
+-    if (size>=64u<<20) {
+-        // Rare, and slow on fresh memory: name who asks (docs/MULTIPROCESS.md).
++    if (size>=64u<<20 && trace_memory_operations()) {
++        // Opt-in memory tracing can name unusually large fills.
+         char where[256]; describe_caller(__builtin_return_address(0),where,sizeof where);
+         LOG("[native] memset(%p,%d,%zu MiB) from %s\n",destination,value,size>>20,where);
+     }
 +    if (!gsv_enabled() && !inside(destination,size)) return memset(destination,value,size);
 +    if (signed_image.active && !inside_exec(destination,size)) return memset(destination,value,size);
      if (inside_exec(destination,size)) {

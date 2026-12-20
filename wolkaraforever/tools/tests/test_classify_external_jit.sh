@@ -13,6 +13,11 @@ classify '[native] guest entry blocked' '' startup-refused
 classify '[debugger] something is still attached' '' debugger-attached
 classify '[native] arena is not executable' '' arena-unavailable
 classify '[native] all 1 initializers returned; entering original main' '1 native-return success' native-return-success
+classify '' '1 native-return stopped' native-return-stopped
+classify '' '1 native-return guest-exit code=-9' native-return-guest-exit-nonzero
+classify '' '1 native-return guest-exit code=invalid' interrupted-during-startup
+classify '' $'1 launch-begin source=saved\n2 native-return guest-exit code=17\n3 launch-begin source=saved\n4 native-return stopped' native-return-stopped
+classify '' $'1 launch-begin source=saved\n2 native-return success\n3 launch-begin source=saved' interrupted-during-startup
 classify '[native] all 1 initializers returned; entering original main' '1 memory-warning' interrupted-after-memory-warning
 classify '[native] all 1 initializers returned; entering original main\nFrame readback failed: Error' '' metal-failure-after-original-main
 classify '[native] all 1 initializers returned; entering original main' '' interrupted-after-original-main

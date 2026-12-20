@@ -50,20 +50,28 @@ index da4f8ad..47e3e59 100644
  - (void)touchSpecialKey:(unsigned short)code characters:(NSString *)characters {
      [self postTextKey:code characters:characters unmodified:characters modifiers:0];
  }
-@@ -905,11 +948,14 @@ static void logLayer(CALayer *layer,unsigned depth) {
- - (BOOL)isActive { return _active; }
- - (void)ak_becameActive:(NSNotification *)notification {
-     (void)notification;
--    if(!_active) { _active=YES; AKLog(@"application became active"); [self ak_notify:@"NSApplicationDidBecomeActiveNotification" sel:@selector(applicationDidBecomeActive:)]; }
-+    if(!_active) { _active=YES; AKLog(@"application became active"); [self ak_notify:@"NSApplicationDidBecomeActiveNotification" sel:@selector(applicationDidBecomeActive:)]; [self ak_occlusionChanged]; }
+@@ -1425,18 +1425,23 @@
+     if(!_active) {
+         // As AppKit: "will" before "did" (Path of Exile 2 keeps its own active flag from the first).
+         [self ak_notify:@"NSApplicationWillBecomeActiveNotification" sel:@selector(applicationWillBecomeActive:)];
+         _active=YES; AKLog(@"application became active");
+         [self ak_notify:@"NSApplicationDidBecomeActiveNotification" sel:@selector(applicationDidBecomeActive:)];
++        [self ak_occlusionChanged];
+     }
  }
  - (void)ak_resignedActive:(NSNotification *)notification {
      (void)notification;
--    if(_active) { _active=NO; [self ak_notify:@"NSApplicationDidResignActiveNotification" sel:@selector(applicationDidResignActive:)]; }
-+    if(_active) { _active=NO; [self ak_notify:@"NSApplicationDidResignActiveNotification" sel:@selector(applicationDidResignActive:)]; [self ak_occlusionChanged]; }
+     if(_active) {
+         [self ak_notify:@"NSApplicationWillResignActiveNotification" sel:@selector(applicationWillResignActive:)];
+         _active=NO; [self ak_notify:@"NSApplicationDidResignActiveNotification" sel:@selector(applicationDidResignActive:)];
+-    }
++        [self ak_occlusionChanged];
++    }
 +}
 +- (void)ak_occlusionChanged {
 +    for (NSWindow *window in _windows) [window ak_notify:@"NSWindowDidChangeOcclusionStateNotification" selector:@selector(windowDidChangeOcclusionState:)];
  }
  - (void)activateIgnoringOtherApps:(BOOL)f { (void)f; if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) [self ak_becameActive:nil]; }
  - (void)ak_notify:(NSString *)name sel:(SEL)sel {
+     NSNotification *n = [NSNotification notificationWithName:name object:self];
+     if ([_delegate respondsToSelector:sel]) ((void (*)(id, SEL, id))[_delegate methodForSelector:sel])(_delegate, sel, n);

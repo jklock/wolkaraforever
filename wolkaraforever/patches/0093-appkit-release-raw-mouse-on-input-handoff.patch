@@ -1,0 +1,324 @@
+# Release raw mouse buttons when the input loses ownership.
+# Aggregate independent raw and synthetic button claims into guest transitions.
+diff --git a/translation/AppKit/AppKit.m b/translation/AppKit/AppKit.m
+index 2b505e6..2abfbb9 100644
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -377,6 +377,7 @@ static BOOL AKMobileInterface(void) {
+     AKTouchControls *_touchControls; BOOL _controllerTouchpadActive;
+     BOOL _rawPointer, _rawCursorActive;
+     BOOL _rawLeft, _rawRight;
++    BOOL _syntheticLeft, _syntheticRight;
+     CGFloat _rawSpeed;
+     BOOL _motionGiven, _cameraDragging;
+     CGPoint _motion, _cameraTotal;
+@@ -467,6 +468,10 @@ static BOOL AKMobileInterface(void) {
+         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lockChanged:) name:UIPointerLockStateDidChangeNotification object:nil];
+         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(controllerTouchpadActivity:)
+             name:@"AKControllerTouchpadActivity" object:nil];
++        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rawMouseWindowDidResignKey:)
++            name:UIWindowDidResignKeyNotification object:nil];
++        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rawMouseApplicationWillResignActive:)
++            name:UIApplicationWillResignActiveNotification object:nil];
+         for(GCMouse *mouse in GCMouse.mice)[self installMouse:mouse];
+         [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
+         // The product overlay owns the toolbar and its user preference on both devices.
+@@ -846,11 +851,11 @@ static NSEventModifierFlags AKFlagsWithoutKey(NSEventModifierFlags flags, UIKeyb
+ // drag first, as a pinch does - its button comes up and the rest of that gesture posts nothing - so the
+ // aim never moves or clicks with the drag's button still down (left + right is the game's run).
+ - (void)touchPointerAt:(CGPoint)p click:(BOOL)click {
+-    if (_pressedLeft || _pressedRight) {
++    if (_syntheticLeft || _syntheticRight) {
+         if ([self directGestureActive]) [self beginDirectMulti];
+         else {
+-            if (_pressedLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
+-            if (_pressedRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
++            if (_syntheticLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
++            if (_syntheticRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
+         }
+     }
+     if (!CGPointEqualToPoint(p, _last) || !click) [self postMouse:NSEventTypeMouseMoved at:p button:0];
+@@ -866,6 +871,7 @@ static NSEventModifierFlags AKFlagsWithoutKey(NSEventModifierFlags flags, UIKeyb
+ // or its fingers, never lifted by the system, would swallow the first tap on return. On background, iOS may never
+ // report their lifts after a screen lock: forget the gesture but ignore those fingers if they send events later.
+ - (void)touchReleaseWorldGestureForBackground:(BOOL)background {
++    if (background) [self cancelRawMouseButtons];
+     BOOL down = _directTouch && _directTouch.phase != UITouchPhaseEnded && _directTouch.phase != UITouchPhaseCancelled;
+     if (down && !background) [self beginDirectMulti];
+     else {
+@@ -877,8 +883,8 @@ static NSEventModifierFlags AKFlagsWithoutKey(NSEventModifierFlags flags, UIKeyb
+         [self cancelDirectHold];
+         _directPending = NO; _directHeld = NO; _directMulti = NO; _directTouch = nil; _worldTapRecorded = NO;
+     }
+-    if (_pressedLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
+-    if (_pressedRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
++    if (_syntheticLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
++    if (_syntheticRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
+     if (_pressedMiddle) [self postMouse:NSEventTypeOtherMouseUp at:_last button:2];
+ }
+ // The pinch (two fingers zoom the camera) never takes a finger that is on a TouchPlay button: a spell
+@@ -949,6 +955,7 @@ static NSEventModifierFlags AKFlagsWithoutKey(NSEventModifierFlags flags, UIKeyb
+         return;
+     }
+     _controllerTouchpadActive = [notification.userInfo[@"active"] boolValue];
++    if (_controllerTouchpadActive) [self cancelRawMouseButtons];
+     // The relay is a real input like any other: a contact is "held" while it lasts, and a
+     // contact that arrives while the session is dimmed wakes it and is consumed, exactly like
+     // a finger on the screen. Nothing here changes which stream reaches the game - that is the
+@@ -1010,20 +1017,49 @@ static NSEventModifierFlags AKFlagsWithoutKey(NSEventModifierFlags flags, UIKeyb
+     event.deltaX=dx;event.deltaY=-dy;event.timestamp=NSProcessInfo.processInfo.systemUptime;
+     [NSApp postEvent:event atStart:NO];
+ }
++// A physical release may arrive while this view no longer accepts mouse input,
++// or not arrive at all. End only raw-owned presses as the input source loses
++// ownership, so the next eligible down cannot be mistaken for a duplicate.
++- (void)cancelRawMouseButtons {
++    BOOL left = _rawLeft, right = _rawRight;
++    _rawLeft = _rawRight = NO;
++    if (left && !_syntheticLeft) [self postGuestMouse:NSEventTypeLeftMouseUp at:_last button:0 clicks:1];
++    if (right && !_syntheticRight) [self postGuestMouse:NSEventTypeRightMouseUp at:_last button:1 clicks:1];
++}
++- (void)rawMouseWindowDidResignKey:(NSNotification *)notification {
++    if (notification.object == self.window) [self cancelRawMouseButtons];
++}
++- (void)rawMouseApplicationWillResignActive:(NSNotification *)notification {
++    (void)notification;
++    [self cancelRawMouseButtons];
++}
+ - (void)rawButton:(NSInteger)button pressed:(BOOL)pressed {
+     if(!self.window.isKeyWindow || _controllerTouchpadActive)return;
+     if ([self ak_consumeBatterySaverInput:@"mouse"]) return;
+     BOOL *held = button ? &_rawRight : &_rawLeft;
+     if (*held == pressed || (pressed && !([self usesRelativeMouse] || [self rawPointerActive]))) return;
+     *held = pressed;
++    if (button ? _syntheticRight : _syntheticLeft) return;
+     NSEventType type=button?(pressed?NSEventTypeRightMouseDown:NSEventTypeRightMouseUp):(pressed?NSEventTypeLeftMouseDown:NSEventTypeLeftMouseUp);
+-    [self postMouse:type at:_last button:button];
++    [self postGuestMouse:type at:_last button:button clicks:1];
+ }
+
+ - (void)postMouse:(NSEventType)t at:(CGPoint)p button:(NSInteger)b {
+     [self postMouse:t at:p button:b clicks:1];
+ }
+ - (void)postMouse:(NSEventType)t at:(CGPoint)p button:(NSInteger)b clicks:(NSInteger)clicks {
++    // UIKit/overlay input and captured GCMouse can independently hold the same
++    // guest button. The guest sees one down and an up only after both let go.
++    if (t == NSEventTypeLeftMouseDown || t == NSEventTypeLeftMouseUp) {
++        _syntheticLeft = t == NSEventTypeLeftMouseDown;
++        if (_rawLeft) return;
++    } else if (t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp) {
++        _syntheticRight = t == NSEventTypeRightMouseDown;
++        if (_rawRight) return;
++    }
++    [self postGuestMouse:t at:p button:b clicks:clicks];
++}
++- (void)postGuestMouse:(NSEventType)t at:(CGPoint)p button:(NSInteger)b clicks:(NSInteger)clicks {
+     if(t==NSEventTypeLeftMouseDown)_pressedLeft=YES;
+     if(t==NSEventTypeLeftMouseUp)_pressedLeft=NO;
+     if(t==NSEventTypeRightMouseDown)_pressedRight=YES;
+@@ -1184,8 +1220,8 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+     [self cancelDirectHold];
+     _directPending = NO; _directHeld = NO; _directMulti = YES;
+     _worldTapRecorded = NO;
+-    if (_pressedLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
+-    if (_pressedRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
++    if (_syntheticLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
++    if (_syntheticRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
+ }
+ - (void)postScrollNotch:(CGFloat)direction {
+     NSEvent *event = [NSEvent new];
+@@ -1275,7 +1311,7 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+         [NSRunLoop.mainRunLoop addTimer:_directHold forMode:NSRunLoopCommonModes];
+         return;
+     }
+-    if(r?_pressedRight:_pressedLeft)return; _last = [t.anyObject locationInView:self];
++    if(r?_syntheticRight:_syntheticLeft)return; _last = [t.anyObject locationInView:self];
+     [self reconcileModifiers:AKMods(ev.modifierFlags)];
+     // A finger's pointer arrives where it landed before the button goes down.
+     // A game's hover state follows mouse-moved events (World of Warcraft's
+@@ -1307,10 +1343,10 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+             [self postMouse:turn ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_directStart button:turn ? 1 : 0];
+         }
+         if (CGPointEqualToPoint(point, _last)) return;
+-        [self postMouse:_pressedRight ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged at:point button:_pressedRight];
++        [self postMouse:_syntheticRight ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged at:point button:_syntheticRight];
+         return;
+     }
+-    BOOL r = _pressedRight;
++    BOOL r = _syntheticRight;
+     CGPoint point=[t.anyObject locationInView:self];if(CGPointEqualToPoint(point,_last))return;
+     [self postMouse:r ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged at:point button:r];
+ }
+@@ -1354,8 +1390,8 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+             } else if (_directHeld) {
+                 // A hold already clicked; lifting the finger adds nothing.
+                 _directHeld = NO;
+-            } else if (_pressedRight || _pressedLeft) {
+-                [self postMouse:_pressedRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:point button:_pressedRight];
++            } else if (_syntheticRight || _syntheticLeft) {
++                [self postMouse:_syntheticRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:point button:_syntheticRight];
+             }
+             _directTouch = nil;
+         }
+@@ -1363,8 +1399,8 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+         [self finishDirectGestureIfIdle:t event:ev];
+         return;
+     }
+-    if(!_pressedRight && !_pressedLeft)return;
+-    [self postMouse:_pressedRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:[self usesRelativeMouse]?_last:[t.anyObject locationInView:self] button:_pressedRight];
++    if(!_syntheticRight && !_syntheticLeft)return;
++    [self postMouse:_syntheticRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:[self usesRelativeMouse]?_last:[t.anyObject locationInView:self] button:_syntheticRight];
+ }
+ - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
+     if ([self rawPointerOwns:t]) return;
+@@ -1387,8 +1423,8 @@ static BOOL AKIsFinger(NSSet<UITouch *> *t) { return t.anyObject.type == UITouch
+         // A cancelled gesture clicks nothing; whatever it held is let go.
+         [self cancelDirectHold];
+         _directPending = NO; _directHeld = NO;
+-        if (_pressedLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
+-        if (_pressedRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
++        if (_syntheticLeft) [self postMouse:NSEventTypeLeftMouseUp at:_last button:0];
++        if (_syntheticRight) [self postMouse:NSEventTypeRightMouseUp at:_last button:1];
+         if ([t containsObject:_directTouch]) _directTouch = nil;
+         [self finishDirectGestureIfIdle:t event:ev];
+         return;
+diff --git a/tests/test_appkit_views.m b/tests/test_appkit_views.m
+index dcfc9c6..76835dd 100644
+--- a/tests/test_appkit_views.m
++++ b/tests/test_appkit_views.m
+@@ -5,6 +5,7 @@
+ #import "TouchControls.h"
+ #import "Drawing.h"
+ #include <assert.h>
++#import <objc/runtime.h>
+ extern void AKGuestProcessDidExit(size_t slot);
+ extern void AKSetWindowProcess(NSWindow *window,size_t slot);
+
+@@ -68,6 +69,9 @@ extern void AKSetWindowProcess(NSWindow *window,size_t slot);
+ - (void)postKeys:(NSSet *)presses down:(BOOL)down;
+ - (void)postRelativeMouseX:(CGFloat)dx y:(CGFloat)dy;
+ - (void)rawMouseMovedX:(CGFloat)dx y:(CGFloat)dy;
++- (void)rawButton:(NSInteger)button pressed:(BOOL)pressed;
++- (void)controllerTouchpadActivity:(NSNotification *)notification;
++- (void)touchReleaseWorldGestureForBackground:(BOOL)background;
+ - (BOOL)wantsPointerLock;
+ - (void)anchorChanged:(NSNotification *)notification;
+ - (void)touchMoveBy:(CGPoint)delta;
+@@ -117,6 +121,108 @@ static NSEvent *next_input(void) {
+     return event;
+ }
+
++// Drive the real adapter handlers without a connected mouse, active scene or
++// physical input. Fixture capture is independent of the free raw-pointer mode.
++@interface FixtureMouseWindow : UIWindow
++@property BOOL fixtureKey;
++@end
++@implementation FixtureMouseWindow
++- (BOOL)isKeyWindow { return _fixtureKey; }
++@end
++static char fixtureMouseWindowKey;
++static UIWindow *fixture_mouse_window(id host, SEL command) {
++    (void)command;
++    return objc_getAssociatedObject(host, &fixtureMouseWindowKey);
++}
++static BOOL fixture_mouse_captured(id host, SEL command) {
++    (void)host; (void)command;
++    return AKMouseIsCaptured();
++}
++static void assert_no_guest_input(void) {
++    assert(![NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast
++                                    inMode:NSDefaultRunLoopMode dequeue:NO]);
++}
++static void raw_mouse_button_tests(void) {
++    Class adapter = NSClassFromString(@"AKHostView");
++    Class fixture = objc_allocateClassPair(adapter, "FixtureRawMouseHost", 0);
++    SEL windowSel = @selector(window), relativeSel = sel_registerName("usesRelativeMouse");
++    assert(fixture);
++    BOOL installedWindow = class_addMethod(fixture, windowSel, (IMP)fixture_mouse_window,
++                                           method_getTypeEncoding(class_getInstanceMethod(adapter, windowSel)));
++    BOOL installedCapture = class_addMethod(fixture, relativeSel, (IMP)fixture_mouse_captured,
++                                            method_getTypeEncoding(class_getInstanceMethod(adapter, relativeSel)));
++    assert(installedWindow && installedCapture);
++    objc_registerClassPair(fixture);
++    id host = [fixture new];
++    FixtureMouseWindow *window = [[FixtureMouseWindow alloc] initWithFrame:CGRectMake(0,0,200,100)];
++    objc_setAssociatedObject(host, &fixtureMouseWindowKey, window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    window.fixtureKey = YES;
++    AKMouseSetCaptured(true);
++    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
++
++    [host rawButton:0 pressed:YES]; assert(next_input().type == NSEventTypeLeftMouseDown);
++    [host rawButton:0 pressed:YES]; assert_no_guest_input(); // a genuine duplicate is still suppressed
++    [center postNotificationName:UIWindowDidResignKeyNotification object:[UIWindow new]];
++    assert_no_guest_input(); // another window losing key does not release ours
++    window.fixtureKey = NO;
++    [center postNotificationName:UIWindowDidResignKeyNotification object:window];
++    assert(next_input().type == NSEventTypeLeftMouseUp);
++    [host rawButton:0 pressed:NO]; assert_no_guest_input(); // release arrived while non-key
++    window.fixtureKey = YES;
++    [host rawButton:0 pressed:YES]; assert(next_input().type == NSEventTypeLeftMouseDown);
++    [host touchReleaseWorldGestureForBackground:YES];
++    assert(next_input().type == NSEventTypeLeftMouseUp);
++    [host rawButton:0 pressed:YES]; assert(next_input().type == NSEventTypeLeftMouseDown); // old up was never delivered
++    [host rawButton:0 pressed:NO]; assert(next_input().type == NSEventTypeLeftMouseUp);
++
++    [host rawButton:1 pressed:YES]; assert(next_input().type == NSEventTypeRightMouseDown);
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@YES}]];
++    assert(next_input().type == NSEventTypeRightMouseUp);
++    [host rawButton:1 pressed:NO];
++    [host rawButton:1 pressed:YES];
++    assert_no_guest_input(); // neither edge from the sidelined raw source reaches the guest
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@NO}]];
++    [host rawButton:1 pressed:YES]; assert(next_input().type == NSEventTypeRightMouseDown);
++    [host rawButton:1 pressed:NO]; assert(next_input().type == NSEventTypeRightMouseUp);
++
++    [host touchButton:0 pressed:YES]; assert(next_input().type == NSEventTypeLeftMouseDown);
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@YES}]];
++    assert_no_guest_input(); // the raw cleanup must not release another source's button
++    [host touchButton:0 pressed:NO]; assert(next_input().type == NSEventTypeLeftMouseUp);
++    assert_no_guest_input();
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@NO}]];
++
++    // Raw first: a separate touch claims the same left button. Activation
++    // drops raw ownership, not the touch; only the touch release reaches the guest.
++    [host rawButton:0 pressed:YES]; assert(next_input().type == NSEventTypeLeftMouseDown);
++    [host touchButton:0 pressed:YES]; assert_no_guest_input();
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@YES}]];
++    assert_no_guest_input();
++    [host touchButton:0 pressed:NO]; assert(next_input().type == NSEventTypeLeftMouseUp);
++    [host controllerTouchpadActivity:[NSNotification notificationWithName:@"AKControllerTouchpadActivity"
++        object:nil userInfo:@{@"active":@NO}]];
++
++    // Touch first: when it lets go, the physical right button is still down.
++    [host touchButton:1 pressed:YES]; assert(next_input().type == NSEventTypeRightMouseDown);
++    [host rawButton:1 pressed:YES]; assert_no_guest_input();
++    [host touchButton:1 pressed:NO]; assert_no_guest_input();
++    [host rawButton:1 pressed:NO]; assert(next_input().type == NSEventTypeRightMouseUp);
++
++    // A delivered raw up also leaves the independent touch's claim intact.
++    [host touchButton:1 pressed:YES]; assert(next_input().type == NSEventTypeRightMouseDown);
++    [host rawButton:1 pressed:YES]; assert_no_guest_input();
++    [host rawButton:1 pressed:NO]; assert_no_guest_input();
++    [host touchButton:1 pressed:NO]; assert(next_input().type == NSEventTypeRightMouseUp);
++    assert_no_guest_input();
++    AKMouseSetCaptured(false);
++    puts("RAW_MOUSE_BUTTON_LIFETIME_PASS: duplicate, unrelated window, focus loss, missing release, controller handoff, re-press, raw and synthetic overlap");
++}
++
+ int main(void) { @autoreleasepool {
+     // A transparent desktop popup must not acquire an opaque black UIKit
+     // backing. Exercise both properties against the actual host surfaces.
+@@ -482,6 +588,8 @@ int main(void) { @autoreleasepool {
+     assert(((UIView *)mobileHost).multipleTouchEnabled && !pinch.enabled);
+     [defaults removeObjectForKey:@"WolkaraForeverInterfaceModeV1"];
+
++    raw_mouse_button_tests();
++
+     // Windows are numbered once each; with none on screen, none is found.
+     assert(window.windowNumber > 0 && other.windowNumber != window.windowNumber && panel.windowNumber != other.windowNumber);
+     assert([NSWindow windowNumbersWithOptions:0].count == 0 && [NSWindow windowNumberAtPoint:CGPointMake(1, 1) belowWindowWithWindowNumber:0] == 0);

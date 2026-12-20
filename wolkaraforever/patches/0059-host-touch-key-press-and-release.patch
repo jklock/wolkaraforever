@@ -13,20 +13,40 @@
 #
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
-@@ -483,6 +483,16 @@
- }
+@@ -739,31 +739,17 @@
  - (void)touchSpecialKey:(unsigned short)code characters:(NSString *)characters {
      [self postTextKey:code characters:characters unmodified:characters modifiers:0];
-+}
+ }
+-// The on-screen Shift: the left Shift key's press and release, and the
+-// modifier on every mouse and key event while it is held.
+-- (void)touchShift:(BOOL)pressed {
+-    NSEventModifierFlags now = AKModifiersAfterKey(_mods, 0xE1, pressed);
+-    if (now == _mods) return;
+-    _mods = now;
+-    NSEvent *event = [NSEvent new];
+-    event.type = NSEventTypeFlagsChanged; event.window = self.nsWindow; event.keyCode = 56; event.modifierFlags = _mods;
+-    event.timestamp = NSProcessInfo.processInfo.systemUptime;
+-    [NSApp postEvent:event atStart:NO];
+-}
+-// A held key from the movement stick, with the hardware keyboard's modifiers.
 +// One key, pressed or released, for a control that holds it as long as the finger does - the
 +// touch gamepad's jump, whose Space must stay down while swimming up.
-+- (void)touchKey:(unsigned short)code characters:(NSString *)characters pressed:(BOOL)pressed {
-+    NSEvent *event = [NSEvent new];
-+    event.type = pressed ? NSEventTypeKeyDown : NSEventTypeKeyUp;
+ - (void)touchKey:(unsigned short)code characters:(NSString *)characters pressed:(BOOL)pressed {
+     NSEvent *event = [NSEvent new];
+     event.type = pressed ? NSEventTypeKeyDown : NSEventTypeKeyUp;
+-    event.window = self.nsWindow; event.keyCode = code; event.modifierFlags = _mods;
+-    event.characters = event.charactersIgnoringModifiers = characters;
 +    event.window = self.nsWindow; event.keyCode = code; event.modifierFlags = 0;
 +    event.characters = characters; event.charactersIgnoringModifiers = characters;
-+    event.timestamp = NSProcessInfo.processInfo.systemUptime;
-+    [NSApp postEvent:event atStart:NO];
+     event.timestamp = NSProcessInfo.processInfo.systemUptime;
+     [NSApp postEvent:event atStart:NO];
  }
- - (BOOL)usesRelativeMouse { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
+-- (BOOL)wantsPointerLock { return (AKMouseIsCaptured() || _rawPointer) && GCMouse.mice.count>0; }
+-// The free pointer follows the mouse's raw motion: only while iPadOS holds
+-// its own pointer still, or both would move the game's.
+-- (BOOL)rawPointerActive { return _rawPointer && GCMouse.mice.count>0 && self.window.windowScene.pointerLockState.locked; }
+-- (BOOL)usesRelativeMouse { return GCMouse.mice.count>0 && (AKMouseIsCaptured() || [self rawPointerActive]); }
++- (BOOL)usesRelativeMouse { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
  - (void)captureChanged:(NSNotification *)notification {
+     (void)notification;
+     if(!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{[self captureChanged:nil];});return; }

@@ -138,7 +138,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
 @property NSInteger level;
 @property(weak) NSWindow *parentWindow;
 @property NSSize contentMinSize, contentMaxSize, contentAspectRatio, contentResizeIncrements;
-@property(strong) id backgroundColor;
+@property(nonatomic, strong) id backgroundColor;
+@property(nonatomic, getter=isOpaque) BOOL opaque;
 @property(readonly, getter=isMiniaturized) BOOL miniaturized;
 - (void)setContentSize:(NSSize)size;
 - (void)invalidateCursorRectsForView:(NSView *)view;
@@ -167,6 +168,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
 + (NSRect)contentRectForFrameRect:(NSRect)rect styleMask:(NSUInteger)style;
 - (void)makeKeyAndOrderFront:(id)sender;
 - (void)orderFront:(id)sender;
+- (void)orderWindow:(NSInteger)mode relativeTo:(NSInteger)number;
 - (void)makeKeyWindow;
 - (void)setIsVisible:(BOOL)visible;
 - (void)orderOut:(id)sender;
@@ -207,11 +209,41 @@ typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
 extern NSApplication *NSApp;
 extern int NSApplicationMain(int argc, const char *argv[]);
 
+@class NSViewController;
 @interface NSWindowController : NSResponder
 - (instancetype)initWithWindow:(NSWindow *)window;
 @property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, strong) NSViewController *contentViewController;
+@property (strong) id storyboard;
+@property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
+- (void)loadWindow;
+- (void)windowWillLoad;
+- (void)windowDidLoad;
 - (void)showWindow:(id)sender;
 - (void)close;
+@end
+
+// Views backed by a UIKit view (Controls.m) follow their place in the window.
+@interface NSView (AKGeometry)
+- (void)ak_geometryChanged;
+- (NSPoint)ak_originInWindow;
+- (BOOL)ak_effectivelyHidden;
+- (BOOL)ak_inWindow;
+@property (nonatomic) CGFloat alphaValue;
+@property (nonatomic, readonly, getter=isFlipped) BOOL flipped;
+@end
+@interface NSWindow (AKHost)
+// The UIKit view the window's content is shown in; nil until the window is first shown.
+- (UIView *)ak_hostView;
+- (void)center;
+@end
+
+// Storyboards.m: a window's content view controller and its window controller.
+@interface NSWindow (AKContentViewController)
+@property (nonatomic, strong) NSViewController *contentViewController;
+@property (nonatomic, assign) NSWindowController *windowController;
+// The window came on screen: its content view controller's view appears.
+- (void)ak_windowShown;
 @end
 
 // Shim-internal: the modifier state after a modifier key goes down or up, and

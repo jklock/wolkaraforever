@@ -31,7 +31,7 @@ fixture_compile xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-si
     -Wall -Wextra -Werror -Wno-deprecated-declarations \
     -Ilauncher/Input -Ilauncher/Voice -Ilauncher/Controller -Ilauncher/App -Ilauncher/WoW -Itests \
     launcher/Input/*.m launcher/Voice/VoiceSettings.m launcher/WoW/BatterySaverPolicy.m \
-    launcher/Controller/ControllerInspector.m launcher/App/WolkaraForeverLog.m \
+    launcher/Controller/ControllerInspector.m launcher/Controller/ControllerWindow.m launcher/App/WolkaraForeverLog.m \
     tests/test_controller_input_app.m \
     -framework Foundation -framework UIKit -framework QuartzCore -framework GameController \
     -o "$APP/ControllerInputTests"

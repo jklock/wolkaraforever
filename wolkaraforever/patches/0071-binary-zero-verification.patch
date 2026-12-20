@@ -1,7 +1,9 @@
 # Verify every pre-entry arena byte using binary replies when the peer supports them.
+diff --git a/authorization/Debugger/DebugArenaSession.swift b/authorization/Debugger/DebugArenaSession.swift
+index 192550333c5a0ac064efd0cda9d3c6b96e372bd3..cc6eaa097489b99982c0a3f2f9181e4b732a6624 100644
 --- a/authorization/Debugger/DebugArenaSession.swift
 +++ b/authorization/Debugger/DebugArenaSession.swift
-@@ -10,7 +10,7 @@
+@@ -10,7 +10,7 @@ import Foundation
  // of every arena has been read back as zero, one zero byte per page is written
  // and read back.
  final class DebugArenaSession {
@@ -10,7 +12,7 @@
      enum Reason: Error { case protocolFailure, wrongProcess, wrongChallenge, unsafeRegion, nonzeroMemory, serverFailure, timedOut, cancelled, disconnected }
      struct Failure: Error { let reason: Reason; let detachConfirmed: Bool }
      struct Receipt { let pid: UInt32; let challenge: Data; let regions: [DebugArenaRequest.Region] }
-@@ -31,6 +31,10 @@
+@@ -31,6 +31,10 @@ final class DebugArenaSession {
      private var outstanding = 0, noAck = false, acknowledged = false, retries = 0, badPackets = 0, consolePackets = 0
      private var lastPacket = Data(), commandDeadline: TimeInterval = 0, totalDeadline: TimeInterval = 0, lastTime: TimeInterval = 0
      private var packetSize = 1024, chunk = 480, index = 0
@@ -21,7 +23,7 @@
      private var offset: UInt64 = 0, regionCursor: UInt64 = 0
      private var replies: [Reply] = [], replied = 0
      private var attached = false, pendingFailure: Reason?, failedIn: Phase?
-@@ -83,9 +87,11 @@
+@@ -83,9 +87,11 @@ final class DebugArenaSession {
                      guard !noAck, badPackets < 2 else { throw Reason.protocolFailure }
                      badPackets += 1; events.append(.send(Data([45])))
                  case .packet(let payload):
@@ -35,7 +37,7 @@
                          consolePackets += 1
                          guard consolePackets <= 64, text.utf8.count % 2 == 1 else { throw Reason.protocolFailure }
                          _ = try DebugProtocolWire.unhex(String(text.dropFirst()),count:(text.utf8.count-1)/2)
-@@ -93,7 +99,7 @@
+@@ -93,7 +99,7 @@ final class DebugArenaSession {
                      }
                      guard acknowledged else { throw Reason.protocolFailure }
                      answerable -= 1; outstanding -= 1
@@ -44,7 +46,7 @@
                      catch {
                          let reason = error as? Reason ?? .protocolFailure
                          if attached, phase != .detach, phase != .cleanup {
-@@ -108,9 +114,17 @@
+@@ -108,9 +114,17 @@ final class DebugArenaSession {
              return events
          } catch { return finish(.protocolFailure,detached:false) }
      }
@@ -64,7 +66,7 @@
          switch phase {
          case .supported:
              var seen = false
-@@ -147,6 +161,12 @@
+@@ -147,6 +161,12 @@ final class DebugArenaSession {
              let final = phase == .finalChallenge
              guard try DebugProtocolWire.unhex(text,count:32) == request.challenge else { throw Reason.wrongChallenge }
              if final { return try command("D",phase:.detach,now:now) }
@@ -77,7 +79,7 @@
              index = 0; regionCursor = request.regions[0].address
              return try command("qMemoryRegionInfo:"+String(regionCursor,radix:16),phase:.region,now:now)
          case .region:
-@@ -164,20 +184,7 @@
+@@ -164,20 +184,7 @@ final class DebugArenaSession {
              case .ok: guard text == "OK" else { throw Reason.serverFailure }
              case .zeros(let count): guard try DebugProtocolWire.unhex(text,count:count).allSatisfy({ $0 == 0 }) else { throw Reason.nonzeroMemory }
              }
@@ -99,7 +101,7 @@
          case .detach, .cleanup:
              guard text == "OK" else { throw Reason.serverFailure }
              attached = false
-@@ -187,13 +194,30 @@
+@@ -187,13 +194,30 @@ final class DebugArenaSession {
          default:throw Reason.protocolFailure
          }
      }
@@ -131,6 +133,7 @@
              replies.append(.zeros(count)); offset += UInt64(count)
          }
          return try send(texts,phase:.preflight,now:now)
+diff --git a/tests/test_debug_arena_peer.py b/tests/test_debug_arena_peer.py
 --- a/tests/test_debug_arena_peer.py
 +++ b/tests/test_debug_arena_peer.py
 @@ -16,7 +16,7 @@
@@ -142,7 +145,29 @@
      encoded = b''.join(bytes([125,v^32]) if v in b'$#}*' else bytes([v]) for v in b)
      return b'$'+encoded+b'#'+(f'{sum(encoded)%256:02x}' if checksum else '00').encode()
  
-@@ -68,6 +68,9 @@
+@@ -42,6 +42,7 @@
+         self.p = subprocess.Popen([str(ROOT/'build/probe_debug_arena')],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+         self.now = 0
+         self.step = .001
++        self.deliveries = 0
+         return self
+     def __exit__(self,*args):
+         self.p.stdin.close(); self.p.wait(timeout=3); assert self.p.returncode == 0
+@@ -51,6 +52,7 @@
+         result = json.loads(self.p.stdout.readline()); assert 'error' not in result,result
+         return result
+     def send(self,wire):
++        self.deliveries += 1
+         self.now += self.step
+         return self.call(data=base64.b64encode(wire).decode())
+
+@@ -64,11 +66,14 @@
+         else: terminal.append(event)
+     return commands,terminal,controls
+
+-def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001):
++def exchange(mode='success',packet_size='1000',fragment=False,time_step=.001,measure_deliveries=False):
+     read_next={base:0 for base in REGIONS}; writes=[]; readback=[]; batches=[]
      state={'noack':False,'process_queries':0,'challenge_reads':0,'detach':False}
      def region(address): return next(base for base,size in REGIONS.items() if base<=address<base+size)
      def respond(text):
@@ -152,7 +177,7 @@
          if text == 'qSupported': return 'PacketSize='+packet_size+';qXfer:features:read+'
          if text == 'QStartNoAckMode': return '' if mode == 'unsupported_no_ack' else 'OK'
          if text == 'QSetDetachOnError:1': return '' if mode == 'unsupported_detach_policy' else 'OK'
-@@ -86,24 +89,37 @@
+@@ -87,24 +92,37 @@
              permission = 'rwx' if mode=='unsafe_last' and address==LAST else 'rx'
              response = f'start:{address:x};size:{REGIONS[address]:x};permissions:{permission};'
              return response+'name:2f6170702f62696e617279;' if mode=='file_backed' else response
@@ -193,7 +218,7 @@
              if mode=='short_read': response=response[:-2]
              return response
          if text.startswith('M'):
-@@ -121,7 +137,7 @@
+@@ -123,7 +141,7 @@
          while commands:
              # Acknowledged commands go one at a time; detaching goes alone.
              assert len(commands)==1 or (state['noack'] and 'D' not in commands),(mode,commands)
@@ -202,16 +227,16 @@
              acked=not state['noack']
              responses=[respond(text) for text in commands]
              if commands==['QStartNoAckMode'] and responses==['OK']: state['noack']=True
-@@ -142,7 +158,7 @@
+@@ -144,7 +162,7 @@
              terminal+=finished
          assert len(terminal)==1,(mode,terminal)
          result=terminal[0]
 -        if mode in ('success','no_ack_checksums'):
-+        if mode in ('success','no_ack_checksums','binary'):
++        if mode in ('success','no_ack_checksums','binary','sustained'):
              assert result.get('success') is True and result['pid']==1234 and result['regions']==2
              pages=[base+n*PAGE for base,size in REGIONS.items() for n in range(size//PAGE)]
              assert state['detach'] and writes==pages and readback==pages
-@@ -155,8 +171,16 @@
+@@ -157,8 +175,16 @@
              assert preflight and 8<=max(preflight)<=32,preflight
          else:
              assert 'failure' in result and not result.get('success')
@@ -229,7 +254,19 @@
              if mode in ('write_error','verify_corrupt','final_pid','final_challenge'):
                  assert writes and state['detach'] and result['detached'] is True
              if mode in ('unsupported_no_ack','unsupported_detach_policy','attach_error','ack_without_ack_mode'):
-@@ -169,9 +193,12 @@
+@@ -166,21 +192,30 @@
+             if mode in ('detach_error','detach_trailing'):
+                 assert result['detached'] is False
+             if mode=='detach_trailing': assert result['failure']=='protocolFailure' and state['detach']
+-        if time_step==.25: assert 900 < driver.now < 1800,driver.now
+-        if mode=='total_deadline': assert driver.now>=1800 and result['failure']=='timedOut'
++        if mode=='sustained': assert 900 < driver.now < 1800,driver.now
++        if mode=='total_deadline':
++            assert driver.now-time_step < 1800 <= driver.now,driver.now
++            assert result['failure']=='timedOut' and result['detached'] is False
+         assert driver.call(tick=True)['events']==[]
+-        return result
++        return driver.deliveries if measure_deliveries else result
  
  def main():
      for mode in ['success','wrong_pid','wrong_uid','wrong_arch','duplicate_pid','wrong_challenge','unsafe_last','file_backed',
@@ -237,9 +274,23 @@
 +                 'nonzero_last','short_read','malformed_zero','long_read','write_error','verify_corrupt','final_pid','final_challenge','detach_error','detach_trailing',
                   'attach_error','unsupported_no_ack','unsupported_detach_policy','ack_without_ack_mode']:
          exchange(mode,fragment=mode=='success')
+-    exchange(packet_size='8000'); exchange(packet_size='100')
+-    # Simulated time: sustained valid work beyond the former deadline succeeds,
+-    # but the new absolute bound still terminates progress. No wall-clock wait.
+-    exchange(packet_size='100',time_step=.25)
+-    exchange(mode='total_deadline',packet_size='100',time_step=.5)
 +    for mode in ('binary','binary_short','binary_empty','binary_long','binary_nonzero','binary_escaped','binary_console'):
 +        exchange(mode,fragment=True)
 +    exchange('binary',packet_size='8000')
-     exchange(packet_size='8000'); exchange(packet_size='100')
++    exchange(packet_size='8000')
++    deliveries = exchange(packet_size='100',measure_deliveries=True)
++    # Derive pace from the same successful exchange: batching changes the count
++    # of deliveries, not the elapsed-time limits. Each delivery stays below the
++    # individual command deadline, isolating the absolute deadline under progress.
++    sustained_step, deadline_step = 1350/deliveries, 2000/deliveries
++    assert 0 < sustained_step < deadline_step < 10,(deliveries,deadline_step)
++    exchange(mode='sustained',packet_size='100',time_step=sustained_step)
++    exchange(mode='total_deadline',packet_size='100',time_step=deadline_step)
      assert exchange('no_ack_checksums').get('success') is True
      for mode in ('checksum','nack','deadline','disconnect','cancel','coalesced','response_without_ack'):
+         with Driver() as d:

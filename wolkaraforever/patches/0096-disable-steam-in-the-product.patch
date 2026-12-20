@@ -1,0 +1,191 @@
+# WolkaraForever layer patch 0096 - disable Steam in the product
+# Why: Steam is not in scope. Remove Steam Cloud from the app build and
+# reject Steam downloads, Steam Cloud profiles and Steam profile packaging
+# in product builds while leaving the upstream vendor tests intact.
+# Applies to: project.yml, launcher/App/AppLibrary.m,
+# launcher/Download/GameDownload.m, launcher/App/LibraryViewController.m,
+# tools/build_emulated_guest.sh
+# Upstream source and contributor history remain unchanged.
+--- a/project.yml
++++ b/project.yml
+@@ -59,7 +59,7 @@
+     platform: iOS
+     sources:
+       - path: launcher
+-        excludes: [Info.plist]
++        excludes: [Info.plist, Cloud]
+       - path: runtime
+       # The shader-container rewrap, for the Diagnostics menu's captured-shader check.
+       - path: translation/Metal/LibraryContainer.m
+@@ -86,6 +86,7 @@
+     settings:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: $(TOLKARA_BUNDLE_ID)
++        GCC_PREPROCESSOR_DEFINITIONS: TOLKARA_DISABLE_STEAM=1
+         GENERATE_INFOPLIST_FILE: YES
+         ASSETCATALOG_COMPILER_APPICON_NAME: WolkaraForever
+         INFOPLIST_FILE: launcher/Info.plist
+@@ -116,7 +117,7 @@
+         # tools/install.sh passes its own choice. TolkaraDiagnostics, used by
+         # tools/run.sh, keeps none unless one is passed.
+         NATIVE_GUEST_SHIMS: GENERIC
+-        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) TOLKARA_INTEGRATED_AUTH=1"
++        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) TOLKARA_INTEGRATED_AUTH=1 TOLKARA_DISABLE_STEAM=1"
+         INFOPLIST_FILE: authorization/App/Integrated-Info.plist
+         SWIFT_VERSION: "5.0"
+         HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/authorization $(SRCROOT)/authorization/App"
+--- a/launcher/App/AppLibrary.m
++++ b/launcher/App/AppLibrary.m
+@@ -99,8 +99,10 @@
+            [count doubleValue]==[count integerValue] &&
+            [count integerValue]>=1 && [count integerValue]<=8;
+ }
+-// steamCloud, as tools/check_profile.py checks it: a Steam app ID, the saves'
+-// Steam Cloud folder, their Documents folder and 1 to 64 distinct file names.
++// Steam Cloud is an upstream Tolkara feature; WolkaraForever disables Steam.
++#if !TOLKARA_DISABLE_STEAM
++// As tools/check_profile.py checks it: a Steam app ID, the saves' Steam Cloud
++// folder, their Documents folder and 1 to 64 distinct file names.
+ static BOOL valid_steam_cloud(id cloud) {
+     if (![cloud isKindOfClass:NSDictionary.class]) return NO;
+     NSSet *known=[NSSet setWithArray:@[@"appID",@"remoteDirectory",@"localDirectory",@"fileNames",@"uploadsEnabled",@"required"]];
+@@ -116,6 +118,7 @@
+         if (cloud[key] && (![cloud[key] isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)cloud[key])!=CFBooleanGetTypeID())) return NO;
+     return YES;
+ }
++#endif
+ static NSString *clean_name(id name) {
+     if (![name isKindOfClass:NSString.class]) return nil;
+     NSString *trimmed=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+@@ -153,7 +156,13 @@
+ - (NSArray<NSString *> *)libraries { return self.launchProfile[@"libraries"]?:@[]; }
+ - (NSUInteger)codePool { return [self.launchProfile[@"codePool"] unsignedIntegerValue]; }
+ - (NSUInteger)processes { return MAX([self.launchProfile[@"processes"] unsignedIntegerValue],1u); }
+-- (NSDictionary *)steamCloud { return self.launchProfile[@"steamCloud"]; }
++- (NSDictionary *)steamCloud {
++#if TOLKARA_DISABLE_STEAM
++    return nil;
++#else
++    return self.launchProfile[@"steamCloud"];
++#endif
++}
+ - (NSDate *)added { return [NSDate dateWithTimeIntervalSince1970:[self.record[@"added"] doubleValue]]; }
+ - (NSDate *)lastLaunched {
+     NSNumber *value=self.record[@"lastLaunched"];
+@@ -189,7 +198,12 @@
+             (profile[@"libraries"] && (!profile[@"runtime"] || !valid_libraries(profile[@"libraries"]))) ||
+             (profile[@"codePool"] && (!profile[@"runtime"] || !valid_code_pool(profile[@"codePool"]))) ||
+             (profile[@"processes"] && (!profile[@"runtime"] || !valid_processes(profile[@"processes"]))) ||
++#if TOLKARA_DISABLE_STEAM
++            profile[@"steamCloud"] != nil ||
++            (profile[@"download"] && [profile[@"download"][@"service"] isEqual:@"steam"]) ||
++#else
+             (profile[@"steamCloud"] && !valid_steam_cloud(profile[@"steamCloud"])) ||
++#endif
+             (profile[@"download"] && ![TKGameDownload validConfiguration:profile[@"download"]
+                 workingDirectory:profile[@"workingDirectory"] runtime:profile[@"runtime"]])) continue;
+         [seen addObject:profile[@"id"]];
+--- a/launcher/Download/GameDownload.m
++++ b/launcher/Download/GameDownload.m
+@@ -242,6 +242,9 @@
+     NSString *working = [documents stringByAppendingPathComponent:profile[@"workingDirectory"]];
+     NSString *home = profile[@"runtime"] ? [documents stringByAppendingPathComponent:profile[@"runtime"]] : working;
+     if (![files fileExistsAtPath:[home stringByAppendingPathComponent:profile[@"executable"]]]) return NO;
++#if TOLKARA_DISABLE_STEAM
++    if ([profile[@"download"][@"service"] isEqual:@"steam"]) return NO;
++#endif
+     return ![profile[@"download"][@"service"] isEqual:@"steam"] || [files fileExistsAtPath:[working stringByAppendingPathComponent:@"steam.exe"]];
+ }
+ 
+@@ -262,7 +265,13 @@
+ + (BOOL)validConfiguration:(id)configuration workingDirectory:(NSString *)workingDirectory runtime:(NSString *)runtime {
+     if (![configuration isKindOfClass:NSDictionary.class] || ![workingDirectory isKindOfClass:NSString.class]) return NO;
+     NSDictionary *block = configuration;
+-    if ([block[@"service"] isEqual:@"steam"]) return [self validSteamConfiguration:block workingDirectory:workingDirectory runtime:runtime];
++    if ([block[@"service"] isEqual:@"steam"]) {
++#if TOLKARA_DISABLE_STEAM
++        return NO;
++#else
++        return [self validSteamConfiguration:block workingDirectory:workingDirectory runtime:runtime];
++#endif
++    }
+     if (runtime) return NO;   // an application of its own, not one a runtime starts
+     NSSet *known = [NSSet setWithArray:@[@"service", @"product", @"regions", @"locales", @"tags", @"folder", @"root", @"settings"]];
+     for (id key in block) if (![known containsObject:key]) return NO;
+@@ -359,7 +368,15 @@
+ }
+ 
+ - (BOOL)runWithError:(NSError **)error {
++#if TOLKARA_DISABLE_STEAM
++    if ([_configuration[@"service"] isEqual:@"steam"]) {
++        if (error) *error = download_error(@"Steam downloads are disabled in WolkaraForever.");
++        return NO;
++    }
++    return [self runBlizzard:error];
++#else
+     return [_configuration[@"service"] isEqual:@"steam"] ? [self runSteam:error] : [self runBlizzard:error];
++#endif
+ }
+ 
+ #pragma mark Blizzard
+--- a/launcher/App/LibraryViewController.m
++++ b/launcher/App/LibraryViewController.m
+@@ -395,6 +395,12 @@
+ // application; then the region and language the game is set up for, when
+ // the download asks for them.
+ - (void)offerDownloadOfProfile:(NSDictionary *)profile {
++#if TOLKARA_DISABLE_STEAM
++    if ([profile[@"download"][@"service"] isEqual:@"steam"]) {
++        [self showError:[NSError errorWithDomain:TKGameDownloadErrorDomain code:2 userInfo:@{NSLocalizedDescriptionKey:@"Steam downloads are disabled in WolkaraForever."}] title:@"Cannot Download"];
++        return;
++    }
++#endif
+     BOOL steam=[profile[@"download"][@"service"] isEqual:@"steam"];
+     NSString *risk=[profile[@"setup"] isKindOfClass:NSDictionary.class] && [profile[@"setup"][@"risk"] isKindOfClass:NSDictionary.class]
+         ? profile[@"setup"][@"risk"][@"summary"] : nil;
+@@ -444,6 +450,9 @@
+     [self presentViewController:alert animated:YES completion:nil];
+ }
+ - (void)downloadProfile:(NSDictionary *)profile region:(NSString *)region locale:(NSString *)locale {
++#if TOLKARA_DISABLE_STEAM
++    if ([profile[@"download"][@"service"] isEqual:@"steam"]) return;
++#endif
+     NSString *documents=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+     // Room for the application; a game's own data needs far more and says so
+     // itself. Steam comes with its Windows runtime, as an archive and unpacked.
+--- a/tools/build_emulated_guest.sh
++++ b/tools/build_emulated_guest.sh
+@@ -51,12 +51,25 @@
+ rm -rf "$MODULE/Nibs"
+ python3 "$ROOT/tools/package_guest.py" "$EXE" "$MODULE"
+ 
++# Steam is not part of WolkaraForever: refuse a profile that configures a Steam
++# download or Steam Cloud, even when a developer names it explicitly.
++reject_steam_profile() {
++    python3 - "$1" <<'PY'
++import json, sys
++profile = json.load(open(sys.argv[1]))
++download = profile.get("download")
++if "steamCloud" in profile or (isinstance(download, dict) and download.get("service") == "steam"):
++    raise SystemExit("error: Steam profiles are not part of WolkaraForever: " + sys.argv[1])
++PY
++}
++
+ # The product ships only the released Forever profile. Explicit developer profiles
+ # remain available for tools, but are never embedded in an External JIT package.
+ rm -rf "$OUT/Guest/profile.json" "$OUT/Guest/Profiles"
+ mkdir -p "$OUT/Guest/Profiles"
+ PROFILE="$ROOT/profiles/wow-forever/profile.json"
+ python3 "$ROOT/tools/check_profile.py" "$PROFILE"
++reject_steam_profile "$PROFILE"
+ cp "$PROFILE" "$OUT/Guest/Profiles/wow-forever.json"
+ if [ "${TOLKARA_MODE:-}" != external-jit ]; then
+     if [ -z "${TOLKARA_PROFILE:-}" ] && [ -f "$ROOT/local.env" ]; then
+@@ -67,6 +80,7 @@
+         for i in "${!OWN_PROFILES[@]}"; do
+             case "${OWN_PROFILES[$i]}" in /*) PROFILE="${OWN_PROFILES[$i]}";; *) PROFILE="$ROOT/${OWN_PROFILES[$i]}";; esac
+             python3 "$ROOT/tools/check_profile.py" "$PROFILE"
++            reject_steam_profile "$PROFILE"
+             cp "$PROFILE" "$OUT/Guest/Profiles/0-local-$i.json"
+         done
+     fi

@@ -25,6 +25,7 @@ not repaired by hand and not routed around. `AGENTS.md` carries the same rule; i
 | Documentation, assets and repository gates | `generate_agent_docs.py`, `check_agent_docs.sh`, `check_docs.sh`, `check_localization.py`, `check_origin.sh`, `make_wolkaraforever_icon.py` |
 | Tests | `test_*.sh` beside the tools and `tests/test_*.sh` under them; `test_emulation.sh` runs the sweep |
 | Cleanup | `clear_validation_reports.sh` |
+| Legacy lifecycle-lease recovery | `recover_simulator_lease.sh --inspect <original-guard-log>`; explicitly quarantine with `--quarantine-legacy <original-guard-log>` only for the abandoned legacy run |
 | Shared internals | `env.sh` (reads `local.env`), `xcrun_device_timeout.sh` (a bounded `devicectl` shim) |
 
 Execution mode is decided by `TOLKARA_MODE` (`developer-service`, `local-signing`, or empty, which
@@ -33,6 +34,23 @@ to the route its build carries). `install.sh` and the platform's run script acce
 the mode chooser takes `external-jit` only in the `TolkaraDiagnostics` build, which is what
 `package_ipa.sh` produces, and no post-install enrollment happens for it. [Build and run
 WolkaraForever](../BUILDING.md) is the human guide.
+
+The layer gate and prepare report resolve the committed subtree pin with `tolkara_pin.sh`,
+not the mutable `upstream/main` ref. The resolver verifies vendor-tree identity; modern
+two-parent imports also require matching parent and tree provenance. Fetching a newer upstream
+ref does not change the checked-out vendor pin.
+
+Never run or rerun a manual GitHub Actions workflow or job without a direct user request for
+that run. Local validation, installation, merge and release requests do not imply permission.
+
+For vendor updates, run `update_tolkara.sh --check` to fetch and compare without changing the
+checkout. Import only on a clean, named integration branch in a dedicated worktree with
+`update_tolkara.sh --commit <approved-SHA>`. It requires that exact upstream tip before the merge
+and again before committing. The resulting vendor-only merge has the prior product commit and
+actual upstream commit as its respective parents, and `HEAD:platform` equals the upstream root
+tree. The `git-subtree-dir` and `git-subtree-split` trailers remain CI-compatible;
+`tolkara-upstream-tree` records the exact tree. Run `check_layers.sh` separately, then reconcile
+and test the layer in separate commits. Never squash the vendor merge.
 
 Do not use raw device file operations. Do not uninstall or force-stop a user’s running app without explicit coordination. See [Installation](../INSTALLATION.md) for user-run setup.
 

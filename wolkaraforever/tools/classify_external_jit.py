@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Classify one External-JIT attempt from its host and native logs."""
 import argparse
+import re
 from pathlib import Path
 
 
@@ -12,6 +13,9 @@ def read(path):
 
 
 def classify(native, host):
+    # The durable log appends across launches. Only the last attempt can
+    # classify this launch; an older return cannot mask a current failure.
+    host = re.split(r"^\d+ launch-begin ", host, flags=re.MULTILINE)[-1]
     if not native and not host:
         return "no-evidence"
     if any(marker in native for marker in ("guest entry blocked", "native startup refused")):
@@ -20,6 +24,11 @@ def classify(native, host):
         return "debugger-attached"
     if "arena is not executable" in native:
         return "arena-unavailable"
+    # This host marker records a completed main call even if the runtime's
+    # Boolean result is false for a nonzero guest status.
+    guest_exit = re.search(r"^\d+ native-return guest-exit code=(-?\d+)$", host, re.MULTILINE)
+    if guest_exit:
+        return "native-return-success" if int(guest_exit[1]) == 0 else "native-return-guest-exit-nonzero"
     if "native-return success" in host:
         return "native-return-success"
     if "native-return stopped" in host:

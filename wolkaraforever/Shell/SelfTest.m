@@ -27,6 +27,11 @@
 #import "../Voice/VoiceSettings.h"
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
+#import "LaunchProgressView.h"
+#import "ProcessEnd.h"
+#import "AppLibrary.h"
+#include <math.h>
+#include <unistd.h>
 
 NSString *const AKSelfTestInput = @"input";
 NSString *const AKSelfTestVoice = @"voice";
@@ -45,6 +50,7 @@ NSString *const AKSelfTestProvider = @"addons-provider";
 NSString *const AKSelfTestControls = @"controls";
 NSString *const AKSelfTestLanguage = @"language";
 NSString *const AKSelfTestLatency = @"latency";
+NSString *const AKSelfTestHostPresentation = @"host-presentation";
 
 #pragma mark - Recording what happened
 
@@ -2044,10 +2050,187 @@ static void AKSelfTestRunLatency(AKSelfTestRecorder *recorder) {
     [pointer reset];
 }
 
+#if TARGET_OS_SIMULATOR
+@protocol AKPresentationHost <NSObject>
+@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) UILabel *status;
+@property(nonatomic, strong) TKLaunchProgressView *launchProgress;
+@property(nonatomic, strong) UIButton *diagnosticsButton;
+@property(nonatomic, strong) TKWoWViewController *wowController;
+@property(nonatomic, strong) UINavigationController *navigation;
+- (void)showStatusScreen;
+- (void)showStartStopped;
+- (void)showClosingPage:(NSString *)reason;
+@end
+
+// Keep the shipping presentation and lifecycle methods; refuse the network boundary.
+// A surprising first-appearance update is a test failure, never a live request.
+static NSUInteger AKPresentationUpdateRequests;
+@interface AKPresentationWoWController : TKWoWViewController
+@end
+@implementation AKPresentationWoWController
+- (void)checkForUpdatesAndLaunch:(BOOL)launch { (void)launch; AKPresentationUpdateRequests++; }
+- (void)checkForUpdatesAndLaunch:(BOOL)launch install:(BOOL)install {
+    (void)launch; (void)install; AKPresentationUpdateRequests++;
+}
+@end
+
+static BOOL AKPresentationVisible(UIView *view, UIWindow *window) {
+    if (!view || view.window != window || view.hidden || view.alpha <= 0) return NO;
+    for (UIView *parent = view.superview; parent; parent = parent.superview)
+        if (parent.hidden || parent.alpha <= 0) return NO;
+    CGRect frame = [view convertRect:view.bounds toView:window];
+    return frame.size.width > 0 && frame.size.height > 0 && CGRectContainsRect(window.bounds, frame);
+}
+
+static BOOL AKPresentationLabelsFit(UIView *view, UIWindow *window) {
+    if (view.hidden || view.alpha <= 0) return YES;
+    if ([view isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)view;
+        if (label.text.length) {
+            CGSize needed = [label sizeThatFits:CGSizeMake(label.bounds.size.width, CGFLOAT_MAX)];
+            if (!AKPresentationVisible(label, window) || needed.height > ceil(label.bounds.size.height) + 1 ||
+                needed.width > ceil(label.bounds.size.width) + 1) {
+                WKLog("selftest", @"presentation clipped label bounds=%@ needed=%@ frame=%@",
+                    NSStringFromCGRect(label.bounds), NSStringFromCGSize(needed),
+                    NSStringFromCGRect([label convertRect:label.bounds toView:window]));
+                return NO;
+            }
+        }
+    }
+    for (UIView *child in view.subviews)
+        if (!AKPresentationLabelsFit(child, window)) return NO;
+    return YES;
+}
+
+// Separate main-queue turns prove that the UI remains responsive. Never pump a nested
+// run loop from a main-queue block: it cannot deliver another main-queue callback.
+static void AKSelfTestPresentation(AKSelfTestRecorder *recorder, NSUInteger step) {
+    static WKAppLanguage originalLanguage;
+    static NSString *fixtureDirectory;
+    id<AKPresentationHost> host = nil;
+    UIWindowScene *scene = nil;
+    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
+        if ([candidate isKindOfClass:UIWindowScene.class] &&
+            [candidate.delegate respondsToSelector:@selector(showClosingPage:)]) {
+            scene = (UIWindowScene *)candidate;
+            host = (id<AKPresentationHost>)candidate.delegate;
+            break;
+        }
+    }
+    if (!host || !host.window.rootViewController) {
+        [recorder check:NO _:@"the shipping scene delegate and root window exist"];
+        AKSelfTestLogVerdict(recorder, AKSelfTestHostPresentation);
+        _exit(1);
+    }
+    NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+    BOOL closeButton = [arguments containsObject:@"--presentation-close"];
+    BOOL largeGerman = [arguments containsObject:@"--presentation-german-large"];
+    if (step == 0) {
+        originalLanguage = WKLocalization.shared.language;
+        WKLocalization.shared.language = largeGerman ? WKAppLanguageGerman : WKAppLanguageEnglish;
+        if (largeGerman) host.window.rootViewController.traitOverrides.preferredContentSizeCategory =
+            UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
+        host.status.text = WKLocalized(@"home.status.starting.detail");
+        [host.launchProgress start];
+        [host.window layoutIfNeeded];
+        [recorder check:host.window.keyWindow && !host.window.hidden _:@"startup uses a visible key window"];
+        [recorder check:AKPresentationVisible(host.status, host.window) _:@"startup status is inside the real window"];
+        [recorder check:AKPresentationVisible(host.launchProgress, host.window) _:@"running progress is inside the real window"];
+    } else if (step == 1) {
+        [recorder check:!host.launchProgress.hidden _:@"startup survives another responsive main-queue turn"];
+        [host showStartStopped];
+        [host.window layoutIfNeeded];
+        [recorder check:host.launchProgress.hidden _:@"failed startup stops and hides elapsed progress"];
+        [recorder check:AKPresentationVisible(host.diagnosticsButton, host.window)
+            _:@"failed startup exposes diagnostics in the real window"];
+        // Use an empty temporary library, never the user's application store. Enter startup
+        // before attaching the page, so its first appearance cannot start an update request.
+        fixtureDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        TKAppLibrary *library = [[TKAppLibrary alloc] initWithDocuments:[fixtureDirectory stringByAppendingPathComponent:@"Documents"]
+            storage:[fixtureDirectory stringByAppendingPathComponent:@"Storage"] profiles:@[]];
+        host.wowController = [[AKPresentationWoWController alloc] initWithLibrary:library];
+        host.navigation = [[UINavigationController alloc] initWithRootViewController:host.wowController];
+        [host showStatusScreen];
+        host.window.rootViewController = host.navigation;
+        if (largeGerman) host.wowController.traitOverrides.preferredContentSizeCategory =
+            UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
+        [host.window layoutIfNeeded];
+    } else if (step == 2) {
+        WKLog("selftest", @"public startup geometry window=%@ status=%@ progress=%@",
+            NSStringFromCGRect(host.window.bounds), NSStringFromCGRect([host.status convertRect:host.status.bounds toView:host.window]),
+            NSStringFromCGRect([host.launchProgress convertRect:host.launchProgress.bounds toView:host.window]));
+        [recorder check:host.status == host.wowController.startupStatusLabel &&
+            host.launchProgress == host.wowController.launchProgress
+            _:@"the Shell uses the public launcher's actual status and progress objects"];
+        [recorder check:AKPresentationVisible(host.status, host.window) &&
+            AKPresentationVisible(host.launchProgress, host.window)
+            _:@"public startup status and progress are visible in the scene"];
+        [host showStartStopped];
+        [host.window layoutIfNeeded];
+        WKLog("selftest", @"public failure geometry status=%@ diagnostics=%@",
+            NSStringFromCGRect([host.status convertRect:host.status.bounds toView:host.window]),
+            NSStringFromCGRect([host.diagnosticsButton convertRect:host.diagnosticsButton.bounds toView:host.window]));
+        [recorder check:host.launchProgress.hidden && AKPresentationVisible(host.diagnosticsButton, host.window)
+            _:@"public failed startup stops progress and exposes diagnostics"];
+        [host showClosingPage:WKLocalized(@"shell.session.gameClosed")];
+    } else {
+        UIWindow *closing = nil;
+        for (UIWindow *window in scene.windows)
+            if (window.keyWindow && window.windowLevel > host.window.windowLevel) closing = window;
+        if (largeGerman) closing.rootViewController.traitOverrides.preferredContentSizeCategory =
+            UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;
+        [closing layoutIfNeeded];
+        UIView *root = closing.rootViewController.view;
+        UIButton *button = (id)AKSelfTestFind(root, @"wolkaraforever.closing.close");
+        UILabel *countdown = (id)AKSelfTestFind(root, @"wolkaraforever.closing.countdown");
+        UIImageView *mark = (id)AKSelfTestFind(root, @"wolkaraforever.closing.mark");
+        WKLog("selftest", @"presentation geometry window=%@ Close=%@ mark=%@ image=%d countdown=%@",
+            NSStringFromCGRect(closing.bounds), NSStringFromCGRect([button convertRect:button.bounds toView:closing]),
+            NSStringFromCGRect([mark convertRect:mark.bounds toView:closing]), mark.image != nil,
+            NSStringFromCGRect([countdown convertRect:countdown.bounds toView:closing]));
+        [recorder check:closing != nil && !closing.hidden && closing.windowScene == scene
+            _:@"closing replaces the key window in the actual scene"];
+        [recorder check:AKPresentationVisible(button, closing) && button.bounds.size.height >= 44
+            _:@"Close remains visible with a full touch target"];
+        [recorder check:mark.image != nil && AKPresentationVisible(mark, closing)
+            _:@"the closing page displays its actual bundled mark"];
+        [recorder check:AKPresentationVisible(countdown, closing) && countdown.text.integerValue < 5 &&
+            countdown.text.integerValue > 0 _:@"the visible countdown advances on the main run loop"];
+        [recorder check:AKPresentationLabelsFit(root, closing) _:@"closing text fits without clipping in the actual window"];
+        CGPoint point = [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds)) toView:closing];
+        UIView *hit = [closing hitTest:point withEvent:nil];
+        [recorder check:hit == button || [hit isDescendantOfView:button] _:@"Close receives the window's hit test"];
+        [recorder check:AKPresentationUpdateRequests == 0 _:@"presentation never requested a provider update"];
+        recorder.detail = largeGerman ? @"shipping UIKit scene, German largest text, Close exit" :
+            @"shipping UIKit scene, English default text, countdown exit";
+        WKLocalization.shared.language = originalLanguage;
+        [NSFileManager.defaultManager removeItemAtPath:fixtureDirectory error:NULL];
+        AKSelfTestLogVerdict(recorder, AKSelfTestHostPresentation);
+        if (recorder.passed != recorder.total) _exit(1);
+        [NSNotificationCenter.defaultCenter addObserverForName:WKHostWillEndProcessNotification object:nil
+            queue:nil usingBlock:^(__unused NSNotification *note) {
+                WKLog("selftest", @"HOST PRESENTATION EXIT: shipping cleanup observed");
+            }];
+        if (closeButton) [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        return; // The shipping countdown or Close action owns process termination.
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((step < 2 ? 0.3 : 1.3) * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{ AKSelfTestPresentation(recorder, step + 1); });
+}
+#endif
+
 void AKRunSelfTest(NSString *name) {
     AKSelfTestRecorder *recorder = [AKSelfTestRecorder new];
     recorder.detail = @"";
     WKLog("selftest", @"selftest: %@ starting", name);
+#if TARGET_OS_SIMULATOR
+    if ([name isEqualToString:AKSelfTestHostPresentation]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{ AKSelfTestPresentation(recorder, 0); });
+        return;
+    }
+#endif
     if ([name isEqualToString:AKSelfTestRenderProfile]) {
         // On the main queue: it presents, reads back what was presented and dismisses, all of
         // which is main-queue work, and none of it waits. The attempts cover the automatic

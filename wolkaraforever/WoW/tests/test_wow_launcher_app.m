@@ -172,6 +172,15 @@ static void RemoveAnimations(CALayer *layer) {
     [layer removeAllAnimations];
     for (CALayer *child in layer.sublayers) RemoveAnimations(child);
 }
+// Button-configuration changes animate a title crossfade on the button's own layers. Remove
+// those transitions so a snapshot taken with the clock held at zero draws the settled title.
+// Leave the search bar alone: its system-owned layers are not a configuration transition, and
+// removing them changed the drawn search bar on the clean iPad lane (measured 2026-12-20).
+static void RemoveButtonAnimations(UIView *view) {
+    if ([view isKindOfClass:UISearchBar.class]) return;
+    if ([view isKindOfClass:UIButton.class]) RemoveAnimations(view.layer);
+    for (UIView *child in view.subviews) RemoveButtonAnimations(child);
+}
 static NSString *ButtonTitle(UIButton *button) {
     return button.configuration.title ?: [button titleForState:UIControlStateNormal] ?: button.titleLabel.text;
 }
@@ -1612,6 +1621,20 @@ static void TestIPadM5RenderProfile(void) {
     PumpUntil(^{ return (BOOL)(self.controller.presentedViewController == nil); }, 20.0);
     assert(self.controller.presentedViewController==nil);
     assert(atomic_load(&requests)==requestsBeforePopup);
+    // UIKit normally delivers the first appearance right after the window is made
+    // visible. On a clean simulator launch it can arrive after this point (and on
+    // 2026-12-17 the iPad clean run had not delivered it yet). Deliver that one
+    // legitimate first appearance here, wait for its single check, then reset the
+    // snapshot before asserting that later appearances do not fetch again.
+    if (![[self.controller valueForKey:@"_checkedThisLaunch"] boolValue]) {
+        [self.controller viewDidAppear:NO];
+        BOOL settled = PumpUntil(^{
+            return (BOOL)([[self.controller valueForKey:@"_checkedThisLaunch"] boolValue] &&
+                          ![[self.controller valueForKey:@"_busy"] boolValue]);
+        }, 20.0);
+        assert(settled);
+        requestsBeforePopup=atomic_load(&requests);
+    }
     // And appearing again cannot either. This is the rule itself, called directly
     // so that it does not depend on how UIKit treats a sheet: the check runs once.
     [self.controller viewDidAppear:NO];
@@ -1652,6 +1675,9 @@ static void TestIPadM5RenderProfile(void) {
 }
 - (void)startThenBackground {
     assert([self primary].enabled);
+    // A completed check may only be reused in the same foreground interval.
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     atomic_store(&slow,true); [self tap];
     assert(UIApplication.sharedApplication.idleTimerDisabled);
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
@@ -1752,6 +1778,10 @@ static void TestIPadM5RenderProfile(void) {
     if (![[self detail] isEqual:@"Downloading new data · 40 GB / 70 GB · 4.0 MB/s · ~2h 5m left"])
         fprintf(stderr, "WOW_DOWNLOADING_DETAIL_MISMATCH: %s\n", [[self detail] UTF8String]);
     assert([[self detail] isEqual:@"Downloading new data · 40 GB / 70 GB · 4.0 MB/s · ~2h 5m left"]);
+    // The iOS 26 system scroll-edge effect can still be settling after the detail line's layout
+    // change; freezing the layer clock during that fade differed by 204 pixels (13/255) on
+    // 2026-12-18. Let the system effect finish before the snapshot.
+    Pump(1.0);
     [self capture:@"wow-downloading.png"];
     // Let the held update finish, and the state goes with it.
     atomic_store(&holdUpdate,false);
@@ -1831,20 +1861,30 @@ static void TestIPadM5RenderProfile(void) {
     sheet=[self openLoginSheet];
     UIAlertAction *stay=[self action:@"Stay signed in" in:sheet];
     assert(stay && ![self action:@"Stop staying signed in" in:sheet]);
-    [self runAndDismiss:stay];
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    [self.controller render];
+    UISwitch *toggle=(UISwitch *)Find(self.controller.view, @"wow.staySignedIn.switch");
+    assert(toggle && toggle.enabled && !toggle.on);
+    toggle.on=YES;
+    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+    assert(!toggle.on);
     UIAlertController *confirm=WaitForSheetTitled(self.controller, @"Stay signed in?", 20.0);
     assert(confirm && CancelActions(confirm)==1);
-    assert([confirm.message containsString:@"same way as any app that keeps you logged in"]);
+    assert([confirm.message containsString:@"Battle.net may ask you to sign in again"]);
     assert([confirm.message containsString:@"Face ID"]);
     assert(![defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]);
     [self runAndDismiss:[self action:@"Stay signed in" in:confirm]];
     assert(PumpUntil(^{ return [defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]; }, 20.0));
+    assert(toggle.on);
     // A session kept from an earlier sign-in, then Play, and the person cancels Face ID. The
     // simulator's own Face ID waits for a match nobody gives, so the answer is the fixture's.
     Method evaluate=class_getInstanceMethod(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:));
+    __block BOOL asked=NO;
     IMP original=method_setImplementation(evaluate, imp_implementationWithBlock(
         ^(__unused LAContext *context, __unused LAPolicy policy, __unused NSString *reason, void (^reply)(BOOL, NSError *)) {
         assert(reason.length);
+        asked=YES;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             reply(NO, [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
         });
@@ -1852,9 +1892,24 @@ static void TestIPadM5RenderProfile(void) {
     ((TKFixtureApp *)fixture.apps[0]).profile=@"wow-forever";
     [defaults setBool:YES forKey:@"WoWBrowserLoginSessionKept"];
     NSUInteger launches=self.launches;
-    assert([self primary].enabled);
+    [self.controller refresh];
+    assert(PumpUntil(^{ return [self primary].enabled; }, 20.0));
+    unsigned beforePlay=atomic_load(&requests);
     [self tap];
-    Pump(3.0);
+    // Waited for, not paused for: Face ID was asked, and its cancel has come back and been acted
+    // on, which is when the launcher takes its own taps again. A fixed 3 s pause was enough on a
+    // Mac, but on a loaded hosted runner the answer came later, the login row's tap below was
+    // ignored while the sign-in was still in progress, and the sheet never came (2026-12-08;
+    // reproduced by answering 4 s late). The game would have started by then if it was going to.
+    // A freshly erased simulator's LocalAuthentication daemon can take tens of seconds to answer
+    // the first LAContext allocation (measured 42 s on the iPad Pro 13-inch (M5) simulator on
+    // 2026-12-17), before evaluatePolicy is reached. Keep that cold-start readiness wait separate
+    // from the 20 s response wait so it cannot consume the response budget.
+    NSDate *askedAt=[NSDate date];
+    assert(PumpUntil(^{ return (BOOL)asked; }, 90.0));
+    NSLog(@"STAY_SIGNED_IN_ASKED_AFTER: %.1f s", -[askedAt timeIntervalSinceNow]);
+    assert(PumpUntil(^{ return [[self.controller valueForKey:@"browserLoginAllowed"] boolValue]; }, 20.0));
+    assert(atomic_load(&requests)==beforePlay);
     assert(self.launches==launches);
     assert(self.controller.presentedViewController==nil);
     for (UIViewController *child in self.controller.childViewControllers)
@@ -1925,6 +1980,18 @@ static void TestIPadM5RenderProfile(void) {
     NSMutableArray<NSNumber *> *indicatorsHidden=[NSMutableArray array];
     for (UIView *indicator in indicators) { [indicatorsHidden addObject:@(indicator.hidden)]; indicator.hidden=YES; }
     [self.window layoutIfNeeded];
+    // Button-configuration changes made by the render that runs just above (and by the
+    // state step before this capture) are UIKit crossfades. With the layer clock held at
+    // zero the snapshot draws the old or empty title, which is how the clean iPad lane
+    // lost the Add-On Manager row labels on 2026-12-20. Remove those button transitions
+    // here, after the spinners are stopped, so the picture is the page's settled model
+    // state. The guide capture keeps its existing draw path.
+    static BOOL guide;
+    static dispatch_once_t guideOnce;
+    dispatch_once(&guideOnce, ^{
+        guide=[NSProcessInfo.processInfo.arguments containsObject:@"--guide-captures"];
+    });
+    if (!guide) RemoveButtonAnimations(self.window);
     // Hold the layer tree's clock still for the draw. The launch page spins a ring and steps
     // an elapsed-time counter from Core Animation, and without this the picture is taken at
     // whatever phase the run happened to reach: the matrix measured a 64x66 region differing
@@ -2171,7 +2238,7 @@ static void TestIPadM5RenderProfile(void) {
         // experimental browser-login setting belongs here because it is a Forever
         // launch choice, not a general launcher preference.
         @"wow.box.edition": @[@"wow.heading.edition", @"wow.edition", @"wow.preferences",
-                              @"wow.language", @"wow.browserLogin"],
+                              @"wow.language", @"wow.browserLogin", @"wow.staySignedIn"],
         // The Add-On Manager card. The recommendation row is not drawn here any more; the
         // page's own Browse tab reaches it. What is left is what a person uses day to day,
         // plus the two whole-folder rows.
@@ -3480,22 +3547,28 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
     UITableViewCell *logRow = [page tableView:page.tableView
                        cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
     assert([logRow.accessibilityIdentifier isEqual:@"wow.addons.diagnostics.log"]);
-    [self.controller dismissViewControllerAnimated:NO completion:nil];
-    Pump(0.7);
+    [self dismissPresented];
     // ... and About, which pushes its page onto the launcher's own stack.
     TapBarItem(gear);
-    Pump(0.7);
-    settings = [self settledPresentedController];
-    assert([settings isKindOfClass:UIAlertController.class]);
+    settings = WaitForSheetTitled(self.controller, @"Settings", 20.0);
+    assert(settings != nil);
     UIAlertAction *about = nil;
     for (UIAlertAction *action in settings.actions) if ([action.title isEqual:@"About and open-source licenses"]) about = action;
     assert(about != nil);
-    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    // UIKit invokes an alert action's handler after the sheet has finished
+    // dismissing. Calling the handler while dismissal is still in flight can
+    // delay or drop the navigation push on a freshly erased simulator.
+    [self dismissPresented];
     RunAction(about);
-    Pump(0.8);
-    assert([self.controller.navigationController.topViewController.title isEqual:@"About"]);
+    assert(PumpUntil(^{
+        UINavigationController *stack = self.controller.navigationController;
+        return (BOOL)([stack.topViewController.title isEqual:@"About"] &&
+                      stack.transitionCoordinator == nil);
+    }, 10.0));
     [self.controller.navigationController popToRootViewControllerAnimated:NO];
-    assert(self.controller.navigationController.topViewController == self.controller);
+    assert(PumpUntil(^{
+        return (BOOL)(self.controller.navigationController.topViewController == self.controller);
+    }, 10.0));
 
     // --- and no control on the page is dead: every one has a target and an action
     for (NSString *identifier in @[@"wow.edition", @"wow.preferences", @"wow.language",

@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Small game updates no longer rescan all 51 GB.** Verification records now bind cached
+  segments to each file's content identity, so a metadata-only change no longer makes unchanged
+  data look new. A successful foreground readiness check is reused for 30 seconds while the app
+  stays in front; Repair still checks the full installation.
+- **Steam is disabled in the product.** Steam Cloud synchronization, Steam download profiles
+  and Steam profile packaging are disabled; the app packages and exposes only the Forever
+  profile. Existing game data is unchanged.
 - **Stick sensitivity for the on-screen controller.** Two new sliders in the controller's settings,
   **Movement stick sensitivity** and **Camera stick sensitivity** (30-100 %, default 100 %), saved
   with the controller layout. At 100 % a stick behaves exactly as before; lower values add a small
@@ -32,14 +39,15 @@
   **Remove from device** do to the package, and removing opens its own confirmation before
   anything is deleted. The rest of your add-ons, your settings and the game are not touched.
 - **iPad touch.** A fifth Interface Mode uses TouchPlay’s saved buttons, world gestures, a walk stick and a text bridge; two unclean starts fall back to iPadOS.
-- **Stay signed in, for the experimental Battle.net login.** An opt-in switch in the login sheet,
-  off by default and confirmed before it turns on. It works the same way as any app that keeps you
+- **Stay signed in, for the experimental Battle.net login.** An opt-in switch directly below
+  **Battle.net Login** in Game Settings Manager (and the same choice in its login sheet), off by
+  default and confirmed before it turns on. It works the same way as any app that keeps you
   logged in: after one sign-in in the browser, the Battle.net sign-in is kept on this device in a
   store of its own, and every **Play** asks for Face ID or the passcode and then signs in without
   the browser or the authenticator. Without Face ID the game does not start; when Battle.net has
-  ended the session, the usual sign-in page appears after at most five seconds. Turning it off,
-  disabling experimental login or **Clear sign-in data** removes the kept sign-in. Without the
-  switch nothing changes: the browser session stays in memory only.
+  ended the session or does not answer within twelve seconds, the usual sign-in page appears
+  instead. Turning it off, disabling experimental login or **Clear sign-in data** removes the
+  kept sign-in. Without the switch nothing changes: the browser session stays in memory only.
 - **Performance.** Controller sticks and d-pads no longer format an element id and a detail
   string for every raw sample when nothing is interested in them, stick values are reported in
   half-unit steps again, and the diagnostic panel updates once per batch instead of once per

@@ -8,7 +8,10 @@ translation/<Framework>/ directory, with no stubs for any one executable. That i
 what a build not made for a particular application ships; the runtime resolves
 libraries by name and synthesises whatever is still missing. A standalone adapter
 re-exports nothing, and the leaves marked absent are written to absent.json for
-the runtime, which then opens no library of that name. Directories marked
+the runtime, which then opens no library of that name. Leaves marked opt-in are
+written to opt-in.json beside it: the runtime uses such an adapter only for an
+application whose profile names it in TOLKARA_ADAPTERS, and the iOS library
+otherwise (a workaround one application needs and others must not get). Directories marked
 experimental take part only when TOLKARA_EXPERIMENTAL_ADAPTERS names them (see
 tools/classify.py).
 
@@ -17,7 +20,7 @@ symbol the guest needs that they do not define gets a generated logging stub
 (function: log once, return 0; string constant: CFSTR of its own name; class: empty
 AKStubObject subclass). Libraries that exist on iOS are re-exported by their shim.
 Optional translation/<Leaf>/ldflags holds extra linker flags ({outdir} names
-where the adapters are built); a directory with only that file is an adapter too (translation/AudioUnit re-exports the
+where the adapters are built, {root} the checkout, {platform} ios or iossim); a directory with only that file is an adapter too (translation/AudioUnit re-exports the
 AudioToolbox adapter: iOS has no AudioUnit library, AudioToolbox carries its API).
 """
 import glob, hashlib, json, os, re, shutil, subprocess, sys
@@ -78,7 +81,9 @@ def build(leaf, install_name, symbols, real_tbd=None, provider_tbds=(), extra=()
     building.add(leaf)
     d = re.sub(r"\.dylib$", "", leaf)
     fl = os.path.join(ROOT, "translation", d, "ldflags")
-    flags = Path(fl).read_text().split() if os.path.exists(fl) else []
+    # {root} is the checkout and {platform} this build's (ios, iossim): a library built into build/.
+    flags = [flag.replace("{root}", ROOT).replace("{platform}", platform)
+             for flag in (Path(fl).read_text().split() if os.path.exists(fl) else [])]
     # Re-exported adapters must exist even when the classified executable
     # imports only their consumer (AudioUnit re-exports AudioToolbox).
     for dependency in re.findall(r"\{outdir\}/ak([^/\s,]+)\.dylib", " ".join(flags)):
@@ -164,8 +169,12 @@ if generic:
             continue
         build(leaf, f"@rpath/ak{leaf}.dylib", [], None if leaf in standalone else sdk_library(leaf))
     if absent_list:
-        if absent:
-            with open(absent_list, "w") as f:
-                json.dump(sorted(absent), f, indent=1)
-        elif os.path.exists(absent_list):
-            os.remove(absent_list)
+        # An absent leaf that is also opt-in is absent only for applications that name it.
+        opt_in = translation_leaves("opt-in")
+        opt_in_list = os.path.join(os.path.dirname(absent_list), "opt-in.json")
+        for leaves, path in ((absent, absent_list), (opt_in, opt_in_list)):
+            if leaves:
+                with open(path, "w") as f:
+                    json.dump(sorted(leaves), f, indent=1)
+            elif os.path.exists(path):
+                os.remove(path)

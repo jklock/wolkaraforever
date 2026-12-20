@@ -22,15 +22,17 @@
 #
 --- a/translation/AppKit/AppKit.m
 +++ b/translation/AppKit/AppKit.m
-@@ -767,7 +767,11 @@
-     [_contentView.layer removeFromSuperlayer];
+@@ -1262,9 +1262,13 @@
+     NSView *old = _contentView;
      _contentView = v; v.window = self; v.nextResponder = self;
+     if (old != v) { old.window = nil; }
      if (!v.layer) v.wantsLayer = YES;
 +    // As AppKit: "The view object is resized to fit precisely within the content
 +    // area of the window." A view made with a zero frame would otherwise report
 +    // a 0x0 window, which the game clamps to its 320x240 minimum.
      if (_host) [self ak_attach];
 +    else if (v) v.frame = (NSRect){CGPointZero, _contentRect.size};
+     [v ak_geometryChanged];
  }
- - (void)ak_attach {
-     [_host.layer addSublayer:_contentView.layer];
+ - (UIView *)ak_hostView { return _host; }
+ - (void)center {}

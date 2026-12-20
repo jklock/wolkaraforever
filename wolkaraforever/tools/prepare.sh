@@ -7,6 +7,7 @@
 set -eu
 cd "$(dirname "$0")/../.." || exit 2
 root=$PWD
+pinned=$(wolkaraforever/tools/tolkara_pin.sh) || exit 2
 
 # Say it out loud when the tree is dirty. platform/ comes from `git archive HEAD`, but
 # the overlay files come from the working tree, so a prepared tree can carry uncommitted
@@ -87,5 +88,4 @@ bash wolkaraforever/tools/apply.sh "$dest"
 (cd "$dest" && bash tools/generate.sh)
 
 printf '%s\n' "$fingerprint" > "$dest/.prepared-from"
-pinned=$(git rev-parse --short upstream/main 2>/dev/null || echo unknown)
-echo "prepare: $dest ready (platform $pinned)"
+echo "prepare: $dest ready (platform ${pinned:0:7})"

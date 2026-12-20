@@ -118,7 +118,8 @@ static void TestHaptics(void) {
 - (GCVirtualController *)makeController { self.created=[super makeController]; return self.created; }
 - (NSArray<GCController *> *)connectedControllers {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--ignore-other-controllers"] ||
-        [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) return @[];
+        [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"]) return @[];
     return [super connectedControllers];
 }
 @end
@@ -153,6 +154,20 @@ static BOOL WaitUntil(BOOL (^predicate)(void)) {
 @implementation AKFixtureTouch
 - (CGPoint)locationInView:(UIView *)view { (void)view; return self.point; }
 - (NSTimeInterval)timestamp { return _when > 0 ? _when : NSProcessInfo.processInfo.systemUptime; }
+- (UIView *)view { return self.fixtureView; }
+@end
+// A finger at one place on the screen, answered in whichever view asks - as a real touch is.
+// The floating stick reads one touch twice in one call: in its ring's container to put the ring
+// under the thumb, then in itself to place the knob, so a touch that ignored the view would
+// draw the knob pushed to the rim.
+@interface AKCaptureTouch : UITouch
+@property CGPoint point;
+@property (weak) UIView *space;
+@property (weak) UIView *fixtureView;
+@end
+@implementation AKCaptureTouch
+- (CGPoint)locationInView:(UIView *)view { return view ? [self.space convertPoint:self.point toView:view] : [self.space convertPoint:self.point toView:nil]; }
+- (NSTimeInterval)timestamp { return NSProcessInfo.processInfo.systemUptime; }
 - (UIView *)view { return self.fixtureView; }
 @end
 @interface AKFixturePan : UIPanGestureRecognizer
@@ -706,6 +721,7 @@ static void AKFixtureCameraEmit(void *context, AKTrackpadAction action, double x
         case AKTrackpadUp: [events addObject:[NSString stringWithFormat:@"up%u",button]]; break;
         case AKTrackpadMove: [events addObject:[NSString stringWithFormat:@"move%.1f,%.1f",x,y]]; break;
         case AKTrackpadScroll: [events addObject:[NSString stringWithFormat:@"scroll%.1f,%.1f",x,y]]; break;
+        case AKTrackpadPoint: assert(false && "the Wolkara pointer must stay relative"); break;
     }
 }
 // The camera is a gesture with an end. Every one of these traces is a sequence UIKit can
@@ -717,39 +733,57 @@ static void TestDirectCamera(void) {
     CGSize surface = CGSizeMake(1000,500);
     AKFixtureBeginLog();
     // A tap where the finger was: one press, one release, no motion.
-    AKTouchCameraUpdate(&camera,1,100,100,1,surface,AKFixtureCameraEmit,context);
-    AKTouchCameraUpdate(&camera,0,0,0,1.1,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,100,100,1,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,1.1,surface,AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"down0",@"up0"]]));
     assert(!AKTouchCameraIsActive(&camera));
+    // Returning within half a second to the first point does not make the
+    // gesture a tap: Wolkara uses the whole path, not just maximum reach.
+    NSString *handoff = @"event=threshold outcome=handoff";
+    NSUInteger beforeOutAndBack = AKFixtureLogCount(handoff);
+    [events removeAllObjects];
+    AKWolkaraTouchCameraUpdate(&camera,1,100,100,1.3,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,106,100,1.4,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,100,100,1.5,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,1.6,surface,AKFixtureCameraEmit,context);
+    assert(([events isEqual:@[@"move6.0,0.0",@"move-6.0,0.0"]]));
+    assert(!AKTouchCameraIsActive(&camera));
+    assert(AKFixtureLogCount(handoff) == beforeOutAndBack + 1);
+    // Finger lift leaves the diagnostic hand-off latched. Reset the idle camera,
+    // without clearing the log or emitting a button event, for the independent hold trace.
+    AKTouchCameraReset(&camera,@"fixture-scenario-boundary",AKFixtureCameraEmit,context);
+    assert(([events isEqual:@[@"move6.0,0.0",@"move-6.0,0.0"]]));
+    NSUInteger beforeHold = AKFixtureLogCount(handoff);
+    assert(beforeHold == beforeOutAndBack + 1);
     // Hold, then drag: one press, the motion, one release. The threshold hand-off is reported
     // once, and only once.
     [events removeAllObjects];
-    AKTouchCameraUpdate(&camera,1,100,100,2,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,100,100,2,surface,AKFixtureCameraEmit,context);
     assert(AKTouchCameraHold(&camera,2.5,AKFixtureCameraEmit,context));
     assert(!AKTouchCameraHold(&camera,2.6,AKFixtureCameraEmit,context)); // already dragging
-    AKTouchCameraUpdate(&camera,1,110,104,2.6,surface,AKFixtureCameraEmit,context);
-    AKTouchCameraUpdate(&camera,0,0,0,2.7,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,110,104,2.6,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,2.7,surface,AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"down0",@"move10.0,4.0",@"up0"]]));
-    assert(AKFixtureLogCount(@"event=threshold outcome=handoff") == 1);
+    assert(AKFixtureLogCount(handoff) == beforeHold + 1);
     // A centroid jump is a new gesture, not a drag: the held button is released exactly once,
     // nothing is moved by the jump, and the camera answers the very next movement - which is
     // what makes a recentered pointer survivable.
     [events removeAllObjects];
-    AKTouchCameraUpdate(&camera,1,100,100,3,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,100,100,3,surface,AKFixtureCameraEmit,context);
     assert(AKTouchCameraHold(&camera,3.5,AKFixtureCameraEmit,context));
-    AKTouchCameraUpdate(&camera,1,900,400,3.6,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,900,400,3.6,surface,AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"down0",@"up0"]]));
     assert(AKFixtureLogHas(@"event=threshold outcome=rebased"));
-    AKTouchCameraUpdate(&camera,1,905,402,3.7,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,905,402,3.7,surface,AKFixtureCameraEmit,context);
     assert([events.lastObject isEqual:@"move5.0,2.0"]);
-    AKTouchCameraUpdate(&camera,0,0,0,3.8,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,3.8,surface,AKFixtureCameraEmit,context);
     // Every exit the *app* causes is one release and nothing left behind, and the next touch
     // is a camera drag immediately. Each pass uses its own clock, because a finger trace that
     // goes back in time is itself a cancellation.
     NSTimeInterval clock = 10;
     for (NSString *reason in @[@"background",@"resign",@"resize",@"settings",@"controller",@"teardown"]) {
         [events removeAllObjects];
-        AKTouchCameraUpdate(&camera,1,300,200,clock,surface,AKFixtureCameraEmit,context);
+        AKWolkaraTouchCameraUpdate(&camera,1,300,200,clock,surface,AKFixtureCameraEmit,context);
         assert(AKTouchCameraHold(&camera,clock+0.5,AKFixtureCameraEmit,context));
         AKTouchCameraReset(&camera,reason,AKFixtureCameraEmit,context);
         assert(([events isEqual:@[@"down0",@"up0"]]));
@@ -757,10 +791,10 @@ static void TestDirectCamera(void) {
         // A second reset on a gesture that is already gone emits nothing at all.
         AKTouchCameraReset(&camera,reason,AKFixtureCameraEmit,context);
         assert(events.count == 2);
-        AKTouchCameraUpdate(&camera,1,320,210,clock+1,surface,AKFixtureCameraEmit,context);
-        AKTouchCameraUpdate(&camera,1,330,214,clock+1.1,surface,AKFixtureCameraEmit,context);
+        AKWolkaraTouchCameraUpdate(&camera,1,320,210,clock+1,surface,AKFixtureCameraEmit,context);
+        AKWolkaraTouchCameraUpdate(&camera,1,330,214,clock+1.1,surface,AKFixtureCameraEmit,context);
         assert([events.lastObject isEqual:@"move10.0,4.0"]);
-        AKTouchCameraUpdate(&camera,0,0,0,clock+1.2,surface,AKFixtureCameraEmit,context);
+        AKWolkaraTouchCameraUpdate(&camera,0,0,0,clock+1.2,surface,AKFixtureCameraEmit,context);
         clock += 10;
     }
     // A *cancelled* touch is the platform's rule, not the app's: the held button is released
@@ -769,20 +803,20 @@ static void TestDirectCamera(void) {
     // blocks, and this app keeps it.
     [events removeAllObjects];
     clock = 200;
-    AKTouchCameraUpdate(&camera,1,300,200,clock,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,300,200,clock,surface,AKFixtureCameraEmit,context);
     assert(AKTouchCameraHold(&camera,clock+0.5,AKFixtureCameraEmit,context));
     AKTouchCameraReset(&camera,@"cancelled",AKFixtureCameraEmit,context);
     assert(([events isEqual:@[@"down0",@"up0"]]));
     assert(AKTouchCameraIsActive(&camera));            // the finger is still down
-    AKTouchCameraUpdate(&camera,1,360,240,clock+1,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,360,240,clock+1,surface,AKFixtureCameraEmit,context);
     assert(events.count == 2);                          // and it does not drag the camera
-    AKTouchCameraUpdate(&camera,0,0,0,clock+1.1,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,clock+1.1,surface,AKFixtureCameraEmit,context);
     assert(events.count == 2);                          // lifting it is not a click either
     assert(!AKTouchCameraIsActive(&camera));
-    AKTouchCameraUpdate(&camera,1,320,210,clock+2,surface,AKFixtureCameraEmit,context);
-    AKTouchCameraUpdate(&camera,1,330,214,clock+2.1,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,320,210,clock+2,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,330,214,clock+2.1,surface,AKFixtureCameraEmit,context);
     assert([events.lastObject isEqual:@"move10.0,4.0"]); // a new touch drags at once
-    AKTouchCameraUpdate(&camera,0,0,0,clock+2.2,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,0,0,0,clock+2.2,surface,AKFixtureCameraEmit,context);
     assert(AKFixtureLogHas(@"event=lifecycle outcome=cleanup reason=background"));
     assert(AKFixtureLogHas(@"event=cancel outcome=cancelled"));
     // Everything above is paired, press for release, before the one case that has no delegate
@@ -790,7 +824,8 @@ static void TestDirectCamera(void) {
     AKFixtureAssertPressesHaveReleases();
     // Teardown: the delegate may already be gone, so nothing is emitted - but the gesture is
     // still cleared, so nothing can answer a later frame.
-    AKTouchCameraUpdate(&camera,1,300,200,1000,surface,AKFixtureCameraEmit,context);
+    AKWolkaraTouchCameraUpdate(&camera,1,300,200,1000,surface,AKFixtureCameraEmit,context);
+    assert(AKTouchCameraHold(&camera,1000.5,AKFixtureCameraEmit,context));
     AKTouchCameraReset(&camera,@"teardown",NULL,NULL);
     assert(!AKTouchCameraIsActive(&camera));
     AKFixtureEndLog();
@@ -2476,8 +2511,11 @@ static void ipados_gamepad_unchanged(UIView *host) {
         [pad refresh];
         WALK("ipados_gamepad_unchanged", WaitUntil(^{ return (BOOL)(pad.connections==1); }), "%@: the virtual controller connects", mode);
         [pad.lastConnection finish:nil];
-        WALK("ipados_gamepad_unchanged", pad.visible && Find(host,@"tolkara.gamepad.leftStick") && Find(host,@"tolkara.gamepad.rightStick") &&
-             Find(host,[@"tolkara.gamepad." stringByAppendingString:GCInputButtonA]), "%@: both sticks and A", mode);
+        // The connect reply enqueues visibility and layout on the main queue.
+        WALK("ipados_gamepad_unchanged", WaitUntil(^{
+            return (BOOL)(pad.visible && Find(host,@"tolkara.gamepad.leftStick") && Find(host,@"tolkara.gamepad.rightStick") &&
+                          Find(host,[@"tolkara.gamepad." stringByAppendingString:GCInputButtonA]));
+        }), "%@: both sticks and A", mode);
         [pad invalidate];
         WALK("ipados_gamepad_unchanged", keyed.sunk.count==0, "%@: no key", mode);
     }
@@ -2758,7 +2796,8 @@ static void TestLifecycle(UIView *host) {
 }
 - (void)start {
     BOOL test=[NSProcessInfo.processInfo.arguments containsObject:@"--self-test"];
-    if (test || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) {
+    BOOL capture=[NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"];
+    if (test || capture || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"]) {
         // A fresh installation, stated rather than assumed: the key is removed *and* the
         // arrangement written back from this build's own defaults, so a layout left on the
         // simulator - Simple, stick buttons, zones - cannot decide what these tests measure.
@@ -2828,6 +2867,13 @@ static void TestLifecycle(UIView *host) {
             }
             return;
         }
+        if (visible && [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"]) {
+            if (!weakSelf.inputTestScheduled) {
+                weakSelf.inputTestScheduled=YES;
+                [weakSelf performSelector:@selector(captureBaselines) withObject:nil afterDelay:0.1];
+            }
+            return;
+        }
         GCController *own=((AKPreviewGamepad *)weakSelf.gamepad).created.controller;
         if (visible) for (GCController *controller in own ? @[own] : @[]) {
             controller.extendedGamepad.valueChangedHandler=^(GCExtendedGamepad *pad, GCControllerElement *element) {
@@ -2850,11 +2896,16 @@ static void TestLifecycle(UIView *host) {
     // report Inactive, which would leave the preview pad unconnected for ever. The same goes
     // for the demonstration arrangements, which exist to be looked at.
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"] ||
         [NSProcessInfo.processInfo.arguments containsObject:@"--activate"])
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     [self.gamepad refresh];
-    // A panel to photograph, for the same reason: it is the real one.
-    if ([arguments containsObject:@"--demo-settings"]) [self performSelector:@selector(openSettings) withObject:nil afterDelay:1.5];
+    // A panel to photograph, for the same reason: it is the real one. The guide path
+    // exits after writing its own deterministic capture; it is not an interactive run.
+    BOOL guide=[arguments containsObject:@"--guide-captures"];
+    if ([arguments containsObject:@"--demo-settings"] || guide)
+        [self performSelector:@selector(openSettings) withObject:nil afterDelay:1.5];
+    if (guide) [self performSelector:@selector(captureGuideSettings) withObject:nil afterDelay:2.0];
     [self performSelector:@selector(report) withObject:nil afterDelay:2];
     // The guest owns the main thread after a timer callout and polls UIKit
     // re-entrantly. Keep an interactive fixture for that distinct input path.
@@ -2871,7 +2922,88 @@ static void TestLifecycle(UIView *host) {
     }
 }
 - (void)testInput { TestNativeInput(self.window.rootViewController.view,(id)self.gamepad); fflush(stdout); exit(0); }
+// The reviewed look of the on-screen controller, for the UI baselines: the controller at rest and
+// its settings panel in whichever interface this launch chose, and in the two phone interfaces
+// the floating arrangement too, at rest and with the camera stick held. Each state is drawn the
+// way the launcher fixture draws its pages: every animation stopped at its own time zero, so the
+// picture is the state rather than whatever frame a fade had reached.
+- (void)settle { for (int i=0; i<40; i++) Drain(); [self.window layoutIfNeeded]; }
+- (void)captureState:(NSString *)name into:(NSMutableArray<NSString *> *)names {
+    [self settle];
+    CALayer *root=self.window.layer;
+    CFTimeInterval savedSpeed=root.speed, savedOffset=root.timeOffset;
+    root.speed=0; root.timeOffset=0;
+    [self.window layoutIfNeeded];
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:self.window.bounds];
+    UIImage *image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        (void)context; [self.window drawViewHierarchyInRect:self.window.bounds afterScreenUpdates:YES];
+    }];
+    root.speed=savedSpeed; root.timeOffset=savedOffset;
+    NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSData *png=UIImagePNGRepresentation(image);
+    assert(png.length && [png writeToFile:[documents stringByAppendingPathComponent:name] atomically:YES]);
+    [names addObject:name];
+}
+- (void)captureBaselines {
+    UIView *host=self.window.rootViewController.view;
+    AKPreviewGamepad *manager=(id)self.gamepad;
+    NSString *mode=AKInterfaceModeName();
+    NSMutableArray<NSString *> *names=[NSMutableArray new];
+    NSString *(^named)(NSString *)=^NSString *(NSString *state) {
+        return [NSString stringWithFormat:@"gamepad-%@%@.png",mode,state.length?[@"-" stringByAppendingString:state]:@""];
+    };
+    assert(manager.visible);
+    [self captureState:named(@"") into:names];
+    [manager toggleSettings];
+    assert(Find(host,@"wolkaraforever.controls.settings"));
+    [self captureState:named(@"settings") into:names];
+    UISwitch *sticksOnly=(id)Find(host,@"wolkaraforever.controls.sticksOnly");
+    UISwitch *floating=(id)Find(host,@"wolkaraforever.controls.floatingSticks");
+    if ([mode isEqual:AKInterfaceModeIOS] || [mode isEqual:AKInterfaceModeIOSDuo]) {
+        // The phone interfaces offer the floating arrangement; it is switched on the way a
+        // player does, through the panel's own switches.
+        assert(sticksOnly && floating);
+        if (!sticksOnly.on) { sticksOnly.on=YES; [sticksOnly sendActionsForControlEvents:UIControlEventValueChanged]; }
+        if (!floating.on) { floating.on=YES; [floating sendActionsForControlEvents:UIControlEventValueChanged]; }
+        [manager toggleSettings];
+        [self captureState:named(@"floating") into:names];
+        // A floating stick is almost invisible until a thumb is on it, so the held state is the
+        // one that shows its ring: the camera stick, held where its half begins to be drawn.
+        UIControl *rightStick=(id)Find(host,@"tolkara.gamepad.rightStick");
+        assert(rightStick);
+        // Where a right thumb lands, in the overlay's own space, which is the space a floating
+        // stick reads a touch in (TestFloating's `at`): three quarters across, 60 % down.
+        UIView *overlay=rightStick.superview.superview;
+        assert(overlay);
+        CGRect b=overlay.bounds;
+        AKCaptureTouch *touch=[AKCaptureTouch new];
+        touch.space=overlay;
+        touch.point=CGPointMake(CGRectGetMinX(b)+b.size.width*0.75,CGRectGetMinY(b)+b.size.height*0.60);
+        touch.fixtureView=rightStick;
+        assert([rightStick beginTrackingWithTouch:touch withEvent:nil]);
+        [self captureState:named(@"floating-held") into:names];
+        [rightStick cancelTrackingWithEvent:nil];
+    } else {
+        [manager toggleSettings];
+    }
+    printf("TOUCH_GAMEPAD_CAPTURE_PASS: %s\n",[[names componentsJoinedByString:@" "] UTF8String]);
+    fflush(stdout); exit(0);
+}
 - (void)openSettings { [self.gamepad toggleSettings]; }
+- (void)captureGuideSettings {
+    UIView *view=self.window.rootViewController.view;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds];
+    UIImage *image=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+        [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:YES];
+    }];
+    NSURL *documents=[[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                            inDomains:NSUserDomainMask] firstObject];
+    NSURL *destination=[documents URLByAppendingPathComponent:@"guide-touch-settings.png"];
+    BOOL wrote=[UIImagePNGRepresentation(image) writeToURL:destination options:NSDataWritingAtomic error:NULL];
+    fprintf(stderr,"TOUCH_GAMEPAD_GUIDE: %s %s\n",wrote?"PASS":"FAIL",destination.path.UTF8String);
+    fflush(stderr);
+    exit(wrote?0:1);
+}
 - (void)report {
     NSLog(@"FIXTURE_GAMEPAD: active=%d key=%d hidden=%d visible=%d controllers=%lu",UIApplication.sharedApplication.applicationState==UIApplicationStateActive,self.window.isKeyWindow,self.window.hidden,self.gamepad.visible,(unsigned long)GCController.controllers.count);
 }
@@ -2887,7 +3019,8 @@ static void TestLifecycle(UIView *host) {
 @end
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"])
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-input"] ||
+            [NSProcessInfo.processInfo.arguments containsObject:@"--capture-baselines"])
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{
                 // Say how far it got before the process is taken out: a timeout with no
                 // passes listed is a fixture that cannot be diagnosed.

@@ -10,6 +10,8 @@ Use the launcher to prepare Forever, configure the interface, and recover safely
 
 1. On the home screen, select Forever, your region, and the game language.
 2. Start the download. The launcher can resume, verify, repair, and update recorded game data.
+
+   Play reuses a successful check for 30 seconds while the app stays in front. An update can reuse previously verified content when the file identity and data are unchanged. A missing or stale record requires verification. Repair always checks the full installation.
 3. Wait for the ready state before selecting **Play**.
 
 Changing game language can require additional files. App language and game language are separate settings.
@@ -24,7 +26,7 @@ In **Game Settings Manager**, open **Battle.net Login (Experimental)**. It is of
 
 When enabled, **Play** completes its usual readiness checks, then opens Battle.net's official sign-in page. Battle.net may hand the browser to your chosen HTTPS identity provider; verify that provider's address before entering credentials. Cancel leaves the game unstarted. A successful result is used once for the immediately following Forever launch. Passwords and authenticators remain on Battle.net's site; WolkaraForever never saves launch tickets, and saves the browser session only if you choose **Stay signed in**. **Disable experimental login** and **Clear sign-in data** both remove the browser session, a kept one included, and any pending result immediately.
 
-**Stay signed in.** Off by default; the sheet offers it while experimental login is on, and asks you to confirm before it turns on. It works the same way as any app that keeps you logged in: after you sign in once in the browser, the Battle.net sign-in is kept on this device, in a store of its own that add-on browsing never sees. From then on every **Play** asks for Face ID (or the device passcode) and then signs in without showing the browser or asking for your authenticator; if Face ID is cancelled the game does not start. If Battle.net has ended the session - it decides how long a session lasts - or does not answer within five seconds, the normal sign-in page appears instead. **Stop staying signed in**, **Disable experimental login** and **Clear sign-in data** each remove the kept sign-in.
+**Stay signed in.** Enable experimental login, then turn on **Stay signed in** directly below it in Game Settings Manager and confirm. The switch starts off. It works the same way as any app that keeps you logged in: after you sign in once in the browser, the Battle.net sign-in is kept on this device, in a store of its own that add-on browsing never sees. From then on every **Play** asks for Face ID (or the device passcode) and attempts to reuse the session. Battle.net can still ask for authentication. If Face ID is cancelled the game does not start. If Battle.net has ended the session - it decides how long a session lasts - or does not answer within twelve seconds, the normal sign-in page appears instead. **Stop staying signed in**, **Disable experimental login** and **Clear sign-in data** each remove the kept sign-in.
 
 **Saving the game password.** The same feature can keep one game password on the device, so a launch on a phone does not mean typing it on a phone keyboard. While the game's own password field has the keyboard, a yellow key appears first on the keyboard's row: tapping it reads the password behind Face ID (or the device passcode), types it into that field and presses Return, and holding the key offers to forget it. The first tap offers to save one. The password is a Keychain item on this device only - it is never synchronised, never written to a log or to the game's files, and it is deleted when experimental login is turned off or **Clear sign-in data** is used. The login row says **password saved** while one is kept, and **Sign in with the saved password** in the same sheet starts the game without opening the browser; **Play** still opens Battle.net's sign-in page unless you choose that row.
 
@@ -72,6 +74,8 @@ The performance overlay is not switched on from the launcher. Open it while the 
 
 Use the touch toolbar, trackpad, keyboard, gamepad, physical keyboard, or controller that fits your device. For dictation, open voice configuration, turn on **Use a button to talk**, grant microphone permission, map a button, choose **Hold to talk** or **Press to start and stop**, then check it with **Test Voice** before dictating into a text field. Enabling dictation establishes the game's duplex audio route before a controller hold; the hold and release themselves do not change the audio category or remove the game output route. Leaving the app stops an open dictation capture, but does not add a WolkaraForever frame cap to the running guest.
 
+A physical keyboard can type **F** in launcher fields and web views. A controller Share button that sends Print Screen remains an iPadOS screenshot or recording gesture, not a WolkaraForever input binding.
+
 In the **iPadOS** interface, turn off Trackpad Mode with the mouse button in the in-game toolbar. Tap a WoW unit frame or action button with one finger. Lifting your finger sends a left click at that spot. You can leave your physical controller connected for movement and abilities.
 
 A DualSense or DualShock 4 touchpad can move the game's pointer. In **Input Manager**, open **Controller Touchpad Configuration**. It is off until you turn it on and is saved on the iPad. One finger moves the pointer and two fingers scroll. Pressing the touchpad is the left mouse button, or the right button with two fingers on the pad, and pressing while you slide drags. Tapping without pressing does nothing, so a thumb resting on the pad does not click. The controller touchpad and a physical mouse or trackpad hand off when the controller contact ends; iPadOS's duplicate mouse stream for the controller surface is ignored while that contact or click is active. The page offers Slow, Normal and Fast speeds plus a live controller-touchpad test showing the reported finger count and coordinates. While this is on, the touchpad click is the mouse button only and cannot be chosen as a dictation trigger. The dictation test is inside **Key / Controller Button Configuration**. A DualSense Edge connected over Bluetooth can omit touchpad reports on iPadOS; use its USB-C connection when the live test remains empty.
@@ -87,6 +91,23 @@ The on-screen controller's settings also set how strongly each stick responds: *
 If a phone call interrupts Forever, returning to the game restores its active audio session when iPadOS says playback may resume. If sound does not return, keep the app installed and send its log rather than reinstalling; [Send us a log](SENDING_LOGS.md) explains how.
 
 ## Get help safely
+
+After a session ends, the closing page counts down and closes WolkaraForever. You can also
+press **Close WolkaraForever** immediately. On a short window, the mark and countdown sit
+beside the message and Close button so the action stays reachable in landscape.
+During startup, the launcher brings its status and elapsed progress into view. If startup
+fails, it brings the message and diagnostics action into view, including at large text sizes.
+
+**Game closed** means the game started and then exited. In an External JIT
+diagnostic, `native-return-guest-exit-nonzero` means it exited with an error code;
+it is not the same as a failed start (`native-return-stopped`). Keep the log
+if the game closed unexpectedly.
+
+With **Developer service**, WolkaraForever can look again for the device’s
+service during a short, bounded retry if the service is unavailable. Give it
+time to finish, and allow **Local Network** access if prompted so it can find
+a changed port. Finding the service does not verify enrollment. Authentication
+failures still stop startup; check **Technical details** for the reason.
 
 When something fails, send a log — it takes a few taps and needs no computer:
 [Send us a log](SENDING_LOGS.md) shows where **Settings → Diagnostics and logs → Logs and

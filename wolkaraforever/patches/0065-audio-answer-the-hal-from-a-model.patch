@@ -22,19 +22,31 @@
 #
 # Applies after: 0005-coreaudio-keep-session.patch, 0037-gate-recurring-diagnostics.patch
 # Applies to: translation/CoreAudio/Hardware.m, translation/AudioToolbox/Output.m
+# Product policy: upstream also offers a session-only model for its generic profiles. Here use only the product switch,
+# preserving its default, opt-out, fallback and common identity. Retain upstream autorelease pools for guest-thread calls.
+# Applies to: tests/test_audio_hardware_pool.m, tests/test_session_audio.m
 # Upstream: candidate (the iPad showed the plug-ins gone and the sound fine, 18 Nov 2026).
 #
+diff --git a/translation/CoreAudio/Hardware.m b/translation/CoreAudio/Hardware.m
 --- a/translation/CoreAudio/Hardware.m
 +++ b/translation/CoreAudio/Hardware.m
-@@ -3,6 +3,7 @@
+@@ -1,13 +1,13 @@
+ #import <Foundation/Foundation.h>
+ #import <AVFAudio/AVFAudio.h>
  #import "AKSupport.h"
+-#import "SessionAudio.h"
  #include <dlfcn.h>
  #include <math.h>
++#include <string.h>
 +#import "AKAudioModel.h"
  typedef UInt32 AudioDeviceID;
  typedef OSStatus (*HardwareListener)(UInt32,void *);
  static _Atomic(UInt32) defaultOutputDevice;
-@@ -50,8 +51,25 @@
+-static AudioDeviceID routeDevice(void);
+ // The host owns the audio session. The adapter asks for the game's declared
+ // policy but never changes the category itself.
+ typedef BOOL (*TKWolkaraForeverPlaybackRequest)(void);
+@@ -52,9 +52,25 @@
      if(!size || !data || capacity<required)return '!siz';
      memcpy(data,bytes.bytes,bytes.length);((char *)data)[bytes.length]=0;return 0;
  }
@@ -54,16 +66,20 @@
 +static _Atomic unsigned halForwards;
 +unsigned TKCoreAudioHALForwards(void) { return halForwards; }
  static void *native(const char *name) {
+-    if(AKSessionAudioOnly())return NULL;
      static void *library; static dispatch_once_t once;
 +    halForwards++;
 +    if(avoidHAL()) { static _Atomic unsigned said; if(said++<16)AKLogC("audio: HAL fallback (%s): not in the model, iOS's HAL answers",name); }
      dispatch_once(&once,^{library=dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio",RTLD_NOW|RTLD_LOCAL);});
      return library?dlsym(library,name):NULL;
  }
-@@ -60,21 +78,91 @@
+@@ -63,17 +79,56 @@
      @synchronized(NSProcessInfo.class) { if(count++>=64)return; }
      AKLogC("audio %s property=%c%c%c%c status=%d size=%u",operation,(property>>24)&255,(property>>16)&255,(property>>8)&255,property&255,(int)status,(unsigned)size);
  }
+-// Wine calls these C entry points on long-lived pthreads without Cocoa pools.
+-// Both AVAudioSession and native HAL plugins can autorelease temporary objects.
+-// Drain them per call; returned CF strings retain their existing +1 ownership.
 +// The model (patch 0065): one output device, AKAudioModelDevice, which is the session's route. It answers what the game
 +// asks - its exact calls are in the iPad's log of 18 Nov 2026 - the way iOS's HAL answered them there: one device for
 +// the default output and input, an empty legacy device list, the route's name, rate and IO buffer, a stereo layout.
@@ -105,56 +121,79 @@
 +        default: return NO;
 +    }
 +}
++// Guest C entry points can run on long-lived pthreads without a Cocoa pool.
++// Drain temporaries per call; returned CF values keep their +1 ownership.
  OSStatus AudioHardwareGetPropertyInfo(UInt32 property,UInt32 *size,Boolean *writable) {
-+    UInt32 answered=avoidHAL()?modelHardwareSize(property):0;
-+    if(answered) {
-+        if(size)*size=answered==UINT32_MAX?0:answered;
-+        if(writable)*writable=false;
-+        report(__func__,property,0,size?*size:0);return 0;
-+    }
-     OSStatus (*f)(UInt32,UInt32 *,Boolean *)=native(__func__);
-     OSStatus s=f?f(property,size,writable):-4;report(__func__,property,s,s==0&&size?*size:0);return s;
+     @autoreleasepool {
+-        if(AKSessionAudioOnly()) {
+-            if(property!='dOut' && property!='sOut' && property!='dIn ' && property!='dev#')return 'what';
+-            if(!size)return '!siz';
+-            *size=property=='dev#' && !routeDevice()?0:sizeof(UInt32);
++        UInt32 answered=avoidHAL()?modelHardwareSize(property):0;
++        if(answered) {
++            if(size)*size=answered==UINT32_MAX?0:answered;
+             if(writable)*writable=false;
+-            return 0;
++            report(__func__,property,0,size?*size:0);return 0;
+         }
+         OSStatus (*f)(UInt32,UInt32 *,Boolean *)=native(__func__);
+         OSStatus s=f?f(property,size,writable):-4;report(__func__,property,s,s==0&&size?*size:0);return s;
+@@ -81,15 +136,16 @@
  }
  OSStatus AudioHardwareGetProperty(UInt32 property,UInt32 *size,void *data) {
-+    UInt32 answered=avoidHAL()?modelHardwareSize(property):0;
-+    if(answered) {
-+        OSStatus s=0;
-+        if(answered==UINT32_MAX) { if(size)*size=0; }
-+        else if(!size || !data || *size<answered)s='!siz';
-+        else {
-+            UInt32 device=AKAudioModelDevice;memcpy(data,&device,sizeof device);*size=sizeof device;
-+            if(property=='dOut') { defaultOutputDevice=device;AKLogC("audio default output device=%u (the model's)",(unsigned)device); }
-+        }
-+        report(__func__,property,s,s==0&&size?*size:0);return s;
-+    }
-     OSStatus (*f)(UInt32,UInt32 *,void *)=native(__func__);
-     OSStatus s=f?f(property,size,data):-4;
-     if(!s && property=='dOut' && size && *size==sizeof(UInt32) && data) { UInt32 device;memcpy(&device,data,sizeof device);defaultOutputDevice=device;AKLogC("audio default output device=%u",(unsigned)device); }
-     report(__func__,property,s,s==0&&size?*size:0);return s;
+     @autoreleasepool {
+-        if(AKSessionAudioOnly()) {
+-            if(property!='dOut' && property!='sOut' && property!='dIn ' && property!='dev#')return 'what';
+-            UInt32 device=property=='dIn '?0:routeDevice();
+-            UInt32 required=property=='dev#' && !device?0:sizeof device;
+-            if(!size)return '!siz';
+-            UInt32 capacity=*size;*size=required;
+-            if(capacity<required || (required && !data))return '!siz';
+-            if(required)memcpy(data,&device,required);
+-            return 0;
++        UInt32 answered=avoidHAL()?modelHardwareSize(property):0;
++        if(answered) {
++            OSStatus s=0;
++            if(answered==UINT32_MAX) { if(size)*size=0; }
++            else if(!size || !data || *size<answered)s='!siz';
++            else {
++                UInt32 device=AKAudioModelDevice;memcpy(data,&device,sizeof device);*size=sizeof device;
++                if(property=='dOut') { defaultOutputDevice=device;AKLogC("audio default output device=%u (the model's)",(unsigned)device); }
++            }
++            report(__func__,property,s,s==0&&size?*size:0);return s;
+         }
+         OSStatus (*f)(UInt32,UInt32 *,void *)=native(__func__);
+         OSStatus s=f?f(property,size,data):-4;
+@@ -99,12 +155,26 @@
  }
  OSStatus AudioHardwareAddPropertyListener(UInt32 property,HardwareListener listener,void *context) {
-+    if(avoidHAL()) { report(__func__,property,0,0);return 0; }
-     OSStatus (*f)(UInt32,HardwareListener,void *)=native(__func__);
-     OSStatus s=f?f(property,listener,context):-4;report(__func__,property,s,0);return s;
+     @autoreleasepool {
++        if(avoidHAL()) { report(__func__,property,0,0);return 0; }
+         OSStatus (*f)(UInt32,HardwareListener,void *)=native(__func__);
+         OSStatus s=f?f(property,listener,context):-4;report(__func__,property,s,0);return s;
+     }
  }
 +OSStatus AudioHardwareRemovePropertyListener(UInt32 property,HardwareListener listener) {
-+    if(avoidHAL())return 0;
-+    OSStatus (*f)(UInt32,HardwareListener)=native(__func__);
-+    return f?f(property,listener):-4;
++    @autoreleasepool {
++        if(avoidHAL())return 0;
++        OSStatus (*f)(UInt32,HardwareListener)=native(__func__);
++        return f?f(property,listener):-4;
++    }
 +}
  OSStatus AudioDeviceGetPropertyInfo(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,Boolean *writable) {
-+    UInt32 answered=0;OSStatus status=0;
-+    if(isModel(device) && modelDeviceSize(property,&answered,&status)) {
-+        if(!status) { if(size)*size=answered;if(writable)*writable=false; }
-+        report(__func__,property,status,status==0&&size?*size:0);return status;
-+    }
-+    device=nativeObject(device);
-     OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,UInt32 *,Boolean *)=native(__func__);
-     OSStatus s=f?f(device,channel,input,property,size,writable):-4;
-     if(s && device==defaultOutputDevice && !input && property=='name') { NSString *name=outputName();if(name) { if(size)*size=(UInt32)[name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1;if(writable)*writable=false;s=0; } }
-@@ -84,27 +172,53 @@
+     @autoreleasepool {
++        UInt32 answered=0;OSStatus status=0;
++        if(isModel(device) && modelDeviceSize(property,&answered,&status)) {
++            if(!status) { if(size)*size=answered;if(writable)*writable=false; }
++            report(__func__,property,status,status==0&&size?*size:0);return status;
++        }
++        device=nativeObject(device);
+         OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,UInt32 *,Boolean *)=native(__func__);
+         OSStatus s=f?f(device,channel,input,property,size,writable):-4;
+         if(s && device==defaultOutputDevice && !input && property=='name') { NSString *name=outputName();if(name) { if(size)*size=(UInt32)[name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1;if(writable)*writable=false;s=0; } }
+@@ -115,29 +185,59 @@
+         report(__func__,property,s,s==0&&size?*size:0);return s;
      }
-     report(__func__,property,s,s==0&&size?*size:0);return s;
  }
 +// The route's nominal rate ('nsrt') or IO buffer frames ('fsz#'), from the activated audio session.
 +static OSStatus routeFormat(UInt32 property,UInt32 capacity,UInt32 *size,void *data) {
@@ -168,70 +207,76 @@
 +    return s;
 +}
  OSStatus AudioDeviceGetProperty(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,void *data) {
-+    UInt32 capacity=size?*size:0;
-+    if(isModel(device) && (property=='name' || property=='nsrt' || property=='fsz#' || property=='srnd')) {
-+        OSStatus s;
-+        if(property=='name')s=copyName(capacity,size,data);
-+        else if(property=='srnd') {
-+            if(!size || !data || capacity<modelLayoutSize) { if(size)*size=modelLayoutSize;s='!siz'; }
-+            else { modelLayout(data);*size=modelLayoutSize;s=0; }
-+        } else s=routeFormat(property,capacity,size,data);
-+        report(__func__,property,s,s==0&&size?*size:0);return s;
-+    }
-+    device=nativeObject(device);
-     OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,UInt32 *,void *)=native(__func__);
--    UInt32 capacity=size?*size:0;OSStatus s=f?f(device,channel,input,property,size,data):-4;
-+    OSStatus s=f?f(device,channel,input,property,size,data):-4;
-     if(s && device==defaultOutputDevice && !input && property=='name')s=copyName(capacity,size,data);
--    if(device==defaultOutputDevice && !input && (property=='nsrt' || property=='fsz#')) {
--        // The legacy iOS hardware API may return success with a zero nominal
--        // rate. RemoteIO's route comes from the activated audio session.
--        NSString *route=outputName();AVAudioSession *session=AVAudioSession.sharedInstance;
--        Float64 rate=session.sampleRate;UInt32 frames=(UInt32)llround(rate*session.IOBufferDuration);
--        UInt32 required=property=='nsrt'?sizeof rate:sizeof frames;
--        if(!route || rate<=0 || (property=='fsz#' && !frames))s='what';
--        else if(!size || !data || capacity<required) { if(size)*size=required;s='!siz'; }
--        else { memcpy(data,property=='nsrt'?(const void *)&rate:(const void *)&frames,required);*size=required;s=0; }
--        AKLogC("audio route nominal_rate=%.0f buffer_frames=%u",rate,(unsigned)frames);
--    }
-+    // The legacy iOS hardware API may return success with a zero nominal
-+    // rate. RemoteIO's route comes from the activated audio session.
-+    if(device==defaultOutputDevice && !input && (property=='nsrt' || property=='fsz#'))s=routeFormat(property,capacity,size,data);
-     report(__func__,property,s,s==0&&size?*size:0);return s;
+     @autoreleasepool {
++        UInt32 capacity=size?*size:0;
++        if(isModel(device) && (property=='name' || property=='nsrt' || property=='fsz#' || property=='srnd')) {
++            OSStatus s;
++            if(property=='name')s=copyName(capacity,size,data);
++            else if(property=='srnd') {
++                if(!size || !data || capacity<modelLayoutSize) { if(size)*size=modelLayoutSize;s='!siz'; }
++                else { modelLayout(data);*size=modelLayoutSize;s=0; }
++            } else s=routeFormat(property,capacity,size,data);
++            report(__func__,property,s,s==0&&size?*size:0);return s;
++        }
++        device=nativeObject(device);
+         OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,UInt32 *,void *)=native(__func__);
+-        UInt32 capacity=size?*size:0;OSStatus s=f?f(device,channel,input,property,size,data):-4;
++        OSStatus s=f?f(device,channel,input,property,size,data):-4;
+         if(s && device==defaultOutputDevice && !input && property=='name')s=copyName(capacity,size,data);
+-        if(device==defaultOutputDevice && !input && (property=='nsrt' || property=='fsz#')) {
+-            // The legacy iOS hardware API may return success with a zero nominal
+-            // rate. RemoteIO's route comes from the activated audio session.
+-            NSString *route=outputName();AVAudioSession *session=AVAudioSession.sharedInstance;
+-            Float64 rate=session.sampleRate;UInt32 frames=(UInt32)llround(rate*session.IOBufferDuration);
+-            UInt32 required=property=='nsrt'?sizeof rate:sizeof frames;
+-            if(!route || rate<=0 || (property=='fsz#' && !frames))s='what';
+-            else if(!size || !data || capacity<required) { if(size)*size=required;s='!siz'; }
+-            else { memcpy(data,property=='nsrt'?(const void *)&rate:(const void *)&frames,required);*size=required;s=0; }
+-            AKLogC("audio route nominal_rate=%.0f buffer_frames=%u",rate,(unsigned)frames);
+-        }
++        // The legacy iOS hardware API may return success with a zero nominal
++        // rate. RemoteIO's route comes from the activated audio session.
++        if(device==defaultOutputDevice && !input && (property=='nsrt' || property=='fsz#'))s=routeFormat(property,capacity,size,data);
+         report(__func__,property,s,s==0&&size?*size:0);return s;
+     }
  }
  OSStatus AudioDeviceSetProperty(AudioDeviceID device,const void *when,UInt32 channel,Boolean input,UInt32 property,UInt32 size,const void *data) {
-+    device=nativeObject(device);
-     OSStatus (*f)(AudioDeviceID,const void *,UInt32,Boolean,UInt32,UInt32,const void *)=native(__func__);
-     OSStatus s=f?f(device,when,channel,input,property,size,data):-4;report(__func__,property,s,size);return s;
- }
+     @autoreleasepool {
++        device=nativeObject(device);
+         OSStatus (*f)(AudioDeviceID,const void *,UInt32,Boolean,UInt32,UInt32,const void *)=native(__func__);
+         OSStatus s=f?f(device,when,channel,input,property,size,data):-4;report(__func__,property,s,size);return s;
++    }
++}
 +typedef OSStatus (*DeviceListener)(AudioDeviceID,UInt32,Boolean,UInt32,void *);
 +OSStatus AudioDeviceAddPropertyListener(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener,void *context) {
-+    if(isModel(device)) { report(__func__,property,0,0);return 0; }
-+    OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,DeviceListener,void *)=native(__func__);
-+    return f?f(device,channel,input,property,listener,context):-4;
++    @autoreleasepool {
++        if(isModel(device)) { report(__func__,property,0,0);return 0; }
++        OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,DeviceListener,void *)=native(__func__);
++        return f?f(device,channel,input,property,listener,context):-4;
++    }
 +}
 +OSStatus AudioDeviceRemovePropertyListener(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener) {
-+    if(isModel(device))return 0;
-+    OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,DeviceListener)=native(__func__);
-+    return f?f(device,channel,input,property,listener):-4;
-+}
--
-+
- // The property API (Wine's Mac audio driver asks through it). iPadOS's own
- // answers name no device with output channels; the one output device is the
-@@ -118,6 +232,7 @@
++    @autoreleasepool {
++        if(isModel(device))return 0;
++        OSStatus (*f)(AudioDeviceID,UInt32,Boolean,UInt32,DeviceListener)=native(__func__);
++        return f?f(device,channel,input,property,listener):-4;
+     }
+ }
+
+@@ -153,7 +253,7 @@
  static NSString *const AKOutputUID=@"TolkaraOutput";
  static AudioDeviceID routeDevice(void) {
      if(!outputName())return 0;
+-    if(AKSessionAudioOnly()) { defaultOutputDevice=AK_SESSION_OUTPUT_DEVICE;return AK_SESSION_OUTPUT_DEVICE; }
 +    if(avoidHAL())return AKAudioModelDevice;
      OSStatus (*get)(UInt32,UInt32 *,void *)=native("AudioHardwareGetProperty");
      UInt32 device=0,size=sizeof device;
      return get && !get('dOut',&size,&device) && size==sizeof device ? device : 0;
-@@ -125,7 +240,13 @@
+@@ -161,7 +261,13 @@
  // The size of a property this adapter answers, or 0 when the system answers.
  static UInt32 answeredSize(UInt32 object,const AKPropertyAddress *address,AudioDeviceID route) {
      if(!route || !address)return 0;
--    if(object==1)return address->mSelector=='dOut' || address->mSelector=='dev#' ? sizeof(AudioDeviceID) : 0;
+-    if(object==1)return address->mSelector=='dOut' || address->mSelector=='sOut' || address->mSelector=='dIn ' || address->mSelector=='dev#' ? sizeof(AudioDeviceID) : 0;
 +    if(object==1) {
 +        switch(address->mSelector) {
 +            case 'dOut': case 'dev#': return sizeof(AudioDeviceID);
@@ -242,37 +287,41 @@
      if(object!=route)return 0;
      switch(address->mSelector) {
          case 'slay': return (UInt32)(offsetof(AudioBufferList,mBuffers)+(address->mScope=='inpt'?0:sizeof(AudioBuffer)));
-@@ -139,7 +260,7 @@
- OSStatus AudioObjectGetPropertyDataSize(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size) {
-     UInt32 answered=answeredSize(object,address,routeDevice());
-     if(answered) { if(!size)return '!siz';*size=answered==UINT32_MAX?0:answered;return 0; }
--    PropertySize f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size):'who?';
-+    PropertySize f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size):'who?';
+@@ -176,7 +282,7 @@
+     @autoreleasepool {
+         UInt32 answered=answeredSize(object,address,routeDevice());
+         if(answered) { if(!size)return '!siz';*size=answered==UINT32_MAX?0:answered;return 0; }
+-        PropertySize f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size):'who?';
++        PropertySize f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size):'who?';
+     }
  }
  OSStatus AudioObjectGetPropertyData(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size,void *data) {
-     AudioDeviceID route=routeDevice();
-@@ -147,12 +268,12 @@
-     if(route && object==1 && address && address->mSelector=='uidd' && qualifierSize==sizeof(CFStringRef) && qualifier && size && *size>=sizeof route && data &&
-        [(__bridge NSString *)*(CFStringRef const *)qualifier isEqualToString:AKOutputUID]) { memcpy(data,&route,sizeof route);*size=sizeof route;return 0; }
-     UInt32 answered=answeredSize(object,address,route);
--    if(!answered) { PropertyData f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size,data):'who?'; }
-+    if(!answered) { PropertyData f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size,data):'who?'; }
-     if(answered==UINT32_MAX) { if(size)*size=0;return 0; }
-     if(!size || !data || *size<answered)return '!siz';
-     AVAudioSession *session=AVAudioSession.sharedInstance;
-     switch(address->mSelector) {
--        case 'dOut': case 'dev#': memcpy(data,&route,sizeof route);break;
-+        case 'dOut': case 'dev#': case 'dIn ': case 'sOut': memcpy(data,&route,sizeof route);break;
-         case 'slay': {
-             AudioBufferList *buffers=data;
-             buffers->mNumberBuffers=address->mScope=='inpt'?0:1;
-@@ -169,5 +290,39 @@
- OSStatus AudioObjectSetPropertyData(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 size,const void *data) {
-     // The route's volume belongs to the user; a program's own level is applied in its mix.
-     if(address && address->mSelector=='volm' && object && object==routeDevice())return 0;
--    PropertySet f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size,data):'who?';
-+    PropertySet f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size,data):'who?';
- }
+@@ -186,13 +292,12 @@
+         if(route && object==1 && address && address->mSelector=='uidd' && qualifierSize==sizeof(CFStringRef) && qualifier && size && *size>=sizeof route && data &&
+            [(__bridge NSString *)*(CFStringRef const *)qualifier isEqualToString:AKOutputUID]) { memcpy(data,&route,sizeof route);*size=sizeof route;return 0; }
+         UInt32 answered=answeredSize(object,address,route);
+-        if(!answered) { PropertyData f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size,data):'who?'; }
++        if(!answered) { PropertyData f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size,data):'who?'; }
+         if(answered==UINT32_MAX) { if(size)*size=0;return 0; }
+         if(!size || !data || *size<answered)return '!siz';
+         AVAudioSession *session=AVAudioSession.sharedInstance;
+         switch(address->mSelector) {
+-            case 'dOut': case 'sOut': case 'dev#': memcpy(data,&route,sizeof route);break;
+-            case 'dIn ': { UInt32 input=0;memcpy(data,&input,sizeof input);break; }
++            case 'dOut': case 'dev#': case 'dIn ': case 'sOut': memcpy(data,&route,sizeof route);break;
+             case 'slay': {
+                 AudioBufferList *buffers=data;
+                 buffers->mNumberBuffers=address->mScope=='inpt'?0:1;
+@@ -211,6 +316,52 @@
+     @autoreleasepool {
+         // The route's volume belongs to the user; a program's own level is applied in its mix.
+         if(address && address->mSelector=='volm' && object && object==routeDevice())return 0;
+-        PropertySet f=native(__func__);return f?f(object,address,qualifierSize,qualifier,size,data):'who?';
+-    }
+-}
++        PropertySet f=native(__func__);return f?f(nativeObject(object),address,qualifierSize,qualifier,size,data):'who?';
++    }
++}
 +// The rest of the property API the model answers without iOS (patch 0065): whether it has a property, whether one can
 +// be set (nothing of the model's), and listeners on the system or the model's device (taken, never called). With the
 +// HAL in use these go to iOS exactly as the re-exported framework did.
@@ -284,40 +333,57 @@
 +    return avoidHAL() && (answeredSize(object,address,route) || (route && object==1 && address && address->mSelector=='uidd'));
 +}
 +Boolean AudioObjectHasProperty(UInt32 object,const AKPropertyAddress *address) {
-+    if(modelHas(object,address))return true;
-+    Boolean (*f)(UInt32,const AKPropertyAddress *)=native(__func__);return f?f(nativeObject(object),address):false;
++    @autoreleasepool {
++        if(modelHas(object,address))return true;
++        Boolean (*f)(UInt32,const AKPropertyAddress *)=native(__func__);return f?f(nativeObject(object),address):false;
++    }
 +}
 +OSStatus AudioObjectIsPropertySettable(UInt32 object,const AKPropertyAddress *address,Boolean *settable) {
-+    if(modelHas(object,address)) { if(!settable)return '!siz';*settable=false;return 0; }
-+    OSStatus (*f)(UInt32,const AKPropertyAddress *,Boolean *)=native(__func__);return f?f(nativeObject(object),address,settable):'who?';
++    @autoreleasepool {
++        if(modelHas(object,address)) { if(!settable)return '!siz';*settable=false;return 0; }
++        OSStatus (*f)(UInt32,const AKPropertyAddress *,Boolean *)=native(__func__);return f?f(nativeObject(object),address,settable):'who?';
++    }
 +}
 +OSStatus AudioObjectAddPropertyListener(UInt32 object,const AKPropertyAddress *address,ObjectListener listener,void *context) {
-+    if(modelObject(object))return 0;
-+    OSStatus (*f)(UInt32,const AKPropertyAddress *,ObjectListener,void *)=native(__func__);return f?f(object,address,listener,context):'who?';
++    @autoreleasepool {
++        if(modelObject(object))return 0;
++        OSStatus (*f)(UInt32,const AKPropertyAddress *,ObjectListener,void *)=native(__func__);return f?f(object,address,listener,context):'who?';
++    }
 +}
 +OSStatus AudioObjectRemovePropertyListener(UInt32 object,const AKPropertyAddress *address,ObjectListener listener,void *context) {
-+    if(modelObject(object))return 0;
-+    OSStatus (*f)(UInt32,const AKPropertyAddress *,ObjectListener,void *)=native(__func__);return f?f(object,address,listener,context):'who?';
++    @autoreleasepool {
++        if(modelObject(object))return 0;
++        OSStatus (*f)(UInt32,const AKPropertyAddress *,ObjectListener,void *)=native(__func__);return f?f(object,address,listener,context):'who?';
++    }
 +}
 +OSStatus AudioObjectAddPropertyListenerBlock(UInt32 object,const AKPropertyAddress *address,dispatch_queue_t queue,ObjectListenerBlock listener) {
-+    if(modelObject(object))return 0;
-+    OSStatus (*f)(UInt32,const AKPropertyAddress *,dispatch_queue_t,ObjectListenerBlock)=native(__func__);return f?f(object,address,queue,listener):'who?';
++    @autoreleasepool {
++        if(modelObject(object))return 0;
++        OSStatus (*f)(UInt32,const AKPropertyAddress *,dispatch_queue_t,ObjectListenerBlock)=native(__func__);return f?f(object,address,queue,listener):'who?';
++    }
 +}
 +OSStatus AudioObjectRemovePropertyListenerBlock(UInt32 object,const AKPropertyAddress *address,dispatch_queue_t queue,ObjectListenerBlock listener) {
-+    if(modelObject(object))return 0;
-+    OSStatus (*f)(UInt32,const AKPropertyAddress *,dispatch_queue_t,ObjectListenerBlock)=native(__func__);return f?f(object,address,queue,listener):'who?';
++    @autoreleasepool {
++        if(modelObject(object))return 0;
++        OSStatus (*f)(UInt32,const AKPropertyAddress *,dispatch_queue_t,ObjectListenerBlock)=native(__func__);return f?f(object,address,queue,listener):'who?';
++    }
 +}
+diff --git a/translation/AudioToolbox/Output.m b/translation/AudioToolbox/Output.m
 --- a/translation/AudioToolbox/Output.m
 +++ b/translation/AudioToolbox/Output.m
-@@ -3,6 +3,7 @@
+@@ -1,9 +1,10 @@
+ #import <AudioToolbox/AudioToolbox.h>
+ #import <AVFAudio/AVFAudio.h>
  #import "AKSupport.h"
+-#import "SessionAudio.h"
  #include <dlfcn.h>
  #include <stdatomic.h>
++#include <string.h>
 +#import "AKAudioModel.h"
- // The probe wraps every audio callback and scans its output.  Audio playback
- // itself is required for background survival; this measurement is not.
+ // Process lifetime protection is required even when diagnostics are off.
  static BOOL renderProbeEnabled(void) {
-@@ -57,10 +58,19 @@
+     static BOOL enabled; static dispatch_once_t once;
+@@ -77,14 +78,19 @@
      AudioComponent component=AudioComponentInstanceGetComponent(unit);
      return component && !AudioComponentGetDescription(component,&description) && description.componentType==kAudioUnitType_Output && description.componentSubType==kAudioUnitSubType_RemoteIO;
  }
@@ -326,10 +392,12 @@
 +static _Atomic unsigned halForwards;
 +unsigned TKAudioToolboxHALForwards(void) { return halForwards; }
  static OSStatus defaultOutput(UInt32 *device) {
+-    if(AKSessionAudioOnly()) {
 +    if(AKAudioAvoidHAL()) {
-+        if(!AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
+         if(!AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
+-        *device=AK_SESSION_OUTPUT_DEVICE;return 0;
 +        *device=AKAudioModelDevice;return 0;
-+    }
+     }
      static OSStatus (*get)(UInt32,UInt32 *,void *);static dispatch_once_t once;
      dispatch_once(&once,^{void *library=dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio",RTLD_NOW|RTLD_LOCAL);get=library?dlsym(library,"AudioHardwareGetProperty"):NULL;});
      if(!get || !AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
@@ -337,7 +405,7 @@
      UInt32 size=sizeof *device;return get('dOut',&size,device);
  }
  AudioComponent AudioComponentFindNext(AudioComponent previous,const AudioComponentDescription *description) {
-@@ -80,6 +90,11 @@
+@@ -104,6 +110,11 @@
          dispatch_once(&once,^{ ask=(TKWolkaraForeverPlaybackRequest)dlsym(RTLD_DEFAULT,"TKWolkaraForeverRequestGamePlayback"); });
          BOOL active=ask?ask():NO;
          AKLog(@"audio playback session active=%d",active);
@@ -349,3 +417,299 @@
      }
      AudioComponent component=f(previous,&mapped);
      AKLogC("audio component type=%#x subtype=%#x mapped=%#x found=%d",(unsigned)description->componentType,(unsigned)description->componentSubType,(unsigned)mapped.componentSubType,component!=NULL);
+diff --git a/tests/test_audio_hardware_pool.m b/tests/test_audio_hardware_pool.m
+--- a/tests/test_audio_hardware_pool.m
++++ b/tests/test_audio_hardware_pool.m
+@@ -1,5 +1,5 @@
+-// A native HAL implementation may autorelease even through a C API. The caller
+-// deliberately has no pool: every adapter call must drain native temporaries.
++// Native HAL can autorelease even through a C API. The caller has no pool:
++// each adapter entry point must drain native temporaries before returning.
+ #import <Foundation/Foundation.h>
+ #import <AVFAudio/AVFAudio.h>
+ #include <dlfcn.h>
+@@ -7,37 +7,217 @@
+ #include <stdatomic.h>
+ #include <assert.h>
+ static atomic_uint released;
++static _Thread_local OSStatus expected;
+ @interface AudioTemporary : NSObject @end
+ @implementation AudioTemporary
+ - (void)dealloc { atomic_fetch_add(&released,1); }
+ @end
+ extern void *objc_autorelease(void *);
+-static OSStatus fakeInfo(UInt32 property,UInt32 *size,Boolean *writable) {
++static OSStatus temporary(void) {
+     (void)objc_autorelease((__bridge_retained void *)[AudioTemporary new]);
+-    *size=123;*writable=false;
+-    return property ? 0 : -4;
++    return expected;
+ }
+ static void *testOpen(const char *path,int flags) { (void)path;(void)flags;return (void *)1; }
+-static void *testSymbol(void *handle,const char *name) {
+-    (void)handle;return !strcmp(name,"AudioHardwareGetPropertyInfo")?(void *)fakeInfo:NULL;
+-}
++static void *testSymbol(void *handle,const char *name);
+ #define dlopen testOpen
+ #define dlsym testSymbol
+ #include "../translation/CoreAudio/Hardware.m"
+ #undef dlopen
+ #undef dlsym
++
++enum { Device=42, Property='tst!', Channel=2, Data=123, Iterations=2000, EntryPoints=18 };
++static int argument;
++static dispatch_queue_t callbackQueue;
++static OSStatus hardwareCallback(UInt32 property,void *context) {
++    (void)property;(void)context;assert(!"unexpected callback");return -4;
++}
++static OSStatus deviceCallback(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,void *context) {
++    (void)device;(void)channel;(void)input;(void)property;(void)context;assert(!"unexpected callback");return -4;
++}
++static OSStatus objectCallback(UInt32 object,UInt32 count,const AKPropertyAddress *addresses,void *context) {
++    (void)object;(void)count;(void)addresses;(void)context;assert(!"unexpected callback");return -4;
++}
++static ObjectListenerBlock const blockCallback=^(UInt32 count,const AKPropertyAddress *addresses) {
++    (void)count;(void)addresses;assert(!"unexpected callback");
++};
++static void assertDevice(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property) {
++    assert(device==Device && channel==Channel && input && property==Property);
++}
++static void assertObject(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier) {
++    assert(object==Device && address && address->mSelector==Property && address->mScope=='inpt' && address->mElement==Channel);
++    if(qualifierSize || qualifier)assert(qualifierSize==sizeof argument && qualifier==&argument);
++}
++
++static OSStatus fakeInfo(UInt32 property,UInt32 *size,Boolean *writable) {
++    assert(property==Property && size && writable);
++    *size=sizeof(UInt32);*writable=true;
++    return temporary();
++}
++static OSStatus fakeGet(UInt32 property,UInt32 *size,void *data) {
++    assert(size && *size==sizeof(UInt32) && data);
++    // The object queries may fetch a route ID before forwarding. Return an
++    // unrelated ID so the named test object cannot be mistaken for the route.
++    if(property=='dOut') { *(UInt32 *)data=Device+1;return noErr; }
++    assert(property==Property);*(UInt32 *)data=Data;
++    return temporary();
++}
++static OSStatus fakeHardwareAdd(UInt32 property,HardwareListener listener,void *context) {
++    assert(property==Property && listener==hardwareCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeHardwareRemove(UInt32 property,HardwareListener listener) {
++    assert(property==Property && listener==hardwareCallback);
++    return temporary();
++}
++static OSStatus fakeDeviceInfo(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,Boolean *writable) {
++    assertDevice(device,channel,input,property);
++    return fakeInfo(property,size,writable);
++}
++static OSStatus fakeDeviceGet(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,UInt32 *size,void *data) {
++    assertDevice(device,channel,input,property);
++    return fakeGet(property,size,data);
++}
++static OSStatus fakeDeviceSet(AudioDeviceID device,const void *when,UInt32 channel,Boolean input,UInt32 property,UInt32 size,const void *data) {
++    assertDevice(device,channel,input,property);
++    assert(when==&argument && size==sizeof(UInt32) && data && *(const UInt32 *)data==Data);
++    return temporary();
++}
++static OSStatus fakeDeviceAdd(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener,void *context) {
++    assertDevice(device,channel,input,property);
++    assert(listener==deviceCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeDeviceRemove(AudioDeviceID device,UInt32 channel,Boolean input,UInt32 property,DeviceListener listener) {
++    assertDevice(device,channel,input,property);
++    assert(listener==deviceCallback);
++    return temporary();
++}
++static OSStatus fakeSize(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size);*size=sizeof(CFStringRef);
++    return temporary();
++}
++static OSStatus fakeData(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 *size,void *data) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size && *size==sizeof(CFStringRef) && data);
++    if(!expected) {
++        CFStringRef value=CFBridgingRetain([NSString stringWithFormat:@"native route %u",(unsigned)object]);
++        memcpy(data,&value,sizeof value);
++    }
++    return temporary();
++}
++static OSStatus fakeSet(UInt32 object,const AKPropertyAddress *address,UInt32 qualifierSize,const void *qualifier,UInt32 size,const void *data) {
++    assertObject(object,address,qualifierSize,qualifier);
++    assert(qualifier && size==sizeof(UInt32) && data && *(const UInt32 *)data==Data);
++    return temporary();
++}
++static Boolean fakeHas(UInt32 object,const AKPropertyAddress *address) {
++    assertObject(object,address,0,NULL);
++    return temporary()==noErr;
++}
++static OSStatus fakeSettable(UInt32 object,const AKPropertyAddress *address,Boolean *settable) {
++    assertObject(object,address,0,NULL);assert(settable);*settable=true;
++    return temporary();
++}
++static OSStatus fakeListener(UInt32 object,const AKPropertyAddress *address,ObjectListener listener,void *context) {
++    assertObject(object,address,0,NULL);
++    assert(listener==objectCallback && context==&argument);
++    return temporary();
++}
++static OSStatus fakeListenerBlock(UInt32 object,const AKPropertyAddress *address,dispatch_queue_t queue,ObjectListenerBlock listener) {
++    assertObject(object,address,0,NULL);
++    assert(queue==callbackQueue && listener==blockCallback);
++    return temporary();
++}
++static void *testSymbol(void *handle,const char *name) {
++    (void)handle;
++#define FAKE(symbol,fn) if(!strcmp(name,#symbol))return (void *)fn
++    FAKE(AudioHardwareGetPropertyInfo,fakeInfo);
++    FAKE(AudioHardwareGetProperty,fakeGet);
++    FAKE(AudioHardwareAddPropertyListener,fakeHardwareAdd);
++    FAKE(AudioHardwareRemovePropertyListener,fakeHardwareRemove);
++    FAKE(AudioDeviceGetPropertyInfo,fakeDeviceInfo);
++    FAKE(AudioDeviceGetProperty,fakeDeviceGet);
++    FAKE(AudioDeviceSetProperty,fakeDeviceSet);
++    FAKE(AudioDeviceAddPropertyListener,fakeDeviceAdd);
++    FAKE(AudioDeviceRemovePropertyListener,fakeDeviceRemove);
++    FAKE(AudioObjectGetPropertyDataSize,fakeSize);
++    FAKE(AudioObjectGetPropertyData,fakeData);
++    FAKE(AudioObjectSetPropertyData,fakeSet);
++    FAKE(AudioObjectHasProperty,fakeHas);
++    FAKE(AudioObjectIsPropertySettable,fakeSettable);
++    FAKE(AudioObjectAddPropertyListener,fakeListener);
++    FAKE(AudioObjectRemovePropertyListener,fakeListener);
++    FAKE(AudioObjectAddPropertyListenerBlock,fakeListenerBlock);
++    FAKE(AudioObjectRemovePropertyListenerBlock,fakeListenerBlock);
++#undef FAKE
++    return NULL;
++}
++
+ static void *worker(void *unused) {
+     (void)unused;
+-    for(unsigned i=0;i<2000;i++) {
+-        UInt32 size=0;Boolean writable=true;
+-        assert(AudioHardwareGetPropertyInfo(i%2,&size,&writable)==(i%2?0:-4));
+-        assert(size==123 && !writable);
+-        assert(atomic_load(&released)==i+1); // before thread exit or an outer pool
++    unsigned calls=0;
++    const AKPropertyAddress address={.mSelector=Property,.mScope='inpt',.mElement=Channel};
++    const UInt32 input=Data;
++    for(unsigned i=0;i<Iterations;i++) {
++        expected=i%2?noErr:-4;
++#define CHECK(call,result) do { \
++    assert((call)==(result)); \
++    assert(atomic_load(&released)==++calls && #call); \
++} while(0)
++        UInt32 size=0,output=0;Boolean writable=false;
++        CHECK(AudioHardwareGetPropertyInfo(Property,&size,&writable),expected);
++        assert(size==sizeof output && writable);
++        CHECK(AudioHardwareGetProperty(Property,&size,&output),expected);
++        assert(size==sizeof output && output==Data);
++        CHECK(AudioHardwareAddPropertyListener(Property,hardwareCallback,&argument),expected);
++        CHECK(AudioHardwareRemovePropertyListener(Property,hardwareCallback),expected);
++        size=0;writable=false;
++        CHECK(AudioDeviceGetPropertyInfo(Device,Channel,true,Property,&size,&writable),expected);
++        assert(size==sizeof output && writable);
++        output=0;
++        CHECK(AudioDeviceGetProperty(Device,Channel,true,Property,&size,&output),expected);
++        assert(size==sizeof output && output==Data);
++        CHECK(AudioDeviceSetProperty(Device,&argument,Channel,true,Property,sizeof input,&input),expected);
++        CHECK(AudioDeviceAddPropertyListener(Device,Channel,true,Property,deviceCallback,&argument),expected);
++        CHECK(AudioDeviceRemovePropertyListener(Device,Channel,true,Property,deviceCallback),expected);
++
++        size=0;
++        CHECK(AudioObjectGetPropertyDataSize(Device,&address,sizeof argument,&argument,&size),expected);
++        assert(size==sizeof(CFStringRef));
++        CFStringRef value=NULL;
++        CHECK(AudioObjectGetPropertyData(Device,&address,sizeof argument,&argument,&size,&value),expected);
++        if(expected)assert(!value);
++        else {
++            assert(value && CFEqual(value,CFSTR("native route 42"))); // +1 lives beyond the pool
++            CFRelease(value);
++        }
++        CHECK(AudioObjectSetPropertyData(Device,&address,sizeof argument,&argument,sizeof input,&input),expected);
++        CHECK(AudioObjectHasProperty(Device,&address),expected==noErr);
++        writable=false;
++        CHECK(AudioObjectIsPropertySettable(Device,&address,&writable),expected);
++        assert(writable);
++        CHECK(AudioObjectAddPropertyListener(Device,&address,objectCallback,&argument),expected);
++        CHECK(AudioObjectRemovePropertyListener(Device,&address,objectCallback,&argument),expected);
++        CHECK(AudioObjectAddPropertyListenerBlock(Device,&address,callbackQueue,blockCallback),expected);
++        CHECK(AudioObjectRemovePropertyListenerBlock(Device,&address,callbackQueue,blockCallback),expected);
++#undef CHECK
+     }
++    assert(calls==EntryPoints*Iterations);
+     return NULL;
+ }
++
+ int main(void) {
++    @autoreleasepool {
++        // Substitute native symbols; leave the real HAL and hardware untouched.
++        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{AKAudioAvoidHALDefaultsKey:@NO}
++                                                       forName:NSArgumentDomain];
++        assert(!AKAudioAvoidHAL());
++        callbackQueue=dispatch_queue_create("test.audio.property-listener",DISPATCH_QUEUE_SERIAL);
++    }
+     pthread_t thread;assert(!pthread_create(&thread,NULL,worker,NULL));
+     assert(!pthread_join(thread,NULL));
+-    puts("audio C API drains native temporaries on success and failure: PASS");
+-}
++    assert(atomic_load(&released)==EntryPoints*Iterations);
++    printf("AUDIO_HARDWARE_POOL_PASS: %u entry points, %u worker calls drained before return; +1 CF results survive\n",
++           (unsigned)EntryPoints,atomic_load(&released));
++}
+diff --git a/tests/test_session_audio.m b/tests/test_session_audio.m
+--- a/tests/test_session_audio.m
++++ b/tests/test_session_audio.m
+@@ -1,21 +1,26 @@
+-// The virtual session device must agree across desktop properties and RemoteIO.
++// The product's modeled device must agree across desktop properties and RemoteIO,
++// even when a generic upstream profile's session-only flag is in the environment.
+ #import <Foundation/Foundation.h>
++#import <AVFAudio/AVFAudio.h>
+ #import <AudioToolbox/AudioToolbox.h>
+-#import "SessionAudio.h"
++#import "AKAudioModel.h"
+ #include <assert.h>
+-typedef struct { UInt32 mSelector,mScope,mElement; } Address;
+-extern OSStatus AudioHardwareGetProperty(UInt32,UInt32 *,void *);
+-extern OSStatus AudioObjectGetPropertyData(UInt32,const Address *,UInt32,const void *,UInt32 *,void *);
++// Reuse the existing hardware fixture's playback provider and duplex setup.
++#define main audioHardwareFixtureMain
++#include "test_audio_hardware.m"
++#undef main
++extern unsigned TKAudioToolboxHALForwards(void);
+ int main(void) { @autoreleasepool {
+-    assert(AKSessionAudioOnly());
++    const char *generic=getenv("TOLKARA_SESSION_AUDIO_ONLY");
++    assert(generic && !strcmp(generic,"1"));
++    assert(!audioHardwareFixtureMain());
++    AVAudioSession *host=AVAudioSession.sharedInstance;
+     UInt32 device=0,size=sizeof device;
+-    assert(!AudioHardwareGetProperty('dOut',&size,&device) && device==AK_SESSION_OUTPUT_DEVICE);
+-    UInt32 input=123;size=sizeof input;
+-    assert(!AudioHardwareGetProperty('dIn ',&size,&input) && !input);
++    assert(!AudioHardwareGetProperty('dOut',&size,&device) && device==AKAudioModelDevice);
++    UInt32 input=0;size=sizeof input;
++    assert(!AudioHardwareGetProperty('dIn ',&size,&input) && input==device);
+     UInt32 other=0;size=sizeof other;Address output={'dOut','glob',0};
+     assert(!AudioObjectGetPropertyData(1,&output,0,NULL,&size,&other) && other==device);
+-    Address unknown={'xxxx','glob',0};size=sizeof other;
+-    assert(AudioObjectGetPropertyData(device,&unknown,0,NULL,&size,&other));
+     AudioComponentDescription description={.componentType=kAudioUnitType_Output,.componentSubType='ahal',.componentManufacturer=kAudioUnitManufacturer_Apple};
+     AudioComponent component=AudioComponentFindNext(NULL,&description);assert(component);
+     AudioComponentInstance unit=NULL;assert(!AudioComponentInstanceNew(component,&unit));
+@@ -24,6 +29,11 @@
+     assert(AudioUnitSetProperty(unit,2000,kAudioUnitScope_Global,0,&other,sizeof other)==kAudioUnitErr_InvalidPropertyValue);
+     size=sizeof other;other=0;
+     assert(!AudioUnitGetProperty(unit,2000,kAudioUnitScope_Global,0,&other,&size) && other==device);
++    assert([host.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]);
+     assert(!AudioComponentInstanceDispose(unit));
+-    puts("session-only audio: shared device identity, no input, unknown property error, RemoteIO selection: PASS");
++    assert(!TKCoreAudioHALForwards() && !TKAudioToolboxHALForwards());
++    Address unknown={'xxxx','glob',0};size=sizeof other;
++    (void)AudioObjectGetPropertyData(device,&unknown,0,NULL,&size,&other);
++    assert(TKCoreAudioHALForwards()>0 && !TKAudioToolboxHALForwards());
++    puts("AUDIO_SESSION_MODEL_PASS: shared device identity, host duplex, zero known-property HAL calls, native fallback");
+ } }

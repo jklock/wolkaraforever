@@ -1,7 +1,4 @@
-# Everything validate.sh runs except the iPad rows, on GitHub's machines, split into its own
-# groups (validate.sh --group) and run side by side. Never automatic: start it from the Actions
-# tab with "Run workflow" for any branch or tag. Pull requests never invoke this workflow.
-
+# Never run or rerun a manual workflow or job unless the user directly requests that run.
 name: Validate (manual)
 
 on:

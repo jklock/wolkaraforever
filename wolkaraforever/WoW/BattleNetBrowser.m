@@ -54,6 +54,7 @@ static NSString *const KeptStoreIdentifier=@"471E22A7-3C7E-46B1-BEDF-31410666123
     [NSUserDefaults.standardUserDefaults setBool:on forKey:StaySignedInKey];
     WKLog("battle-login", @"stay signed in %@", on?@"on":@"off");
     if (on) { if (completion) completion(); return; }
+    [TKBattleNetSession clear];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:KeptSessionKey];
     [[self keptDataStore] removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
                               modifiedSince:NSDate.distantPast completionHandler:^{
@@ -115,8 +116,8 @@ static NSString *const KeptStoreIdentifier=@"471E22A7-3C7E-46B1-BEDF-31410666123
     [_web loadRequest:[NSURLRequest requestWithURL:url]];
     __weak typeof(self) weakSelf=self;
     // A kept session answers with a ticket almost at once; if Battle.net shows its page instead,
-    // five seconds is the end of the silent attempt and the visible browser takes over.
-    _deadline=[NSTimer scheduledTimerWithTimeInterval:_silent?5:600 repeats:NO block:^(__unused NSTimer *timer) {
+    // twelve seconds is the end of the silent attempt and the visible browser takes over.
+    _deadline=[NSTimer scheduledTimerWithTimeInterval:_silent?12:600 repeats:NO block:^(__unused NSTimer *timer) {
         [weakSelf cancel];
     }];
 }

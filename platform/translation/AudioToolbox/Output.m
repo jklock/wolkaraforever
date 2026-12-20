@@ -1,11 +1,13 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFAudio/AVFAudio.h>
 #import "AKSupport.h"
+#import "SessionAudio.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
 @interface AKAudioRenderProbe : NSObject {
 @public
     AURenderCallbackStruct original;
+    size_t processSlot;
     atomic_uint_fast64_t calls, frames, nonzeroBuffers, errors, silent;
 }
 @end
@@ -29,7 +31,15 @@ static void prepareProbes(void) {
 }
 static OSStatus observeRender(void *context,AudioUnitRenderActionFlags *flags,const AudioTimeStamp *time,UInt32 bus,UInt32 frames,AudioBufferList *buffers) {
     AKAudioRenderProbe *probe=(__bridge AKAudioRenderProbe *)context;
+    if (!AKEnterProcessCallback(probe->processSlot)) {
+        if (buffers) for (UInt32 b=0; b<buffers->mNumberBuffers; b++)
+            if (buffers->mBuffers[b].mData)
+                memset(buffers->mBuffers[b].mData,0,buffers->mBuffers[b].mDataByteSize);
+        if (flags) *flags |= kAudioUnitRenderAction_OutputIsSilence;
+        return noErr;
+    }
     OSStatus status=probe->original.inputProc(probe->original.inputProcRefCon,flags,time,bus,frames,buffers);
+    AKLeaveProcessCallback(probe->processSlot);
     atomic_fetch_add_explicit(&probe->calls,1,memory_order_relaxed);
     atomic_fetch_add_explicit(&probe->frames,frames,memory_order_relaxed);
     if(status)atomic_fetch_add_explicit(&probe->errors,1,memory_order_relaxed);
@@ -51,6 +61,10 @@ static BOOL remoteOutput(AudioUnit unit) {
     return component && !AudioComponentGetDescription(component,&description) && description.componentType==kAudioUnitType_Output && description.componentSubType==kAudioUnitSubType_RemoteIO;
 }
 static OSStatus defaultOutput(UInt32 *device) {
+    if(AKSessionAudioOnly()) {
+        if(!AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
+        *device=AK_SESSION_OUTPUT_DEVICE;return 0;
+    }
     static OSStatus (*get)(UInt32,UInt32 *,void *);static dispatch_once_t once;
     dispatch_once(&once,^{void *library=dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio",RTLD_NOW|RTLD_LOCAL);get=library?dlsym(library,"AudioHardwareGetProperty"):NULL;});
     if(!get || !AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
@@ -85,6 +99,7 @@ OSStatus AudioUnitSetProperty(AudioUnit unit,AudioUnitPropertyID property,AudioU
         else { memcpy(&requested,data,sizeof requested);s=defaultOutput(&current);if(!s && requested!=current)s=kAudioUnitErr_InvalidPropertyValue; }
     } else if(property==kAudioUnitProperty_SetRenderCallback && scope==kAudioUnitScope_Input && element==0 && data && size==sizeof(AURenderCallbackStruct) && remoteOutput(unit)) {
         prepareProbes();AKAudioRenderProbe *probe=[AKAudioRenderProbe new];memcpy(&probe->original,data,size);
+        probe->processSlot=AKCallbackProcess((uintptr_t)probe->original.inputProc);
         if(probe->original.inputProc) {
             AURenderCallbackStruct observed={observeRender,(__bridge void *)probe};
             @synchronized(renderProbes) {
@@ -120,10 +135,26 @@ OSStatus AudioUnitGetProperty(AudioUnit unit,AudioUnitPropertyID property,AudioU
     }
     AKLogC("audio get property=%u scope=%u element=%u status=%d",(unsigned)property,(unsigned)scope,(unsigned)element,(int)s);return s;
 }
+// Diagnostic: with TOLKARA_NO_AUDIO_OUTPUT=1 an output unit is set up but never
+// initialized or started, so nothing is played and its render callback never
+// runs. A simulator started without its window has no audio service, and the
+// system ends the process that initializes a unit there; an application that
+// insists on an output device (Path of Exile 2 does) can still be started.
+static bool AKNoAudioOutput(void) { static int off=-1; if(off<0) off=getenv("TOLKARA_NO_AUDIO_OUTPUT")!=NULL; return off; }
 OSStatus AudioUnitInitialize(AudioUnit unit) {
+    if(AKNoAudioOutput()) { AKLogC("audio initialize skipped (TOLKARA_NO_AUDIO_OUTPUT)"); return 0; }
     OSStatus (*f)(AudioUnit)=native(__func__);OSStatus s=f?f(unit):-4;AKLogC("audio initialize status=%d",(int)s);return s;
 }
+OSStatus AudioUnitUninitialize(AudioUnit unit) {
+    if(AKNoAudioOutput()) return 0;
+    OSStatus (*f)(AudioUnit)=native(__func__);return f?f(unit):-4;
+}
+OSStatus AudioOutputUnitStop(AudioUnit unit) {
+    if(AKNoAudioOutput()) return 0;
+    OSStatus (*f)(AudioUnit)=native(__func__);return f?f(unit):-4;
+}
 OSStatus AudioOutputUnitStart(AudioUnit unit) {
+    if(AKNoAudioOutput()) { AKLogC("audio start skipped (TOLKARA_NO_AUDIO_OUTPUT)"); return 0; }
     OSStatus (*f)(AudioUnit)=native(__func__);OSStatus s=f?f(unit):-4;AKLogC("audio start status=%d",(int)s);
     AVAudioSession *session=AVAudioSession.sharedInstance;
     AKLog(@"audio route types=%@ volume=%.2f sample_rate=%.0f channels=%lu",[session.currentRoute.outputs valueForKey:@"portType"],session.outputVolume,session.sampleRate,(unsigned long)session.outputNumberOfChannels);

@@ -16,9 +16,32 @@
 # Applies to: runtime/NativeGuest.m
 # Upstream: candidate.
 #
+diff --git a/runtime/NativeGuest.m b/runtime/NativeGuest.m
+index 8e723a390c059e21f41c0fe5ae3006c1240e36b7..d654616243f10143985f7c0c7275d4b87a3ee319 100644
 --- a/runtime/NativeGuest.m
 +++ b/runtime/NativeGuest.m
-@@ -1762,9 +1762,17 @@
+@@ -153,7 +153,6 @@ static size_t caller_slot(const void *address) {
+     int slot=gp_slot_of_address((uintptr_t)address);
+     return slot>0?(size_t)slot:gp_current_slot((uintptr_t)address);
+ }
+-static NativeCodeMemory external_quarantine;
+ // Prepared before the launch, while a debugger was there.
+ static NativeCodeMemory reserved_arena;
+ static NativeCodeMemory separate_code_pool, separate_pool_quarantine;
+@@ -314,12 +313,6 @@ static int guest_sigaction(int number,const struct sigaction *action,struct siga
+     }
+     return result;
+ }
+-// Nothing to publish: an enabler outside the app prepared this.
+-static NCPreparation prepare_externally(void *address, size_t size, void *context) {
+-    (void)context;
+-    LOG("[native] arena prepared outside this app address=%p size=%zu\n",address,size);
+-    return NC_PREPARED;
+-}
+ static bool publish(void *address, size_t size, void *context) {
+     (void)context;
+ #if TARGET_OS_SIMULATOR
+@@ -2156,9 +2149,17 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
          LOG("[native] using the arena reserved earlier: %zu bytes\n",guest.arena.size);
      }
      else if(external) {

@@ -9,8 +9,45 @@
 # Upstream: candidate (not submitted) - the package, the licence resources and the
 # scheme setting are the parts upstream might want for itself.
 #
+diff --git a/authorization/App/Integrated.entitlements b/authorization/App/Integrated.entitlements
+--- a/authorization/App/Integrated.entitlements
++++ b/authorization/App/Integrated.entitlements
+@@ -2,21 +2,17 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
+-	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+-	<true/>
+-	<key>com.apple.developer.kernel.increased-memory-limit</key>
+-	<true/>
+-	<key>com.apple.developer.networking.networkextension</key>
+-	<array>
+-		<string>packet-tunnel-provider</string>
+-	</array>
+-	<key>com.apple.security.application-groups</key>
+-	<array>
+-		<string>group.$(TOLKARA_GROUP_BASE).shared</string>
+-	</array>
+-	<key>keychain-access-groups</key>
+-	<array>
+-		<string>$(AppIdentifierPrefix)$(TOLKARA_KEYCHAIN_GROUP)</string>
+-	</array>
++    <key>com.apple.developer.kernel.extended-virtual-addressing</key>
++    <true/>
++    <key>com.apple.developer.kernel.increased-memory-limit</key>
++    <true/>
++    <key>com.apple.developer.networking.networkextension</key>
++    <array>
++        <string>packet-tunnel-provider</string>
++    </array>
++    <key>keychain-access-groups</key>
++    <array>
++        <string>$(AppIdentifierPrefix)$(TOLKARA_KEYCHAIN_GROUP)</string>
++    </array>
+ </dict>
+ </plist>
 diff --git a/project.yml b/project.yml
-index 0d350d7..91c035d 100644
+index 6f053f7..1a5f0c6 100644
 --- a/project.yml
 +++ b/project.yml
 @@ -2,6 +2,10 @@ name: Tolkara
@@ -24,7 +61,7 @@ index 0d350d7..91c035d 100644
  settings:
    base:
      # Signing identity and identifiers come from your ignored local.env through
-@@ -31,6 +35,7 @@ schemes:
+@@ -34,6 +38,7 @@ schemes:
        executable: Tolkara
        # Guest execution must not keep Xcode's debugger attached.
        debugEnabled: false
@@ -32,7 +69,7 @@ index 0d350d7..91c035d 100644
      management:
        shared: true
        isShown: true
-@@ -45,9 +50,18 @@ targetTemplates:
+@@ -58,12 +63,21 @@ targetTemplates:
        - path: runtime
        # The shader-container rewrap, for the Diagnostics menu's captured-shader check.
        - path: translation/Metal/LibraryContainer.m
@@ -47,11 +84,14 @@ index 0d350d7..91c035d 100644
      dependencies:
        - sdk: Security.framework
        - sdk: libz.tbd
+       # The Diagnostics menu's controller check and --trace-controllers read
+       # the framework a guest's gamepad code uses (launcher/App/ControllerProbe.m).
+       - sdk: GameController.framework
 +      - package: ZIPFoundation
      entitlements:
        path: launcher/App.entitlements
        properties:
-@@ -57,8 +71,9 @@ targetTemplates:
+@@ -73,8 +87,9 @@ targetTemplates:
        base:
          PRODUCT_BUNDLE_IDENTIFIER: $(TOLKARA_BUNDLE_ID)
          GENERATE_INFOPLIST_FILE: YES
@@ -62,3 +102,11 @@ index 0d350d7..91c035d 100644
          INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
          INFOPLIST_KEY_UILaunchScreen_Generation: YES
          INFOPLIST_KEY_UIRequiresFullScreen: NO
+@@ -112,7 +127,6 @@ targets:
+         com.apple.developer.kernel.extended-virtual-addressing: true
+         com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+         keychain-access-groups: ["$(AppIdentifierPrefix)$(TOLKARA_KEYCHAIN_GROUP)"]
+-        com.apple.security.application-groups: ["group.$(TOLKARA_GROUP_BASE).shared"]
+     dependencies:
+       - sdk: NetworkExtension.framework
+       - target: LocalAuthorizationTunnel

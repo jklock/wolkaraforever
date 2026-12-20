@@ -4,8 +4,9 @@
 # with TOLKARA_SYSTEM_ROOTS=NO, so it carried no macOS system root certificates.
 # The Forever client validates Battle.net's certificate against those roots, so
 # every login on that artifact was refused with BLZ51900003 - with the
-# experimental browser login and without it. The layer now refuses that switch,
-# and verify_ipa.sh refuses a package with no root list.
+# experimental browser login and without it. Product builds also reject the
+# alternate PUBLIC source introduced upstream and only ship the Forever profile.
+# verify_ipa.sh refuses a package with no root list.
 #
 # These are the vendored statements that made the reduced build look correct, and
 # the Forever instructions that still described the beta (`_classic_beta_`,
@@ -18,23 +19,46 @@
 # .github/workflows/release.yml.
 # Upstream: candidate.
 
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 546a4a0..2fccaa2 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -63,8 +63,9 @@ jobs:
+
+       - name: Build the unsigned .ipa
+         if: steps.plan.outputs.skip != 'true'
+-        # Published, so nothing exported from the runner's macOS goes in.
+-        run: TOLKARA_SYSTEM_ROOTS=PUBLIC tools/package_ipa.sh "$IPA"
++        # The same inputs a source build uses, including this Mac's public root
++        # certificates: without them no login can succeed.
++        run: tools/package_ipa.sh "$IPA"
+
+       - name: Write the release notes
+         if: steps.plan.outputs.skip != 'true'
 diff --git a/AGENTS.md b/AGENTS.md
+index ecc25e8..63208ea 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -52,4 +52,4 @@
+@@ -63,9 +63,4 @@ the bans on game-code reverse engineering, binary patches, debugger attachment
  after entry, input automation and integrity workarounds still apply. See
  `docs/SOFTWARE_MEMORY.md` for the tested scope and current limits.
- 
--The original executable is never modified: it is imported as hash-verified data and never patched or re-signed. Three execution modes exist and each user chooses one. **Developer service** never signs application code: the iPad's developer service prepares memory and detaches before any application code runs. **External JIT** (TolkaraDiagnostics only) never signs application code either: a JIT enabler (the user's sideloading tool, or one such as StikDebug) attaches at launch and prepares memory; the runtime asks it to detach and refuses guest entry while any debugger is attached or the arena is not executable. **Local signing** signs only a page container derived locally from the application's final code pages, with the user's own developer identity; containers and captures stay in ignored build output or on the user's device and are never committed. Otherwise sign only our runtime and helpers. Users build Tolkara themselves; docs present that first. As a secondary convenience for External JIT, a `v*` tag publishes the unsigned generic `Tolkara-unsigned.ipa` (`.github/workflows/release.yml`): only our own code, never application code, assets, signing material or anything exported from macOS (it is built with `TOLKARA_SYSTEM_ROOTS=NO`, so no system root certificates). The same tag publishes `Tolkara-Management.dmg`, the Mac setup app: it carries only our own code and the tagged source (files git tracks or does not ignore), and builds Tolkara on the user's Mac with the user's own team, so it remains a self-build. It may be signed and notarized with the project's Developer ID from repository secrets; it never contains a user's signing material. It runs helper scripts only from built-in profiles; a profile a user adds is validated data and is never executed. An online game's profile carries a `setup.risk` notice that the user must accept before it is set up; keep each statement in it backed by a linked source. Runtime stubs for unresolved imports only where no build-time analysis covered them: in generic builds and for carried libraries' imports; in a build for one executable, that executable's unresolved imports fail. No application-memory inspection beyond loading and verifying the image, no automation or integrity-check workarounds. Keep credentials, signing teams, device identifiers and pairing records out of commits and logs. Never attach an external debugger after guest entry. Do not uninstall the app from a user's device without coordination.
-+The original executable is never modified: it is imported as hash-verified data and never patched or re-signed. Three execution modes exist and each user chooses one. **Developer service** never signs application code: the iPad's developer service prepares memory and detaches before any application code runs. **External JIT** (TolkaraDiagnostics only) never signs application code either: a JIT enabler (the user's sideloading tool, or one such as StikDebug) attaches at launch and prepares memory; the runtime asks it to detach and refuses guest entry while any debugger is attached or the arena is not executable. **Local signing** signs only a page container derived locally from the application's final code pages, with the user's own developer identity; containers and captures stay in ignored build output or on the user's device and are never committed. Otherwise sign only our runtime and helpers. Users build Tolkara themselves; docs present that first. As a secondary convenience for External JIT, a `v*` tag publishes the unsigned generic `Tolkara-unsigned.ipa` (`.github/workflows/release.yml`): only our own code, never application code, assets or signing material, and built with the same inputs a source build uses — including this Mac's public root certificates, which the game validates Battle.net's certificate against and refuses every login without. The same tag publishes `Tolkara-Management.dmg`, the Mac setup app: it carries only our own code and the tagged source (files git tracks or does not ignore), and builds Tolkara on the user's Mac with the user's own team, so it remains a self-build. It may be signed and notarized with the project's Developer ID from repository secrets; it never contains a user's signing material. It runs helper scripts only from built-in profiles; a profile a user adds is validated data and is never executed. An online game's profile carries a `setup.risk` notice that the user must accept before it is set up; keep each statement in it backed by a linked source. Runtime stubs for unresolved imports only where no build-time analysis covered them: in generic builds and for carried libraries' imports; in a build for one executable, that executable's unresolved imports fail. No application-memory inspection beyond loading and verifying the image, no automation or integrity-check workarounds. Keep credentials, signing teams, device identifiers and pairing records out of commits and logs. Never attach an external debugger after guest entry. Do not uninstall the app from a user's device without coordination.
+
+-On 2026-10-14 the user explicitly authorized operating Steam through Device Hub
+-and requested that the agent perform the taps instead of asking the user. This
+-permits interactive Steam UI testing for the download-and-launch task; it does
+-not authorize gameplay automation or integrity workarounds.
+-
+-The original executable is never modified: it is imported as hash-verified data and never patched or re-signed. Three execution modes exist and each user chooses one. **Developer service** never signs application code: the iPad's developer service prepares memory and detaches before any application code runs. **External JIT** (TolkaraDiagnostics only) never signs application code either: a JIT enabler (the user's sideloading tool, or one such as StikDebug) attaches at launch and prepares memory; the runtime asks it to detach and refuses guest entry while any debugger is attached or the arena is not executable. **Local signing** signs only a page container derived locally from the application's final code pages, with the user's own developer identity; containers and captures stay in ignored build output or on the user's device and are never committed. Otherwise sign only our runtime and helpers. Users build Tolkara themselves; docs present that first. As a secondary convenience for External JIT, a `v*` tag publishes the unsigned generic `Tolkara-unsigned.ipa` (`.github/workflows/release.yml`): only our own code, never application code, assets, signing material or anything exported from macOS (it is built with `TOLKARA_SYSTEM_ROOTS=PUBLIC`: no root certificates from a Mac; the candidates an application is offered come from Mozilla's public list in `translation/Security/PublicRoots`, and only those the device's own trust store accepts are handed on). The same tag publishes `Tolkara-Management.dmg`, the Mac setup app: it carries only our own code and the tagged source (files git tracks or does not ignore), and builds Tolkara on the user's Mac with the user's own team, so it remains a self-build. It may be signed and notarized with the project's Developer ID from repository secrets; it never contains a user's signing material. It runs helper scripts only from built-in profiles; a profile a user adds is validated data and is never executed. An online game's profile carries a `setup.risk` notice that the user must accept before it is set up; keep each statement in it backed by a linked source. Runtime stubs for unresolved imports only where no build-time analysis covered them: in generic builds and for carried libraries' imports; in a build for one executable, that executable's unresolved imports fail. No application-memory inspection beyond loading and verifying the image, no automation or integrity-check workarounds. Keep credentials, signing teams, device identifiers and pairing records out of commits and logs. Never attach an external debugger after guest entry. Do not uninstall the app from a user's device without coordination.
++The original executable is never modified: it is imported as hash-verified data and never patched or re-signed. Three execution modes exist and each user chooses one. **Developer service** never signs application code: the iPad's developer service prepares memory and detaches before any application code runs. **External JIT** (TolkaraDiagnostics only) never signs application code either: a JIT enabler (the user's sideloading tool, or one such as StikDebug) attaches at launch and prepares memory; the runtime asks it to detach and refuses guest entry while any debugger is attached or the arena is not executable. **Local signing** signs only a page container derived locally from the application's final code pages, with the user's own developer identity; containers and captures stay in ignored build output or on the user's device and are never committed. Otherwise sign only our runtime and helpers. Users build Tolkara themselves; docs present that first. WolkaraForever builds the unsigned generic `Tolkara-unsigned.ipa` only for External JIT through its explicit packaging tools: only our own code, never application code, assets or signing material, and built with the same inputs a source build uses — including this Mac's public root certificates, which the game validates Battle.net's certificate against and refuses every login without. The same tag publishes `Tolkara-Management.dmg`, the Mac setup app: it carries only our own code and the tagged source (files git tracks or does not ignore), and builds Tolkara on the user's Mac with the user's own team, so it remains a self-build. It may be signed and notarized with the project's Developer ID from repository secrets; it never contains a user's signing material. It runs helper scripts only from built-in profiles; a profile a user adds is validated data and is never executed. An online game's profile carries a `setup.risk` notice that the user must accept before it is set up; keep each statement in it backed by a linked source. Runtime stubs for unresolved imports only where no build-time analysis covered them: in generic builds and for carried libraries' imports; in a build for one executable, that executable's unresolved imports fail. No application-memory inspection beyond loading and verifying the image, no automation or integrity-check workarounds. Keep credentials, signing teams, device identifiers and pairing records out of commits and logs. Never attach an external debugger after guest entry. Do not uninstall the app from a user's device without coordination.
 diff --git a/COMPATIBILITY.md b/COMPATIBILITY.md
+index b8e55d9..21311b9 100644
 --- a/COMPATIBILITY.md
 +++ b/COMPATIBILITY.md
-@@ -4,6 +4,13 @@
+@@ -4,6 +4,13 @@ Applications that people have actually run with Tolkara. Add a row through a
  pull request; say what you tested, on what hardware, with which execution mode
  (Developer service, Local signing or External JIT), and what did not work.
- 
-+Rows that describe WoW Forever were measured on the beta client. The released
+
++Rows labeled Classic beta describe prior upstream measurements. The released
 +client installs into `_forever_`, and the launcher writes its own `portal`,
 +`textLocale` and `audioLocale` when it installs the game. Every package this
 +repository builds carries the macOS system root certificates the client needs to
@@ -45,108 +69,213 @@ diff --git a/COMPATIBILITY.md b/COMPATIBILITY.md
  | --- | --- | --- | --- | --- | --- | --- |
  | World of Warcraft Classic (Classic Era, macOS arm64 client) | 1.15.x | iPad Pro M5, iPadOS 27 | Developer service | In-game login, world entry, movement, combat, spells, quests, trading, audio, intro cinematics, cursors, clean exit. Up to 120 FPS at graphics quality 8, 50% render scale. Launch without a Mac, including after reboot. | Character-selection top menu is oversized and misplaced. Voice chat unavailable (its separate helper app is not supported). Memory preparation at each launch (about 80 s before the 2026-09-27 speed-up; not re-measured since). Switching apps during startup may interrupt it. Shader coverage beyond the played areas is unverified. | [`wow-classic-era`](profiles/wow-classic-era) |
 diff --git a/NOTICE.md b/NOTICE.md
+index 9f8747d..d96677f 100644
 --- a/NOTICE.md
 +++ b/NOTICE.md
-@@ -31,7 +31,7 @@
+@@ -29,13 +29,11 @@ protocols and formats. No code was copied or translated from these projects.
+
+ `translation/CoreServices/USKeyMap.h` is a table of the characters produced by
  a standard US ANSI keyboard, checked against macOS behaviour. System trust roots
- are not stored in this repository; `tools/export_system_anchors.m` exports the
- public certificates from the builder's own Mac at build time. The unsigned build
--published with releases leaves them out.
-+published with releases carries them, as every other build does.
- 
+-are not stored in this repository; `tools/export_system_anchors.m` exports the
+-public certificates from the builder's own Mac at build time. The unsigned build
+-published with releases leaves those out and carries
+-`translation/Security/PublicRoots/cacert.pem` in their place: the root
+-certificates of public certificate authorities from Mozilla's list (Mozilla
+-Public License 2.0), as extracted by the curl project
+-(https://curl.se/docs/caextract.html), unchanged.
++for WolkaraForever come from the builder's own Mac at build time via
++`tools/export_system_anchors.m`, including in its unsigned build. The vendored
++Tolkara source includes `translation/Security/PublicRoots/cacert.pem` (Mozilla
++Public License 2.0), extracted unchanged by the curl project
++(https://curl.se/docs/caextract.html); the WolkaraForever build does not package it.
+
  If you contribute code derived from another project, say so in the pull request
  and add its licence here.
 diff --git a/docs/BUILDING.md b/docs/BUILDING.md
+index b7195be..be7796a 100644
 --- a/docs/BUILDING.md
 +++ b/docs/BUILDING.md
-@@ -217,9 +217,11 @@
- `GUEST_EXE`), with External JIT preselected. As a convenience, each `v*`
- release carries the same build, made by `.github/workflows/release.yml`, with
- install links for SideStore and LiveContainer in its notes; building it
+@@ -223,19 +223,14 @@ tools/package_ipa.sh
+ It builds `Tolkara-unsigned.ipa`: the TolkaraDiagnostics target with no signing
+ team (only an ad hoc signature that declares the two memory capabilities, so
+ your sideloading tool knows to request them), as a generic build (`NATIVE_GUEST_SHIMS=GENERIC`, one adapter per framework and no
+-`GUEST_EXE`), with External JIT preselected. As a convenience, each `v*`
+-release carries the same build, made by `.github/workflows/release.yml`, with
+-install links for SideStore and LiveContainer in its notes; building it
 -yourself remains the supported way. The release build leaves out the public
--root certificates a build exports from your own Mac, so an application that
--reads macOS's system root certificate store finds none there. Install it with your sideloading
-+yourself remains the supported way. The release build carries the public
+-root certificates a build exports from your own Mac. An application that
+-reads macOS's system root certificate store (World of Warcraft does, to verify
+-its login servers) is offered Mozilla's public list in their place
+-(`TOLKARA_SYSTEM_ROOTS=PUBLIC`, `translation/Security/PublicRoots`), of which
+-it gets only the certificates the device itself trusts. Install it with your sideloading
+-tool, open it with JIT enabled, then add your application in the app. Opened
+-without JIT, Tolkara says so instead of starting the application, and can ask
+-StikDebug for it itself ([NO_MAC.md](NO_MAC.md), the route for someone with no
+-Mac at all). Sideloading
++`GUEST_EXE`), with External JIT preselected. Building it yourself remains the supported way.
++Packaging is explicit; the WolkaraForever release workflow is manual. The build carries the public
 +root certificates a build exports from your own Mac, exactly as a source build
 +does: an application that reads macOS's system root certificate store — a game
 +validating Battle.net's certificate, for instance — needs them, and no login
 +succeeds without them. Install it with your sideloading
- tool, open it with JIT enabled, then add your application in the app. Opened
- without JIT, Tolkara says so instead of starting the application. Sideloading
++tool, open it with JIT enabled, then use the WolkaraForever launcher. Opened
++without JIT, WolkaraForever explains why it cannot start the game. Sideloading
  tools usually change the app's bundle identifier: copy your application's files
+ with Finder or the Files app, or set `TOLKARA_BUNDLE_ID` to the installed
+ identifier before running a profile's `install.py` (step 5). This mode has
 diff --git a/docs/IPHONE.md b/docs/IPHONE.md
+index 51a7248..bebe65f 100644
 --- a/docs/IPHONE.md
 +++ b/docs/IPHONE.md
-@@ -26,13 +26,18 @@
+@@ -26,14 +26,17 @@ Use the application's profile install script, as on the iPad. Tolkara's
  Documents folder also appears in the Finder (your iPhone > Files) and in the
  Files app under On My iPhone.
- 
--WoW Forever needs the settings of the beta's own installation: take `portal`,
--`textLocale` and `audioLocale` from `_classic_beta_/WTF/Config.wtf` after you
--have logged in on the Mac (the beta uses `portal "test"`), not from Classic Era.
--It also needs the public system root certificates that a build on your own Mac
--includes by default (`TOLKARA_SYSTEM_ROOTS=YES`; the published unsigned `.ipa`
--has none). Login was refused (`BLZ51900003`) until both were right.
+
+-WoW Forever needs the settings of its own installation: `portal`,
+-`textLocale` and `audioLocale` from `_forever_/WTF/Config.wtf` after you have
+-logged in on the Mac, not from Classic Era (the earlier Classic beta used
+-`portal "test"` from `_classic_beta_`).
+-It also needs public root certificates: a build on your own Mac includes that
+-Mac's by default (`TOLKARA_SYSTEM_ROOTS=YES`), and the published unsigned
+-`.ipa` carries Mozilla's public list since 0.3.1 (before, it had none). Login
+-was refused (`BLZ51900003`) until both were right.
 +WoW Forever needs a `portal`, `textLocale` and `audioLocale` in its own
 +`_forever_/WTF/Config.wtf`. The launcher writes them when it installs the game
 +itself; a copy pushed from a Mac keeps the settings the client saved there.
 +Without them the client asks for a region in a window the AppKit adapter cannot
 +show, and quits.
- 
++
 +It also needs the public system root certificates: the client validates
 +Battle.net's certificate against macOS's system roots. A build on your own Mac
 +includes them by default (`TOLKARA_SYSTEM_ROOTS=YES`), and the unsigned `.ipa`
 +is built with the same inputs, so it carries them too. Login was refused
 +(`BLZ51900003`) when either was missing.
-+
+
  ## Input
- 
- The [on-screen controls](TOUCH_INPUT.md), a keyboard button and a touch
+
 diff --git a/tools/build_emulated_guest.sh b/tools/build_emulated_guest.sh
+index 1ef709c..f67d699 100755
 --- a/tools/build_emulated_guest.sh
 +++ b/tools/build_emulated_guest.sh
-@@ -70,9 +70,11 @@
+@@ -51,27 +51,25 @@ MODULE="$ROOT/build/guest-module"
+ rm -rf "$MODULE/Nibs"
+ python3 "$ROOT/tools/package_guest.py" "$EXE" "$MODULE"
+
+-# App profiles name known apps and their file layout under Documents; the
+-# launcher adds an app when its files are present. Data only. Every profile in
+-# profiles/ is included; TOLKARA_PROFILE adds (and takes precedence as) your own.
++# The product ships only the released Forever profile. Explicit developer profiles
++# remain available for tools, but are never embedded in an External JIT package.
+ rm -rf "$OUT/Guest/profile.json" "$OUT/Guest/Profiles"
+ mkdir -p "$OUT/Guest/Profiles"
+-for PROFILE in "$ROOT"/profiles/*/profile.json; do
+-    [ -f "$PROFILE" ] || continue
+-    python3 "$ROOT/tools/check_profile.py" "$PROFILE"
+-    cp "$PROFILE" "$OUT/Guest/Profiles/$(basename "$(dirname "$PROFILE")").json"
+-done
+-if [ -z "${TOLKARA_PROFILE:-}" ] && [ -f "$ROOT/local.env" ]; then
+-    TOLKARA_PROFILE=$(cd "$ROOT" && . tools/localenv.sh && tolkara_load_env && printf '%s' "${TOLKARA_PROFILE:-}")
+-fi
+-# Several of your own: separated by ':' (like PATH), the first taking precedence.
+-if [ -n "${TOLKARA_PROFILE:-}" ]; then
+-    IFS=: read -r -a OWN_PROFILES <<< "$TOLKARA_PROFILE"
+-    for i in "${!OWN_PROFILES[@]}"; do
+-        case "${OWN_PROFILES[$i]}" in /*) PROFILE="${OWN_PROFILES[$i]}";; *) PROFILE="$ROOT/${OWN_PROFILES[$i]}";; esac
+-        python3 "$ROOT/tools/check_profile.py" "$PROFILE"
+-        cp "$PROFILE" "$OUT/Guest/Profiles/0-local-$i.json"
+-    done
++PROFILE="$ROOT/profiles/wow-forever/profile.json"
++python3 "$ROOT/tools/check_profile.py" "$PROFILE"
++cp "$PROFILE" "$OUT/Guest/Profiles/wow-forever.json"
++if [ "${TOLKARA_MODE:-}" != external-jit ]; then
++    if [ -z "${TOLKARA_PROFILE:-}" ] && [ -f "$ROOT/local.env" ]; then
++        TOLKARA_PROFILE=$(cd "$ROOT" && . tools/localenv.sh && tolkara_load_env && printf '%s' "${TOLKARA_PROFILE:-}")
++    fi
++    if [ -n "${TOLKARA_PROFILE:-}" ]; then
++        IFS=: read -r -a OWN_PROFILES <<< "$TOLKARA_PROFILE"
++        for i in "${!OWN_PROFILES[@]}"; do
++            case "${OWN_PROFILES[$i]}" in /*) PROFILE="${OWN_PROFILES[$i]}";; *) PROFILE="$ROOT/${OWN_PROFILES[$i]}";; esac
++            python3 "$ROOT/tools/check_profile.py" "$PROFILE"
++            cp "$PROFILE" "$OUT/Guest/Profiles/0-local-$i.json"
++        done
++    fi
+ fi
+
+ # Build/sign only our compatibility libraries. The original is never patched.
+@@ -90,21 +88,18 @@ if [ "${NATIVE_GUEST_SHIMS:-NO}" = YES ] || [ "${NATIVE_GUEST_SHIMS:-NO}" = GENE
          python3 "$ROOT/tools/build_shims.py" "$P" "$W/surface.json" "$OUT/Frameworks"
          cp "$W/map.json" "$OUT/Guest/libraries.json"
      fi
--    # The builder's own Mac's public root certificates. TOLKARA_SYSTEM_ROOTS=NO
--    # leaves them out, as the published release build does: it is not built on
--    # the user's Mac, and nothing exported from macOS is redistributed.
-+    # The builder's own Mac's public root certificates. They travel with every
-+    # artifact, the unsigned .ipa included, because an application that reads
-+    # macOS's system root store - a game validating Battle.net, for instance -
-+    # cannot work without them. TOLKARA_SYSTEM_ROOTS=NO leaves them out and is
-+    # not used by any packaging path in this repository.
+-    # The builder's own Mac's public root certificates. The published release
+-    # build is not built on the user's Mac, and nothing exported from macOS is
+-    # redistributed: TOLKARA_SYSTEM_ROOTS=PUBLIC packages Mozilla's public list
+-    # instead (translation/Security/PublicRoots), and NO packages none.
++    # Source-build roots are the only supported roots. The vendored engine's
++    # alternate Mozilla source and rootless mode are not product build inputs.
      rm -f "$OUT/CompatibilityRootCertificates.plist"
-     if [ "${TOLKARA_SYSTEM_ROOTS:-YES}" != NO ]; then
-         MACSDK=$(xcrun --sdk macosx --show-sdk-path)
+-    if [ "${TOLKARA_SYSTEM_ROOTS:-YES}" = PUBLIC ]; then
+-        python3 "$ROOT/tools/package_public_roots.py" "$ROOT/translation/Security/PublicRoots/cacert.pem" \
+-            "$OUT/CompatibilityRootCertificates.plist"
+-    elif [ "${TOLKARA_SYSTEM_ROOTS:-YES}" != NO ]; then
+-        MACSDK=$(xcrun --sdk macosx --show-sdk-path)
+-        xcrun --sdk macosx clang -target arm64-apple-macos14.0 -isysroot "$MACSDK" \
+-          -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security \
+-          "$ROOT/tools/export_system_anchors.m" -o "$ROOT/build/export_system_anchors"
+-        "$ROOT/build/export_system_anchors" "$OUT/CompatibilityRootCertificates.plist"
++    if [ "${TOLKARA_SYSTEM_ROOTS:-YES}" != YES ]; then
++        echo "error: WolkaraForever requires TOLKARA_SYSTEM_ROOTS=YES (builder's macOS system roots)" >&2
++        exit 2
+     fi
++    MACSDK=$(xcrun --sdk macosx --show-sdk-path)
++    xcrun --sdk macosx clang -target arm64-apple-macos14.0 -isysroot "$MACSDK" \
++      -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security \
++      "$ROOT/tools/export_system_anchors.m" -o "$ROOT/build/export_system_anchors"
++    "$ROOT/build/export_system_anchors" "$OUT/CompatibilityRootCertificates.plist"
+     for exe in "${EXES[@]}"; do
+         RESOURCES="$(dirname "$(dirname "$exe")")/Resources"
+         [ -d "$RESOURCES" ] || continue
 diff --git a/tools/package_ipa.sh b/tools/package_ipa.sh
+index 6f65a04..243e002 100755
 --- a/tools/package_ipa.sh
 +++ b/tools/package_ipa.sh
-@@ -6,8 +6,9 @@
+@@ -6,10 +6,12 @@
  # the sideloading tool (SideStore or similar), or a JIT enabler such as
  # StikDebug, enables JIT. For Developer service or Local signing with your own
  # team, build with tools/install.sh instead.
--# TOLKARA_SYSTEM_ROOTS=NO leaves out this Mac's public root certificates
--# (.github/workflows/release.yml does, for the published build).
-+# TOLKARA_SYSTEM_ROOTS=NO leaves out this Mac's public root certificates, which
-+# the game needs to validate Battle.net: no login can succeed on such a build.
-+# Nothing in this repository's toolchain passes it; the default is YES.
+-# TOLKARA_SYSTEM_ROOTS=PUBLIC packages Mozilla's public root certificates in
+-# place of this Mac's (.github/workflows/release.yml does, for the published
+-# build: nothing exported from macOS is redistributed); NO packages none.
++# WolkaraForever only packages the builder's macOS public root certificates.
++# The game uses them to validate Battle.net; rootless or alternate-root packages are unsupported.
  set -euo pipefail
++[ "${TOLKARA_SYSTEM_ROOTS:-YES}" = YES ] || {
++    echo "Refusing to package: WolkaraForever requires TOLKARA_SYSTEM_ROOTS=YES." >&2; exit 2;
++}
  OUT=${1:-Tolkara-unsigned.ipa}
  case "$OUT" in /*) ;; *) OUT="$PWD/$OUT";; esac
-diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
---- a/.github/workflows/release.yml
-+++ b/.github/workflows/release.yml
-@@ -61,8 +61,9 @@
- 
-       - name: Build the unsigned .ipa
-         if: steps.plan.outputs.skip != 'true'
--        # Published, so nothing exported from the runner's macOS goes in.
--        run: TOLKARA_SYSTEM_ROOTS=NO tools/package_ipa.sh "$IPA"
-+        # The same inputs a source build uses, including this Mac's public root
-+        # certificates: without them no login can succeed.
-+        run: tools/package_ipa.sh "$IPA"
- 
-       - name: Write the release notes
-         if: steps.plan.outputs.skip != 'true'
+ cd "$(dirname "$0")/.."
+@@ -40,10 +42,14 @@ xcodebuild -project Tolkara.xcodeproj -scheme TolkaraDiagnostics -configuration
+
+ APP="$TARGET_BUILD_DIR/TolkaraDiagnostics.app"
+ [ -d "$APP" ] || { echo "Build did not produce $APP -> $LOG"; exit 1; }
+-# Asked to leave the root certificates out: make sure none were packaged.
+-if [ "${TOLKARA_SYSTEM_ROOTS:-YES}" = NO ] && [ -n "$(find "$APP" -name CompatibilityRootCertificates.plist -print -quit)" ]; then
+-    echo "Refusing to package: TOLKARA_SYSTEM_ROOTS=NO, but the build carries root certificates."; exit 1
+-fi
++ROOT_STORE="$APP/CompatibilityRootCertificates.plist"
++[ -s "$ROOT_STORE" ] && plutil -lint "$ROOT_STORE" >/dev/null || {
++    echo "Refusing to package: missing or invalid macOS root certificates." >&2; exit 1;
++}
++profiles=("$APP"/Guest/Profiles/*.json)
++[ "${#profiles[@]}" -eq 1 ] && [ "${profiles[0]}" = "$APP/Guest/Profiles/wow-forever.json" ] && [ -f "${profiles[0]}" ] || {
++    echo "Refusing to package: the released Forever profile must be the only bundled profile." >&2; exit 1;
++}
+ # A sideloading tool requests the capabilities the app's own signature
+ # declares: ad hoc, with no team, only to declare the two memory capabilities
+ # (launcher/App.entitlements). The tool re-signs everything with its own.
+@@ -86,4 +92,4 @@ cp -R "$APP" build/Payload/
+ rm -rf build/Payload
+ echo "Unsigned build: $OUT"
+ echo "Sideload it, open it with JIT enabled by your sideloader (or a tool like StikDebug),"
+-echo "then add your application in the app and start it."
++echo "then use the WolkaraForever launcher."

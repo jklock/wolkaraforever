@@ -4,6 +4,7 @@
 #import "AKPerformanceOverlay.h"
 #import "AKTouchEventPump.h"
 #import "TouchControls.h"
+#import "InterfaceMode.h"
 #import "TouchGamepad.h"
 #import "TouchGamepadLayout.h"
 #import "AKHostLocalization.h"
@@ -16,6 +17,7 @@
 #include <unistd.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <CommonCrypto/CommonDigest.h>
 // Wait for the state an assertion needs, pumping the main run loop, instead of sleeping a fixed
 // time and hoping. Sleeping a second measured whatever this machine had managed by then: on a
 // busy simulator the Composer's card was read between the passes that size it and its action
@@ -1263,16 +1265,28 @@ static void AKFixtureCheckWorldTouch(UIView *host, AKInputFixtureView *guest, BO
 
 #pragma mark - The chat keyboard and the password from Apple's Passwords app (the input path; no password is stored or logged)
 
-// Every regular file in the app's container, as "size mtime", by path inside it.
+// Every regular file in the app's container, as "size sha256", by path inside it - what the file holds, not when it
+// was written. The app's own preferences file is left out: the system writes it on its own schedule, so a busy Mac
+// saved settings changed before the password check while the check ran (8 Dec, the same old and new contents on two
+// runs). The app's persistent defaults domain is compared directly instead, before and after; system-managed global
+// defaults can also change on their own schedule, and the password search (AKFixtureContainerHolds) still reads
+// every file.
 static NSDictionary<NSString *, NSString *> *AKFixtureContainerFiles(void) {
     NSString *home = NSHomeDirectory();
+    NSString *preferences = [NSString stringWithFormat:@"/Library/Preferences/%@.plist", NSBundle.mainBundle.bundleIdentifier];
     NSMutableDictionary *files = [NSMutableDictionary dictionary];
-    NSArray *keys = @[NSURLIsRegularFileKey, NSURLFileSizeKey, NSURLContentModificationDateKey];
+    NSArray *keys = @[NSURLIsRegularFileKey, NSURLFileSizeKey];
     for (NSURL *url in [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:home] includingPropertiesForKeys:keys options:0 errorHandler:nil]) {
         NSDictionary *values = [url resourceValuesForKeys:keys error:NULL];
         if (![values[NSURLIsRegularFileKey] boolValue]) continue;
-        files[[url.path substringFromIndex:MIN(url.path.length, home.length)]] =
-            [NSString stringWithFormat:@"%@ %f", values[NSURLFileSizeKey], [values[NSURLContentModificationDateKey] timeIntervalSince1970]];
+        NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL];
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH] = {0};
+        if (data) CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+        NSMutableString *hex = [NSMutableString stringWithCapacity:2 * CC_SHA256_DIGEST_LENGTH];
+        for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+        NSString *path = [url.path substringFromIndex:MIN(url.path.length, home.length)];
+        if ([path isEqualToString:preferences]) continue;
+        files[path] = [NSString stringWithFormat:@"%@ %@", values[NSURLFileSizeKey], data ? hex : @"unreadable"];
     }
     return files;
 }
@@ -1280,12 +1294,27 @@ static NSDictionary<NSString *, NSString *> *AKFixtureContainerFiles(void) {
 static BOOL AKFixtureContainerHolds(NSString *secret) {
     NSArray<NSData *> *forms = @[[secret dataUsingEncoding:NSUTF8StringEncoding], [secret dataUsingEncoding:NSUTF16LittleEndianStringEncoding],
                                  [secret dataUsingEncoding:NSUTF16BigEndianStringEncoding]];
-    for (NSString *path in AKFixtureContainerFiles()) {
-        NSData *data = [NSData dataWithContentsOfFile:[NSHomeDirectory() stringByAppendingString:path] options:NSDataReadingMappedIfSafe error:NULL];
+    // Every file, the preferences included.
+    NSString *home = NSHomeDirectory();
+    for (NSURL *url in [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:home] includingPropertiesForKeys:nil options:0 errorHandler:nil]) {
+        NSString *path = [url.path substringFromIndex:MIN(url.path.length, home.length)];
+        NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL];
         for (NSData *form in forms) if (data.length && [data rangeOfData:form options:0 range:NSMakeRange(0, data.length)].location != NSNotFound) {
             fprintf(stderr, "TOUCH_TEXT_HOST: the password is in %s\n", path.UTF8String);
             return YES;
         }
+    }
+    return NO;
+}
+// Whether any defaults domain holds `secret` under a key or string value. The app's own
+// persistent domain is compared separately before and after; this still refuses the password
+// in any domain, including the global defaults the system manages.
+static BOOL AKFixtureDefaultsHold(NSString *secret) {
+    NSDictionary *defaults = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    for (NSString *key in defaults) {
+        if ([key containsString:secret]) return YES;
+        id value = defaults[key];
+        if ([value isKindOfClass:NSString.class] && [value containsString:secret]) return YES;
     }
     return NO;
 }
@@ -1358,7 +1387,7 @@ static void AKFixtureLeaveApp(NSNotificationName name) {
     // Resigning active arms the background hold (BackgroundHold.m, #156/#157): the guest stops at its next event poll
     // until the app is active again or 25 s pass, spinning the run loop while it waits. The return is queued now, so it
     // reaches the app through that run loop while the guest is held - as a person coming back does - rather than after a
-    // drain the hold would keep waiting for the whole 25 s (past the self-test's 30 s watchdog).
+    // drain the hold would keep waiting for the whole 25 s, adding that to every run.
     __block BOOL returned = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
@@ -2104,7 +2133,8 @@ static void AKFixtureCheckTextKeyboard(UIView *host, AKInputFixtureView *guest, 
     assert(!controls.keyboardVisible && [[host valueForKey:@"_mods"] unsignedLongValue] == 0);
 
     // The game's password box.
-    NSDictionary *defaultsBefore = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    NSString *defaultsDomain = NSBundle.mainBundle.bundleIdentifier;
+    NSDictionary *defaultsBefore = [NSUserDefaults.standardUserDefaults persistentDomainForName:defaultsDomain] ?: @{};
     NSDictionary *filesBefore = AKFixtureContainerFiles();
     assert([keyboardButton.accessibilityLabel isEqual:@"Show keyboard"]);
     AKFixtureResetInput(guest);
@@ -2165,7 +2195,15 @@ static void AKFixtureCheckTextKeyboard(UIView *host, AKInputFixtureView *guest, 
     bridge.field.text = secret;
     AKDrainFixtureEvents();
     assert(!bridge.active && !bridge.field.text.length);
-    assert([NSUserDefaults.standardUserDefaults.dictionaryRepresentation isEqualToDictionary:defaultsBefore]);
+    NSDictionary *defaultsAfter = [NSUserDefaults.standardUserDefaults persistentDomainForName:defaultsDomain] ?: @{};
+    if (![defaultsAfter isEqualToDictionary:defaultsBefore])
+        fprintf(stderr, "TOUCH_TEXT_HOST: app defaults changed: %s -> %s\n",
+                defaultsBefore.description.UTF8String, defaultsAfter.description.UTF8String);
+    assert([defaultsAfter isEqualToDictionary:defaultsBefore]);
+    if (AKFixtureDefaultsHold(secret)) {
+        fprintf(stderr, "TOUCH_TEXT_HOST: the password is in NSUserDefaults\n");
+        assert(0);
+    }
     NSDictionary *filesAfter = AKFixtureContainerFiles();
     if (![filesAfter isEqualToDictionary:filesBefore]) {
         for (NSString *file in [NSSet setWithArray:[filesBefore.allKeys arrayByAddingObjectsFromArray:filesAfter.allKeys]])
@@ -3148,8 +3186,11 @@ static void AKFixtureInputSource(void *context) {
     [NSApp postEvent:event atStart:NO];
 }
 
-// The self-test's watchdog: a blocked main thread fails the run instead of leaving simctl waiting.
-static const int AKSelfTestWatchdogSeconds = 45;
+// The self-test's watchdog: a blocked main thread fails the run instead of leaving simctl waiting. It catches a
+// hang, not a slow run: the iPad touch run takes about 26 s on a Mac, but on a hosted runner (3 cores, load 100-280)
+// it needed about 47 s and stopped at a 45 s watchdog with two checks left; the checks that bring up the keyboard
+// took three times as long there (measured 2026-12-07). Each check's time is logged, so a slow one is still seen.
+static const int AKSelfTestWatchdogSeconds = 120;
 static NSTimeInterval gSelfTestStarted;
 
 @interface AKInputFixtureScene : UIResponder <UIWindowSceneDelegate>
@@ -3728,6 +3769,15 @@ static NSTimeInterval gSelfTestStarted;
             UIView *host = [self.guest valueForKey:@"_host"];
             AKTouchControls *controls = [host valueForKey:@"_touchControls"];
             CGSize originalSize = host.bounds.size;
+            if (selfTest && [mobileMode isEqual:AKInterfaceModeIOSDuo] && mobileInterface) {
+                // Explicit Duo is not the device-dependent automatic mode. Its product toolbar
+                // remains over the untrimmed guest viewport; Tolkara's stock side columns are
+                // a different layout and must not silently narrow the guest or replace controls.
+                assert([AKInterfaceModeStoredName() isEqual:AKInterfaceModeIOSDuo]);
+                assert([AKInterfaceModeName() isEqual:AKInterfaceModeIOSDuo]);
+                assert(controls.superview == host && host.window);
+                assert(CGSizeEqualToSize(originalSize, host.window.bounds.size));
+            }
             if (nativeReference) {
                 UITextView *reference = [[UITextView alloc] initWithFrame:CGRectMake(48, 130, 360, 70)];
                 reference.backgroundColor = UIColor.whiteColor;
@@ -4316,7 +4366,7 @@ static NSTimeInterval gSelfTestStarted;
                     (void)timer;
                     assert([fixture.text isEqual:expected]);
                     assert(!controls.keyboardVisible && host.isFirstResponder);
-                    // Each check's own time goes to the log, and the whole run's against its 30 s watchdog, so a slow
+                    // Each check's own time goes to the log, and the whole run's against its watchdog, so a slow
                     // check is seen before it trips the watchdog.
                     NSTimeInterval checkStart = NSProcessInfo.processInfo.systemUptime;
 #define AKTimedCheck(call) do { call; NSTimeInterval at = NSProcessInfo.processInfo.systemUptime; \

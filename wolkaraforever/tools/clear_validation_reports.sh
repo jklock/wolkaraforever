@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 report_dir="$PWD/logs/validation"
 
 if [ -d "$report_dir" ]; then
-    find "$report_dir" -type f -name '*.md' -delete
+    find "$report_dir" -type f \( -name '*.md' -o -name '*.md.progress' \) -delete
     rmdir "$report_dir" 2>/dev/null || true
 fi
 

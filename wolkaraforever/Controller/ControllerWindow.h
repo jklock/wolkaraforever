@@ -1,14 +1,6 @@
-// WolkaraForever layer: the app's window, watching what arrives at the responder chain.
-//
-// Why: the GameSir pad sends its Share button as the Print Screen key, and
-// iPadOS spends that key on the screenshot and screen-recording gestures. Our
-// host view never saw it. But holding Share produced a permission prompt from
-// inside the app, which means the key is being routed here — through the window
-// and the responder chain — and not simply dropped before it reaches us.
-//
-// So this window logs every press it is given, with the key's own description,
-// and offers a key command for that key so it can be claimed rather than spent.
-// It changes nothing else: every press is passed on exactly as before.
+// Logs hardware press metadata and forwards events without claiming text keys.
+// Some gamepads send their Share button as Print Screen; iPadOS handles that
+// system gesture, and a HID usage must not be registered as a text key command.
 
 #import <UIKit/UIKit.h>
 

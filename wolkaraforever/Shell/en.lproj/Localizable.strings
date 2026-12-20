@@ -329,8 +329,6 @@
 "shell.elapsed.value" = "%@, %@";
 "shell.preparationComplete" = "Preparation complete. Loading the game…";
 "shell.waitingForLocal" = "Waiting for the local connection…\nIf using mobile data, temporarily turn it off in Control Centre and return here. We will retry for two minutes without closing the app.\nAfter preparation finishes, turn mobile data back on to connect to the game.";
-"shell.cloudSync" = "Synchronizing Steam Cloud saves…";
-"shell.cloudFailed" = "Steam Cloud sync failed (%@:%ld). Saves preserved. See SteamCloud/%@/sync.log.";
 "shell.logUnavailable" = "Cannot open native runtime log.";
 "shell.importFirst" = "Import an app into the library before running the development loader.";
 "shell.retry.reopen" = "Close and reopen the app to retry.";
@@ -926,7 +924,7 @@
 "login.stay.turnOn" = "Stay signed in";
 "login.stay.turnOff" = "Stop staying signed in";
 "login.stay.title" = "Stay signed in?";
-"login.stay.message" = "This works the same way as any app that keeps you logged in: your Battle.net sign-in is kept on this device, so Play signs you in without the browser or your authenticator until Battle.net ends the session. Every Play asks for Face ID or your passcode first, and the game does not start without it. Turning this off, disabling experimental login or Clear sign-in data removes it.";
+"login.stay.message" = "Keep your Battle.net session on this device. Play requires Face ID or your passcode. Battle.net may ask you to sign in again. Turn this off or clear sign-in data to remove the session.";
 "login.stay.confirm" = "Stay signed in";
 "login.stay.reason" = "Sign in to Battle.net to play.";
 "login.stay.off.title" = "No longer signed in";

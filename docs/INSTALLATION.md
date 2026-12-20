@@ -47,6 +47,11 @@ On first launch, choose Forever, a region, and a game language. Download the req
 
 The app starts the game through **Developer service**, the route this guide sets up; the unsigned package in [Install the unsigned External JIT app](SIDELOADING.md) uses **External JIT** instead. The route is part of the build (it comes from `TOLKARA_MODE` in `local.env`, which `local.env.example` already sets to `developer-service`) and is remembered once used, so the home page does not ask. [Build and run WolkaraForever](BUILDING.md) explains what each mode needs.
 
+If iPadOS asks for **Local Network** access during Developer service setup or
+startup, allow it so WolkaraForever can find this iPad’s own developer service
+when its port changes. This does not change enrollment or share the app’s data
+with a second app.
+
 ## Update or recover
 
 Run `install.sh` again with the same private configuration to update the app. Do not delete the app as a first recovery step: it removes downloaded game data. If signing fails, correct `DEVELOPMENT_TEAM` in `local.env` (or the account in Xcode’s Settings → Accounts), then rerun preflight.

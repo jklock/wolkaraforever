@@ -1,26 +1,234 @@
 # WolkaraForever layer patch 0045: shared guest scale and window-sized virtual display.
 # Preserve logical coordinates and guest-owned drawable sizing; publish folds/resizes.
+--- a/tests/test_appkit_views.m
++++ b/tests/test_appkit_views.m
+@@ -5,12 +5,9 @@
+ #import "TouchControls.h"
+ #import "Drawing.h"
+ #include <assert.h>
+-extern void AKGuestProcessDidExit(size_t slot);
+-extern void AKSetWindowProcess(NSWindow *window,size_t slot);
+-
+-// Exercise the ordering model without requiring a UIKit scene.
+-@interface NSWindow (OrderingTest)
+-- (void)ak_order:(NSInteger)mode relativeTo:(NSInteger)number;
++@interface NSScreen (FixtureBackingCoordinates)
++- (CGRect)convertRectToBacking:(CGRect)rect;
++- (CGRect)convertRectFromBacking:(CGRect)rect;
+ @end
+
+ // Draws by updating its layer, as Wine's Mac driver does.
+@@ -757,47 +754,20 @@
+            (NSEventModifierFlagShift | LeftShift | NSEventModifierFlagCapsLock));
+     assert(AKModifiersReconciled(held, 0) == 0);
+     assert(AKModifiersReconciled(AKModifiersAfterKey(0, 0xE6, YES), NSEventModifierFlagOption) == (NSEventModifierFlagOption | RightOption));
+-
+-    // A view given a new layer shows it where the old one was: a game that
+-    // makes a new Metal layer for its view (World of Warcraft, when the
+-    // graphics card is chosen) must not be left drawing into a layer off screen.
+-    NSWindow *gameWindow = [[NSWindow alloc] initWithContentRect:CGRectMake(0, 0, 200, 100) styleMask:0 backing:0 defer:NO];
+-    UIView *gameHost = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+-    UIView *overlay = [UIView new]; [gameHost addSubview:overlay];
+-    [gameWindow setValue:gameHost forKey:@"host"];
+-    NSView *gameView = [[NSView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+-    gameWindow.contentView = gameView;
+-    NSView *below = [[NSView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)], *above = [[NSView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+-    [gameView addSubview:below]; [gameView addSubview:above];
+-    CALayer *firstLayer = gameView.layer;
+-    assert(firstLayer.superlayer == gameHost.layer);
+-    NSUInteger place = [gameHost.layer.sublayers indexOfObjectIdenticalTo:firstLayer];
+-    CALayer *secondLayer = [CALayer layer];
+-    gameView.layer = secondLayer;
+-    assert(gameView.layer == secondLayer && !firstLayer.superlayer);
+-    assert(secondLayer.superlayer == gameHost.layer);
+-    assert([gameHost.layer.sublayers indexOfObjectIdenticalTo:secondLayer] == place);
+-    assert(CGRectEqualToRect(secondLayer.frame, gameView.frame));
+-    assert(secondLayer.contentsScale == gameWindow.backingScaleFactor);
+-    assert(secondLayer.sublayers.count == 2 && secondLayer.sublayers[0] == below.layer && secondLayer.sublayers[1] == above.layer);
+-    assert(firstLayer.sublayers.count == 0);
+-    // The same layer again changes nothing.
+-    gameView.layer = secondLayer;
+-    assert(secondLayer.superlayer == gameHost.layer && secondLayer.sublayers.count == 2);
+-    // A subview's layer keeps its place among its siblings' layers.
+-    CALayer *belowLayer = [CALayer layer];
+-    below.layer = belowLayer;
+-    assert(secondLayer.sublayers.count == 2 && secondLayer.sublayers[0] == belowLayer && secondLayer.sublayers[1] == above.layer);
+-    // No layer, then one again: the view comes back where it belongs.
+-    below.layer = nil;
+-    assert(!belowLayer.superlayer && secondLayer.sublayers.count == 1);
+-    below.layer = belowLayer;
+-    assert(secondLayer.sublayers.count == 2 && secondLayer.sublayers[0] == belowLayer && secondLayer.sublayers[1] == above.layer);
+-    gameView.layer = nil;
+-    assert(!secondLayer.superlayer && !belowLayer.superlayer && !above.layer.superlayer);
+-    CALayer *thirdLayer = [CALayer layer];
+-    gameView.layer = thirdLayer;
+-    assert(thirdLayer.superlayer == gameHost.layer);
+-    assert(thirdLayer.sublayers.count == 2 && thirdLayer.sublayers[0] == belowLayer && thirdLayer.sublayers[1] == above.layer);
+-    puts("display pass, frame rects, panels, tracking areas, layer placement, layer replacement, contents scale, window ordering, Quartz events, window numbers and modifier keys: PASS");
++    // Logical coordinates stay in points at every phone size and backing scale.
++    const CGSize phoneSizes[]={ {852,393},{956,440},{678,466},{951,669},{669,951} };
++    for (NSUInteger i=0;i<sizeof(phoneSizes)/sizeof(phoneSizes[0]);i++) {
++        AKSetGuestDisplayGeometry(phoneSizes[i],120);
++        NSScreen *screen=NSScreen.mainScreen;
++        assert(CGSizeEqualToSize(screen.frame.size,phoneSizes[i]));
++        assert(screen.backingScaleFactor==other.backingScaleFactor);
++        CGRect points=CGRectMake(12,24,100,60);
++        CGRect pixels=[screen convertRectToBacking:points];
++        assert(pixels.size.width==100*other.backingScaleFactor);
++        assert(CGRectEqualToRect([screen convertRectFromBacking:pixels],points));
++        [other ak_hostBoundsChanged:(CGRect){CGPointZero,phoneSizes[i]}];
++        assert(CGSizeEqualToSize(plain.frame.size,phoneSizes[i]));
++        assert(plain.layer.contentsScale==screen.backingScaleFactor);
++    }
++    puts("display pass, frame rects, panels, tracking areas, layer placement, contents scale, window ordering, Quartz events, window numbers and modifier keys: PASS");
+ } }
+--- a/tests/test_displays.m
++++ b/tests/test_displays.m
+@@ -18,13 +18,14 @@
+ extern void CGDisplayModeRelease(CGDisplayModeRef);
+ extern bool CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef);
+ extern CGError CGDisplaySetDisplayMode(CGDirectDisplayID, CGDisplayModeRef, CFDictionaryRef);
+-typedef void (*FixtureDisplayCallback)(uint32_t,uint32_t,void *);
+-extern CGError CGDisplayRegisterReconfigurationCallback(FixtureDisplayCallback,void *);
+-extern CGError CGDisplayRemoveReconfigurationCallback(FixtureDisplayCallback,void *);
+-static unsigned retiredCalls, liveCalls;
+-static void retiredCallback(uint32_t display,uint32_t flags,void *context) { (void)display;(void)flags;(void)context; retiredCalls++; }
+-static void liveCallback(uint32_t display,uint32_t flags,void *context) { (void)display;(void)flags;(void)context; liveCalls++; }
+-static size_t callbackOwner(uintptr_t address) { return address==(uintptr_t)retiredCallback ? 1 : 2; }
++extern CGError CGDisplayRegisterReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
++extern CGError CGDisplayRemoveReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
++static unsigned changes;
++static void DisplayChanged(uint32_t display,uint32_t flags,void *context) {
++    assert(display==1 && (flags&(1<<4)) && context==&changes);
++    CGDisplayModeRef mode=CGDisplayCopyDisplayMode(1); // callback can safely reenter
++    assert(mode); CGDisplayModeRelease(mode); changes++;
++}
+ int main(void) { @autoreleasepool {
+     CGDirectDisplayID displays[2]={0}; uint32_t count=0;
+     assert(CGGetOnlineDisplayList(2,displays,&count)==kCGErrorSuccess && count==1 && displays[0]==1);
+@@ -54,15 +55,33 @@
+     assert(CGDisplaySetDisplayMode(1,(__bridge CGDisplayModeRef)other,NULL)==kCGErrorIllegalArgument);
+     assert(CGDisplaySetDisplayMode(2,mode,NULL)==kCGErrorIllegalArgument && CGDisplaySetDisplayMode(1,NULL,NULL)==kCGErrorIllegalArgument);
+     CGDisplayModeRelease(mode);
+-    AKConfigureProcessCallbacks(3,callbackOwner);
+-    assert(!CGDisplayRegisterReconfigurationCallback(retiredCallback,NULL));
+-    assert(!CGDisplayRegisterReconfigurationCallback(liveCallback,NULL));
+-    [NSNotificationCenter.defaultCenter postNotificationName:UIScreenModeDidChangeNotification object:UIScreen.mainScreen];
+-    assert(retiredCalls==1 && liveCalls==1);
+-    AKRetireProcessCallbacks(1);
+-    [NSNotificationCenter.defaultCenter postNotificationName:UIScreenModeDidChangeNotification object:UIScreen.mainScreen];
+-    assert(retiredCalls==1 && liveCalls==2 && AKProcessCallbacksDrained(1));
+-    assert(!CGDisplayRemoveReconfigurationCallback(retiredCallback,NULL));
+-    assert(!CGDisplayRemoveReconfigurationCallback(liveCallback,NULL));
++    // Pro, Pro Max, and both observed Duo viewports; then rotate and unfold.
++    const CGSize viewports[]={ {852,393},{956,440},{678,466},{951,669},{669,951} };
++    CGFloat scale=AKConfiguredGuestBackingScale();
++    const char *raw=getenv("TOLKARA_BACKING_SCALE");
++    CGFloat requested=raw?atof(raw):1;
++    CGFloat expected=isfinite(requested) && requested>=0.5 && requested<=3 ? requested : 1;
++    assert(scale==expected && AKConfiguredGuestBackingScale()==expected);
++    assert(CGDisplayRegisterReconfigurationCallback(DisplayChanged,&changes)==kCGErrorSuccess);
++    for (NSUInteger i=0;i<sizeof(viewports)/sizeof(viewports[0]);i++) {
++        CGDisplayModeRef before=CGDisplayCopyDisplayMode(1);
++        AKSetGuestDisplayGeometry(viewports[i],120);
++        CGDisplayModeRef after=CGDisplayCopyDisplayMode(1);
++        NSDictionary *m=(__bridge NSDictionary *)after;
++        assert([m[@"width"] doubleValue]==viewports[i].width);
++        assert([m[@"height"] doubleValue]==viewports[i].height);
++        assert([m[@"pixelWidth"] doubleValue]==round(viewports[i].width*scale));
++        assert([m[@"pixelHeight"] doubleValue]==round(viewports[i].height*scale));
++        assert(CGDisplaySetDisplayMode(1,after,NULL)==kCGErrorSuccess);
++        assert(CGDisplaySetDisplayMode(1,before,NULL)==kCGErrorIllegalArgument);
++        CGDisplayModeRelease(before); CGDisplayModeRelease(after);
++    }
++    assert(changes==5);
++    AKSetGuestDisplayGeometry(viewports[4],120);
++    assert(changes==5); // unchanged layouts do not flood guest callbacks
++    assert(CGDisplayRemoveReconfigurationCallback(DisplayChanged,&changes)==kCGErrorSuccess);
++    AKSetGuestDisplayGeometry(CGSizeMake(NAN,0),120);
++    CGSize retained; assert(AKGetGuestDisplayGeometry(&retained,NULL));
++    assert(CGSizeEqualToSize(retained,viewports[4]));
+     puts("online displays, physical size, OpenGL masks, capture and display modes: PASS");
+ } }
 --- a/translation/AKSupport/AKSupport.h
 +++ b/translation/AKSupport/AKSupport.h
-@@ -35,3 +35,11 @@
+@@ -35,35 +35,11 @@
  bool AKMouseIsCaptured(void);
  void AKMouseSetCaptured(bool captured);
  void AKMouseSetConfined(bool confined);
-+
-+#ifdef __OBJC__
+-// The display a guest sees, in points: the area its windows get, which is the
+-// screen minus the on-screen controls' side columns. Unset, it is the screen.
+-// How an adapter ends the process for the guest (-[NSApplication terminate:]):
+-// through the runtime, which runs its exit observer and bounds the exit.
+-// Without a runtime (tests) it is exit().
+-void AKSetProcessEnd(void (*end)(int code));
+-void AKEndProcess(int code) __attribute__((noreturn));
+-bool AKScreenGameSize(double *width, double *height);
+-// The backing scale the guest is told: a whole number, as on every Mac.
+-// iPadOS Display Zoom ("More Space") and some iPhones give the panel a
+-// fractional native scale; a guest that multiplies its point size by that gets
+-// a fractional pixel size (World of Warcraft asserts on one). Such a screen
+-// reports UIKit's whole scale instead, and the system resamples.
+-double AKBackingScale(double scale, double nativeScale);
+-void AKScreenSetGameSize(double width, double height);
+-
+-// Native callbacks can outlive the guest pthread that registered them. The
+-// runtime supplies ownership; adapters gate entry and count callbacks already
+-// executing. Retirement is permanent for a process slot in this host session.
+-void AKConfigureProcessCallbacks(size_t count, size_t (*owner)(uintptr_t));
+-size_t AKCallbackProcess(uintptr_t address);
+-bool AKEnterProcessCallback(size_t slot);
+-void AKLeaveProcessCallback(size_t slot);
+-void AKRetireProcessCallbacks(size_t slot);
+-bool AKProcessCallbacksDrained(size_t slot);
+
+ #ifdef __OBJC__
+-// mode: 0 async, 1 sync, 2 after. Retired blocks remain retained so their
+-// captured guest objects cannot run destructors after private memory retires.
+-void AKDispatchProcessBlock(size_t slot, unsigned mode, dispatch_queue_t queue,
+-                            dispatch_time_t when, dispatch_block_t block);
 +// A shared virtual display for every adapter. Geometry is published by the host
 +// window on the main thread; readers never synchronously hop onto that thread.
 +CGFloat AKConfiguredGuestBackingScale(void);
 +BOOL AKGetGuestDisplayGeometry(CGSize *size, double *refresh);
 +void AKSetGuestDisplayGeometry(CGSize size, double refresh);
-+#endif
+ #endif
 --- a/translation/AKSupport/AKSupport.m
 +++ b/translation/AKSupport/AKSupport.m
-@@ -64,3 +64,40 @@
-     if(atomic_exchange(&mouseConfined,confined)!=confined)
+@@ -99,65 +99,39 @@
          [NSNotificationCenter.defaultCenter postNotificationName:@"AKMouseCaptureDidChange" object:nil];
  }
-+
+
+-#include <stdatomic.h>
+-enum { AK_MAX_PROCESS_CALLBACK_SLOTS = 64 };
+-#define AK_CALLBACKS_RETIRED (UINT64_C(1) << 63)
+-static atomic_uint_fast64_t processCallbacks[AK_MAX_PROCESS_CALLBACK_SLOTS];
+-static size_t callbackProcessCount;
+-static size_t (*callbackOwner)(uintptr_t);
+-void AKConfigureProcessCallbacks(size_t count, size_t (*owner)(uintptr_t)) {
+-    callbackProcessCount = count <= AK_MAX_PROCESS_CALLBACK_SLOTS ? count : 0;
+-    callbackOwner = owner;
+-}
+-size_t AKCallbackProcess(uintptr_t address) {
+-    return callbackOwner ? callbackOwner(address) : SIZE_MAX;
+-}
+-bool AKEnterProcessCallback(size_t slot) {
+-    if (slot == SIZE_MAX && !callbackOwner) return true; // ordinary single-process adapter
+-    if (slot >= callbackProcessCount) return false;
+-    uint_fast64_t state = atomic_load(&processCallbacks[slot]);
+-    do {
+-        if (state & AK_CALLBACKS_RETIRED) return false;
+-    } while (!atomic_compare_exchange_weak(&processCallbacks[slot], &state, state + 1));
+-    return true;
+-}
+-void AKLeaveProcessCallback(size_t slot) {
+-    if (slot < callbackProcessCount) atomic_fetch_sub(&processCallbacks[slot], 1);
+-}
+-void AKRetireProcessCallbacks(size_t slot) {
+-    if (slot < callbackProcessCount) atomic_fetch_or(&processCallbacks[slot], AK_CALLBACKS_RETIRED);
+-}
+-bool AKProcessCallbacksDrained(size_t slot) {
+-    return slot < callbackProcessCount && atomic_load(&processCallbacks[slot]) == AK_CALLBACKS_RETIRED;
 +// Keep AppKit and CoreGraphics on exactly the same scale, including fractional
 +// performance scales. The launcher writes its selection before guest startup.
 +CGFloat AKConfiguredGuestBackingScale(void) {
@@ -34,8 +242,37 @@
 +        scale=isfinite(requested) && requested>=0.5 && requested<=3.0 ? requested : 1.0;
 +    });
 +    return scale;
-+}
-+
+ }
+
+-@interface AKProcessDispatchWork : NSObject
+-@property(nonatomic, copy) dispatch_block_t block;
+-@end
+-@implementation AKProcessDispatchWork @end
+-
+-void AKDispatchProcessBlock(size_t slot, unsigned mode, dispatch_queue_t queue,
+-                            dispatch_time_t when, dispatch_block_t block) {
+-    if (!AKEnterProcessCallback(slot)) return;
+-    static NSMutableSet<AKProcessDispatchWork *> *pending;
+-    static dispatch_once_t once;
+-    dispatch_once(&once, ^{ pending=[NSMutableSet new]; });
+-    AKProcessDispatchWork *work=[AKProcessDispatchWork new];
+-    work.block=block; // Copy helpers may enter guest code: still leased here.
+-    @synchronized(pending) { [pending addObject:work]; }
+-    AKLeaveProcessCallback(slot);
+-    dispatch_block_t invoke=^{
+-        if (!AKEnterProcessCallback(slot)) return;
+-        @try { work.block(); }
+-        @finally {
+-            // Dispose helpers also belong to the guest lifetime. A work item
+-            // skipped after retirement stays retained, including its captures.
+-            work.block=nil;
+-            @synchronized(pending) { [pending removeObject:work]; }
+-            AKLeaveProcessCallback(slot);
+-        }
+-    };
+-    if (mode==1) dispatch_sync(queue,invoke);
+-    else if (mode==2) dispatch_after(when,queue,invoke);
+-    else dispatch_async(queue,invoke);
 +static CGSize guestDisplaySize;
 +static double guestDisplayRefresh;
 +BOOL AKGetGuestDisplayGeometry(CGSize *size, double *refresh) {
@@ -45,7 +282,7 @@
 +        if (refresh) *refresh=guestDisplayRefresh;
 +        return YES;
 +    }
-+}
+ }
 +void AKSetGuestDisplayGeometry(CGSize size, double refresh) {
 +    if (!isfinite(size.width) || !isfinite(size.height) || size.width<=0 || size.height<=0
 +        || !isfinite(refresh) || refresh<=0) return;
@@ -57,9 +294,22 @@
 +    // Publish after releasing the lock: guest callbacks may query the new mode.
 +    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:@"AKGuestDisplayDidChange" object:nil];
 +}
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -1257,8 +1257,9 @@
+         layer.contentsScale = scale;
+     BOOL resized = !CGSizeEqualToSize(_contentView.frame.size, b.size);
+     _contentView.frame = b;
++    if (_host.window) AKSetGuestDisplayGeometry(b.size,_host.window.windowScene.screen.maximumFramesPerSecond);
+     if (resized) {
+-        AKLog(@"window content size -> %.0fx%.0f @%.0fx", b.size.width, b.size.height, self.backingScaleFactor);
++        AKLog(@"window content size -> %.0fx%.0f @%.2fx", b.size.width, b.size.height, self.backingScaleFactor);
+         if ([_delegate respondsToSelector:@selector(windowDidResize:)])
+             [_delegate performSelector:@selector(windowDidResize:) withObject:[NSNotification notificationWithName:@"NSWindowDidResizeNotification" object:self]];
+         [NSNotificationCenter.defaultCenter postNotificationName:@"NSWindowDidResizeNotification" object:self];
 --- a/translation/AppKit/Screens.m
 +++ b/translation/AppKit/Screens.m
-@@ -1,39 +1,14 @@
+@@ -1,43 +1,13 @@
  #import "AppKit.h"
 -#include <stdlib.h>
 -// How many pixels the guest is told it has per point.
@@ -93,18 +343,20 @@
 -}
 +// The window and CoreGraphics use this same validated value.
 +CGFloat AKGuestBackingScale(void) { return AKConfiguredGuestBackingScale(); }
- 
+
  @implementation NSScreen
  + (NSScreen *)mainScreen { static NSScreen *s; static dispatch_once_t once; dispatch_once(&once, ^{s=[self new];}); return s; }
  + (NSArray *)screens { return @[self.mainScreen]; }
--- (NSRect)frame { return UIScreen.mainScreen.bounds; }
-+- (NSRect)frame {
+-// The area the guest's windows get: the screen less the on-screen controls'
+-// side columns, where they take them.
+ - (NSRect)frame {
+-    double width, height;
+-    return AKScreenGameSize(&width, &height) ? CGRectMake(0, 0, width, height) : UIScreen.mainScreen.bounds;
 +    CGSize size;
 +    return AKGetGuestDisplayGeometry(&size,NULL) ? (CGRect){CGPointZero,size} : UIScreen.mainScreen.bounds;
-+}
+ }
  - (NSRect)auxiliaryTopLeftArea { return CGRectZero; }
  - (NSRect)auxiliaryTopRightArea { return CGRectZero; }
- - (NSRect)convertRectFromBacking:(NSRect)r { CGFloat f=self.backingScaleFactor; return CGRectMake(r.origin.x/f,r.origin.y/f,r.size.width/f,r.size.height/f); }
 --- a/translation/CoreGraphics/Displays.m
 +++ b/translation/CoreGraphics/Displays.m
 @@ -2,21 +2,6 @@
@@ -129,7 +381,7 @@
  bool CGCursorIsVisible(void) { return !AKCursorIsHidden(); }
  CGError CGAssociateMouseAndMouseCursorPosition(boolean_t connected) { AKMouseSetCaptured(!connected); return kCGErrorSuccess; }
  CGError CGWarpMouseCursorPosition(CGPoint point) {
-@@ -28,9 +13,26 @@
+@@ -33,9 +18,26 @@
  typedef CFDictionaryRef CGDisplayModeRef;
  typedef void (*DisplayCallback)(CGDirectDisplayID, uint32_t, void *);
  static NSDictionary *displayMode;
@@ -157,22 +409,22 @@
          return displayMode;
      }
  }
-@@ -41,11 +43,11 @@
+@@ -46,11 +48,11 @@
  }
  // Every display there is is online, and there is one.
  CGError CGGetOnlineDisplayList(uint32_t capacity,CGDirectDisplayID *displays,uint32_t *count) { return CGGetActiveDisplayList(capacity,displays,count); }
--CGRect CGDisplayBounds(CGDirectDisplayID d) { return d==1 ? UIScreen.mainScreen.bounds : CGRectZero; }
+-CGRect CGDisplayBounds(CGDirectDisplayID d) { return d==1 ? displayBounds() : CGRectZero; }
 +CGRect CGDisplayBounds(CGDirectDisplayID d) { return d==1 ? guestDisplayBounds() : CGRectZero; }
  // In millimetres, at the 132 points per inch of an iPad's screen.
  CGSize CGDisplayScreenSize(CGDirectDisplayID d) {
      if(d!=1) return CGSizeZero;
--    CGSize points=UIScreen.mainScreen.bounds.size;
+-    CGSize points=displayBounds().size;
 +    CGSize points=guestDisplayBounds().size;
      return CGSizeMake(points.width*25.4/132.0,points.height*25.4/132.0);
  }
  double CGDisplayRotation(CGDirectDisplayID d) { (void)d; return 0; }
-@@ -81,11 +83,20 @@
-     if(!callback) return kCGErrorIllegalArgument;
+@@ -87,11 +89,20 @@
+     size_t processSlot=AKCallbackProcess((uintptr_t)callback);
      @synchronized(UIScreen.class) {
          if(!observers) observers=[NSMutableDictionary new]; NSString *key=callbackKey(callback,context);
 -        if(!observers[key]) observers[key]=[NSNotificationCenter.defaultCenter addObserverForName:UIScreenModeDidChangeNotification object:UIScreen.mainScreen queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; @synchronized(UIScreen.class) { displayMode=nil; } callback(1,1<<4,context); }];
@@ -194,109 +446,3 @@
 +    @synchronized(UIScreen.class) { NSString *key=callbackKey(callback,context); NSArray *tokens=observers[key]; for (id token in tokens) [NSNotificationCenter.defaultCenter removeObserver:token]; [observers removeObjectForKey:key]; }
      return kCGErrorSuccess;
  }
---- a/translation/AppKit/AppKit.m
-+++ b/translation/AppKit/AppKit.m
-@@ -895,8 +895,9 @@
-         layer.contentsScale = scale;
-     BOOL resized = !CGSizeEqualToSize(_contentView.frame.size, b.size);
-     _contentView.frame = b;
-+    if (_host.window) AKSetGuestDisplayGeometry(b.size,_host.window.windowScene.screen.maximumFramesPerSecond);
-     if (resized) {
--        AKLog(@"window content size -> %.0fx%.0f @%.0fx", b.size.width, b.size.height, self.backingScaleFactor);
-+        AKLog(@"window content size -> %.0fx%.0f @%.2fx", b.size.width, b.size.height, self.backingScaleFactor);
-         if ([_delegate respondsToSelector:@selector(windowDidResize:)])
-             [_delegate performSelector:@selector(windowDidResize:) withObject:[NSNotification notificationWithName:@"NSWindowDidResizeNotification" object:self]];
-         [NSNotificationCenter.defaultCenter postNotificationName:@"NSWindowDidResizeNotification" object:self];
---- a/tests/test_displays.m
-+++ b/tests/test_displays.m
-@@ -3,6 +3,7 @@
- #import <UIKit/UIKit.h>
- #import <Metal/Metal.h>
- #include <assert.h>
-+#import "AKSupport.h"
- typedef uint32_t CGDirectDisplayID;
- typedef CFDictionaryRef CGDisplayModeRef;
- extern CGError CGGetOnlineDisplayList(uint32_t, CGDirectDisplayID *, uint32_t *);
-@@ -17,6 +18,14 @@
- extern void CGDisplayModeRelease(CGDisplayModeRef);
- extern bool CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef);
- extern CGError CGDisplaySetDisplayMode(CGDirectDisplayID, CGDisplayModeRef, CFDictionaryRef);
-+extern CGError CGDisplayRegisterReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
-+extern CGError CGDisplayRemoveReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
-+static unsigned changes;
-+static void DisplayChanged(uint32_t display,uint32_t flags,void *context) {
-+    assert(display==1 && (flags&(1<<4)) && context==&changes);
-+    CGDisplayModeRef mode=CGDisplayCopyDisplayMode(1); // callback can safely reenter
-+    assert(mode); CGDisplayModeRelease(mode); changes++;
-+}
- int main(void) { @autoreleasepool {
-     CGDirectDisplayID displays[2]={0}; uint32_t count=0;
-     assert(CGGetOnlineDisplayList(2,displays,&count)==kCGErrorSuccess && count==1 && displays[0]==1);
-@@ -37,5 +46,33 @@
-     assert(CGDisplaySetDisplayMode(1,(__bridge CGDisplayModeRef)other,NULL)==kCGErrorIllegalArgument);
-     assert(CGDisplaySetDisplayMode(2,mode,NULL)==kCGErrorIllegalArgument && CGDisplaySetDisplayMode(1,NULL,NULL)==kCGErrorIllegalArgument);
-     CGDisplayModeRelease(mode);
-+    // Pro, Pro Max, and both observed Duo viewports; then rotate and unfold.
-+    const CGSize viewports[]={ {852,393},{956,440},{678,466},{951,669},{669,951} };
-+    CGFloat scale=AKConfiguredGuestBackingScale();
-+    const char *raw=getenv("TOLKARA_BACKING_SCALE");
-+    CGFloat requested=raw?atof(raw):1;
-+    CGFloat expected=isfinite(requested) && requested>=0.5 && requested<=3 ? requested : 1;
-+    assert(scale==expected && AKConfiguredGuestBackingScale()==expected);
-+    assert(CGDisplayRegisterReconfigurationCallback(DisplayChanged,&changes)==kCGErrorSuccess);
-+    for (NSUInteger i=0;i<sizeof(viewports)/sizeof(viewports[0]);i++) {
-+        CGDisplayModeRef before=CGDisplayCopyDisplayMode(1);
-+        AKSetGuestDisplayGeometry(viewports[i],120);
-+        CGDisplayModeRef after=CGDisplayCopyDisplayMode(1);
-+        NSDictionary *m=(__bridge NSDictionary *)after;
-+        assert([m[@"width"] doubleValue]==viewports[i].width);
-+        assert([m[@"height"] doubleValue]==viewports[i].height);
-+        assert([m[@"pixelWidth"] doubleValue]==round(viewports[i].width*scale));
-+        assert([m[@"pixelHeight"] doubleValue]==round(viewports[i].height*scale));
-+        assert(CGDisplaySetDisplayMode(1,after,NULL)==kCGErrorSuccess);
-+        assert(CGDisplaySetDisplayMode(1,before,NULL)==kCGErrorIllegalArgument);
-+        CGDisplayModeRelease(before); CGDisplayModeRelease(after);
-+    }
-+    assert(changes==5);
-+    AKSetGuestDisplayGeometry(viewports[4],120);
-+    assert(changes==5); // unchanged layouts do not flood guest callbacks
-+    assert(CGDisplayRemoveReconfigurationCallback(DisplayChanged,&changes)==kCGErrorSuccess);
-+    AKSetGuestDisplayGeometry(CGSizeMake(NAN,0),120);
-+    CGSize retained; assert(AKGetGuestDisplayGeometry(&retained,NULL));
-+    assert(CGSizeEqualToSize(retained,viewports[4]));
-     puts("online displays, physical size, OpenGL masks, capture and display modes: PASS");
- } }
---- a/tests/test_appkit_views.m
-+++ b/tests/test_appkit_views.m
-@@ -4,6 +4,10 @@
- #import "AppKit.h"
- #import "TouchControls.h"
- #include <assert.h>
-+@interface NSScreen (FixtureBackingCoordinates)
-+- (CGRect)convertRectToBacking:(CGRect)rect;
-+- (CGRect)convertRectFromBacking:(CGRect)rect;
-+@end
- 
- // Draws by updating its layer, as Wine's Mac driver does.
- @interface LayerView : NSView
-@@ -299,5 +303,20 @@
-            (NSEventModifierFlagShift | LeftShift | NSEventModifierFlagCapsLock));
-     assert(AKModifiersReconciled(held, 0) == 0);
-     assert(AKModifiersReconciled(AKModifiersAfterKey(0, 0xE6, YES), NSEventModifierFlagOption) == (NSEventModifierFlagOption | RightOption));
-+    // Logical coordinates stay in points at every phone size and backing scale.
-+    const CGSize phoneSizes[]={ {852,393},{956,440},{678,466},{951,669},{669,951} };
-+    for (NSUInteger i=0;i<sizeof(phoneSizes)/sizeof(phoneSizes[0]);i++) {
-+        AKSetGuestDisplayGeometry(phoneSizes[i],120);
-+        NSScreen *screen=NSScreen.mainScreen;
-+        assert(CGSizeEqualToSize(screen.frame.size,phoneSizes[i]));
-+        assert(screen.backingScaleFactor==other.backingScaleFactor);
-+        CGRect points=CGRectMake(12,24,100,60);
-+        CGRect pixels=[screen convertRectToBacking:points];
-+        assert(pixels.size.width==100*other.backingScaleFactor);
-+        assert(CGRectEqualToRect([screen convertRectFromBacking:pixels],points));
-+        [other ak_hostBoundsChanged:(CGRect){CGPointZero,phoneSizes[i]}];
-+        assert(CGSizeEqualToSize(plain.frame.size,phoneSizes[i]));
-+        assert(plain.layer.contentsScale==screen.backingScaleFactor);
-+    }
-     puts("display pass, frame rects, panels, tracking areas, layer placement, contents scale, window ordering, Quartz events, window numbers and modifier keys: PASS");
- } }

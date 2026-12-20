@@ -1,0 +1,18 @@
+# WolkaraForever layer patch 0095 - keep the interpreter's register decoder inline
+# Why: the pinned Tolkara decoder added extended instruction forms whose compiler
+# spills made the scalar/load-store interpreter slower than the pre-integration
+# baseline. Forcing register_decoded inline removes the per-instruction call and
+# return while preserving every decode and execution path unchanged.
+# Applies to: runtime/GuestCPU.c
+# Upstream source and contributor history remain unchanged.
+--- a/runtime/GuestCPU.c
++++ b/runtime/GuestCPU.c
+@@ -110,7 +110,7 @@
+     }
+     return d;
+ }
+-static bool register_decoded(GCRegisters *c,const GCDecoded *d) {
++static inline __attribute__((always_inline)) bool register_decoded(GCRegisters *c,const GCDecoded *d) {
+     uint64_t next=c->pc+4,a,b,value=0;bool write=false,sp=false;
+     switch(d->op) {
+         case NOP:break;

@@ -329,8 +329,6 @@
 "shell.elapsed.value" = "%@ et %@";
 "shell.preparationComplete" = "Préparation terminée. Chargement du jeu…";
 "shell.waitingForLocal" = "En attente de la connexion locale…\nSi vous utilisez les données cellulaires, coupez-les temporairement dans le centre de contrôle puis revenez ici. Nous réessayons pendant deux minutes sans fermer l’app.\nUne fois la préparation terminée, réactivez les données cellulaires pour vous connecter au jeu.";
-"shell.cloudSync" = "Synchronisation des sauvegardes Steam Cloud…";
-"shell.cloudFailed" = "Échec de la synchronisation Steam Cloud (%@:%ld). Sauvegardes conservées. Voir SteamCloud/%@/sync.log.";
 "shell.logUnavailable" = "Impossible d’ouvrir le journal d’exécution natif.";
 "shell.importFirst" = "Importez une app dans la bibliothèque avant de lancer le chargeur de développement.";
 "shell.retry.reopen" = "Fermez et rouvrez l’app pour réessayer.";
@@ -927,7 +925,7 @@
 "login.stay.turnOn" = "Rester connecté";
 "login.stay.turnOff" = "Ne plus rester connecté";
 "login.stay.title" = "Rester connecté ?";
-"login.stay.message" = "Cela fonctionne comme toute app qui vous garde connecté : votre connexion Battle.net est conservée sur cet appareil, donc Jouer vous connecte sans navigateur ni authentificateur jusqu’à ce que Battle.net mette fin à la session. Chaque Jouer demande d’abord Face ID ou votre code, et le jeu ne démarre pas sans. La désactiver, désactiver la connexion expérimentale ou Effacer les données de connexion la supprime.";
+"login.stay.message" = "Conservez votre session Battle.net sur cet appareil. Jouer exige Face ID ou votre code. Battle.net peut demander une nouvelle connexion. Désactivez cette option ou effacez les données de connexion pour supprimer la session.";
 "login.stay.confirm" = "Rester connecté";
 "login.stay.reason" = "Connectez-vous à Battle.net pour jouer.";
 "login.stay.off.title" = "Vous n’êtes plus connecté";

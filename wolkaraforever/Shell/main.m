@@ -39,6 +39,7 @@
 #import "WolkaraForeverLog.h"
 #import "GuestLogRotation.h"
 #import "ProcessEnd.h"
+#import "../../runtime/ProcessEnd.h"
 #import "WolkaraForeverTheme.h"
 #import "WKLocalization.h"
 // Why the developer service refused, in the layer's own vocabulary. The sentence
@@ -48,7 +49,6 @@
 // The checks the app can run on itself, on a device, for the two things a script cannot do:
 // press a pad button and speak. See SelfTest.h.
 #import "SelfTest.h"
-#import "../Cloud/SteamCloudCoordinator.h"
 #include "HostDiagnostics.h"
 #include <errno.h>
 #include <mach/mach_time.h>
@@ -102,12 +102,6 @@ static NSString *const AKChatComposerEnabledDefaultsKey = @"AKChatComposerEnable
 @property(nonatomic, strong) TKWoWViewController *wowController;
 @property(nonatomic, strong) TKAppLibrary *library;
 @property(nonatomic, strong, nullable) TKApp *launchingApp;
-@property(nonatomic, strong) TKSteamCloudCoordinator *steamCloud;
-@property(nonatomic) BOOL cloudPrepared;
-@property(nonatomic) BOOL cloudPreparing;
-@property(nonatomic) BOOL cloudFullStartup;
-@property(nonatomic, strong) TKApp *cloudApp;
-@property(nonatomic, copy) NSString *cloudContainer;
 // The Composer's generation for the capture in flight: the answer to a request carries it back,
 // and the Composer drops anything older than the session it is showing.
 @property(nonatomic) NSUInteger chatComposerGeneration;
@@ -132,10 +126,23 @@ static NSString *const AKChatComposerEnabledDefaultsKey = @"AKChatComposerEnable
 // known applications and say where their files live under Documents. They
 // carry no code and no app data; the library adds a profile's app when its
 // files are present.
+// WolkaraForever does not offer Steam. Drop any profile that asks for a Steam
+// download or Steam Cloud sync, even if one is packaged into the app by mistake.
+static NSArray<NSDictionary *> *NonSteamProfiles(NSString *directory) {
+    NSMutableArray<NSDictionary *> *kept=[NSMutableArray array];
+    for (NSDictionary *profile in [TKAppLibrary profilesInDirectory:directory]) {
+        id download=profile[@"download"];
+        BOOL steamDownload=[download isKindOfClass:NSDictionary.class] &&
+            [download[@"service"] isEqual:@"steam"];
+        if (steamDownload || profile[@"steamCloud"]) continue;
+        [kept addObject:profile];
+    }
+    return kept;
+}
 static TKAppLibrary *OpenLibrary(void) {
     NSString *profiles=[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Guest/Profiles"];
     NSString *storage=[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"Tolkara"];
-    return [[TKAppLibrary alloc] initWithDocuments:TKDocumentsPath(@"") storage:storage profiles:[TKAppLibrary profilesInDirectory:profiles]];
+    return [[TKAppLibrary alloc] initWithDocuments:TKDocumentsPath(@"") storage:storage profiles:NonSteamProfiles(profiles)];
 }
 // Starting apps needs compatibility
 // libraries built for the imported executables (tools/install.sh).
@@ -144,15 +151,14 @@ static BOOL CanStartApps(void) {
     NSString *support=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libAKSupport.dylib"];
     return [NSFileManager.defaultManager fileExistsAtPath:support];
 }
-static void FlushSteamCloudAtExit(int code, void *context) {
-    if (!code) @autoreleasepool { [(__bridge TKSteamCloudCoordinator *)context flush]; }
-}
-// A guest may call _exit(0), bypassing atexit. The exit observer closes that clean session
-// while retaining the existing Steam cloud flush.
+// A guest may call _exit(0), bypassing atexit. Retain the product's clean-session
+// marker on that path.
 static void GuestExitObserver(int code, void *context) {
-    AKHostSceneDelegate *scene = (__bridge AKHostSceneDelegate *)context;
-    if (!code) AKTouchCrashGuardEndSession();
-    FlushSteamCloudAtExit(code, (__bridge void *)scene.steamCloud);
+    (void)context;
+    if (code) return;
+    @autoreleasepool {
+        AKTouchCrashGuardEndSession();
+    }
 }
 static const char *ModeIdentifier(TKExecutionMode mode) { return (TKExecutionModeIdentifier(mode)?:@"none").UTF8String; }
 // Files shows the app's Documents under its bundle name (Tolkara or TolkaraDiagnostics).
@@ -345,7 +351,6 @@ static NSString *TKModeUnavailableText(TKExecutionMode mode) {
 - (void)closeAfterGuestRefusedToQuit:(NSNotification *)note {
     (void)note;
     WKLog("host", @"the user chose to leave the game; closing WolkaraForever after the countdown");
-    [self.steamCloud flush];
     AKTouchCrashGuardEndSession();
     [self showClosingPage:WKLocalized(@"shell.leaving")];
 }
@@ -721,6 +726,15 @@ static NSString *AKAudioStateDescription(void) {
     // can receive containers (tools/install.sh launches once if needed).
     if (self.executionMode==TKExecutionModeLocalSigning) PrepareLocalSigningFolder();
     self.window = [[AKControllerWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+#if TARGET_OS_SIMULATOR
+    // Exercise the shipping presentation on a real scene, with no guest/library/provider
+    // preparation. The already scheduled self-test starts after this method returns.
+    if ([selfTest isEqualToString:AKSelfTestHostPresentation]) {
+        self.window.rootViewController = [self statusController];
+        [self.window makeKeyAndVisible];
+        return;
+    }
+#endif
     [self reserveExecutableMemory];
     self.library = OpenLibrary();
 #if TOLKARA_INTEGRATED_AUTH
@@ -1373,7 +1387,15 @@ static NSString *AKAudioStateDescription(void) {
 }
 // container: Local signing's validated page container, or nil for the
 // Developer-service/debugger path. Callers choose it; this only applies it.
-- (void)resumeCloudPreparedNativeGame { [self runNativeGame:self.cloudFullStartup app:self.cloudApp container:self.cloudContainer]; }
+// Bound the host's final notification, preferences sync and stdio flush. The
+// runtime's exit() route can run guest destructors, which is not safe for this
+// screen; retain the product's _exit path once its own cleanup has run.
+static void EndClosingProcess(void) __attribute__((noreturn));
+static void EndClosingProcess(void) {
+    pe_deadline(0, 3);
+    WKEndProcess(0);
+}
+
 // The page a session ends on, and the countdown before WolkaraForever takes itself away.
 //
 // One guest per process, so after the game ends this process can never start another; the
@@ -1381,7 +1403,7 @@ static NSString *AKAudioStateDescription(void) {
 // the guest left behind, with the mark and the number falling, is the whole point: the app
 // leaves by itself and the user is told what to do rather than left on a launcher whose Play
 // does nothing.
-// Every way out of this page ends the process with WKEndProcess, never exit(): after a game has run,
+// Every way out of this page uses bounded host cleanup, never exit(): after a game has run,
 // exit() runs the game's static destructors while its threads are alive, and one of them aborts.
 - (void)showClosingPage:(NSString *)reason {
     static UIWindow *closing;
@@ -1391,38 +1413,40 @@ static NSString *AKAudioStateDescription(void) {
         for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes)
             if ([candidate isKindOfClass:UIWindowScene.class]) { scene=(UIWindowScene *)candidate; break; }
     }
-    if (!scene) { WKEndProcess(0); }
+    if (!scene) { EndClosingProcess(); }
     closing = [[UIWindow alloc] initWithWindowScene:scene];
     closing.windowLevel = UIWindowLevelAlert + 1;
     UIView *root = [UIView new];
     root.backgroundColor = [UIColor colorWithRed:0.025 green:0.045 blue:0.075 alpha:1];
     closing.rootViewController = [UIViewController new];
     closing.rootViewController.view.backgroundColor = root.backgroundColor;
+    BOOL compactClosing = self.window.bounds.size.height < 600;
 
     UIImage *mark = [UIImage imageNamed:@"WolkaraForeverLogo"];
     UIImageView *logo = [[UIImageView alloc] initWithImage:mark];
     logo.contentMode = UIViewContentModeScaleAspectFit;
     logo.accessibilityLabel = @"WolkaraForever";
+    logo.accessibilityIdentifier = @"wolkaraforever.closing.mark";
 
     UILabel *title = [UILabel new];
     title.text = reason;
     title.numberOfLines = 0;
     title.textAlignment = NSTextAlignmentCenter;
     title.textColor = UIColor.whiteColor;
-    title.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:compactClosing ? 20 : 28 weight:UIFontWeightBold];
 
     UILabel *instructions = [UILabel new];
     instructions.text = WKLocalized(@"shell.closing.instructions");
     instructions.numberOfLines = 0;
     instructions.textAlignment = NSTextAlignmentCenter;
     instructions.textColor = [UIColor colorWithRed:0.66 green:0.72 blue:0.78 alpha:1];
-    instructions.font = [UIFont systemFontOfSize:17 weight:UIFontWeightRegular];
+    instructions.font = [UIFont systemFontOfSize:compactClosing ? 15 : 17 weight:UIFontWeightRegular];
 
     UILabel *countdown = [UILabel new];
     countdown.text = @"5";
     countdown.textAlignment = NSTextAlignmentCenter;
     countdown.textColor = [UIColor colorWithRed:0.88 green:0.73 blue:0.43 alpha:1];
-    countdown.font = [UIFont systemFontOfSize:96 weight:UIFontWeightThin];
+    countdown.font = [UIFont systemFontOfSize:compactClosing ? 64 : 96 weight:UIFontWeightThin];
     countdown.accessibilityIdentifier = @"wolkaraforever.closing.countdown";
 
     // The countdown is the way out; this is the way out when the countdown cannot
@@ -1440,26 +1464,46 @@ static NSString *AKAudioStateDescription(void) {
     [closeNow addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
         (void)action;
         WKLog("host", @"closing now: the user pressed Close WolkaraForever");
-        WKEndProcess(0);
+        EndClosingProcess();
     }] forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[logo, title, instructions, countdown, closeNow]];
-    column.axis = UILayoutConstraintAxisVertical;
+    // A landscape phone cannot fit the tall iPad column. Keep the mark/countdown
+    // beside the text and action, leaving Close reachable even with large text.
+    UIStackView *column;
+    if (compactClosing) {
+        UIStackView *symbol = [[UIStackView alloc] initWithArrangedSubviews:@[logo, countdown]];
+        symbol.axis = UILayoutConstraintAxisVertical;
+        symbol.alignment = UIStackViewAlignmentCenter;
+        symbol.spacing = 8;
+        [symbol.widthAnchor constraintEqualToConstant:96].active = YES;
+        UIStackView *details = [[UIStackView alloc] initWithArrangedSubviews:@[title, instructions, closeNow]];
+        details.axis = UILayoutConstraintAxisVertical;
+        details.alignment = UIStackViewAlignmentFill;
+        details.spacing = 12;
+        column = [[UIStackView alloc] initWithArrangedSubviews:@[symbol, details]];
+        column.axis = UILayoutConstraintAxisHorizontal;
+    } else {
+        column = [[UIStackView alloc] initWithArrangedSubviews:@[logo, title, instructions, countdown, closeNow]];
+        column.axis = UILayoutConstraintAxisVertical;
+    }
     column.alignment = UIStackViewAlignmentCenter;
     column.spacing = 24;
     column.translatesAutoresizingMaskIntoConstraints = NO;
     [closing.rootViewController.view addSubview:column];
-    NSLayoutConstraint *logoHeight = [logo.heightAnchor constraintEqualToConstant:120];
+    NSLayoutConstraint *logoHeight = [logo.heightAnchor constraintEqualToConstant:compactClosing ? 64 : 120];
     logoHeight.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
         [column.centerYAnchor constraintEqualToAnchor:closing.rootViewController.view.centerYAnchor],
+        [column.topAnchor constraintGreaterThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.topAnchor constant:16],
+        [column.bottomAnchor constraintLessThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.bottomAnchor constant:-16],
         [column.leadingAnchor constraintGreaterThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.leadingAnchor constant:32],
         [column.trailingAnchor constraintLessThanOrEqualToAnchor:closing.rootViewController.view.safeAreaLayoutGuide.trailingAnchor constant:-32],
-        [column.widthAnchor constraintLessThanOrEqualToConstant:560],
-        [logo.widthAnchor constraintEqualToAnchor:column.widthAnchor],
+        [column.widthAnchor constraintLessThanOrEqualToConstant:compactClosing ? 760 : 560],
+        compactClosing ? [logo.widthAnchor constraintEqualToConstant:88] : [logo.widthAnchor constraintEqualToAnchor:column.widthAnchor],
         logoHeight,
-        [instructions.widthAnchor constraintEqualToAnchor:column.widthAnchor],
+        [closeNow.heightAnchor constraintGreaterThanOrEqualToConstant:44],
     ]];
+    if (!compactClosing) [instructions.widthAnchor constraintEqualToAnchor:column.widthAnchor].active = YES;
     [closing makeKeyAndVisible];
     WKLog("host", @"%@; closing in 5", reason);
 
@@ -1468,7 +1512,7 @@ static NSString *AKAudioStateDescription(void) {
         remaining--;
         countdown.text = [NSString stringWithFormat:@"%ld", (long)MAX(remaining, 0)];
         WKLog("host", @"closing in %ld", (long)MAX(remaining, 0));
-        if (remaining <= 0) { [timer invalidate]; WKEndProcess(0); }
+        if (remaining <= 0) { [timer invalidate]; EndClosingProcess(); }
     }];
     [NSRunLoop.mainRunLoop addTimer:ticker forMode:NSRunLoopCommonModes];
 }
@@ -1482,22 +1526,6 @@ static NSString *AKAudioStateDescription(void) {
     [self showClosingPage:WKLocalized(@"shell.didNotStart")];
 }
 - (void)runNativeGame:(BOOL)fullStartup app:(TKApp *)app container:(NSString *)container {
-    if (!self.cloudPrepared && [TKSteamCloudCoordinator configuredProfile:app.profile documents:TKDocumentsPath(@"")]) {
-        if(self.cloudPreparing)return;self.cloudPreparing=YES;
-        self.cloudFullStartup=fullStartup;self.cloudApp=app;self.cloudContainer=container;
-        self.steamCloud=[[TKSteamCloudCoordinator alloc] initWithProfile:app.profile documents:TKDocumentsPath(@"")];
-        self.status.text=WKLocalized(@"shell.cloudSync");
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            NSError *error=nil;NSString *report=nil;BOOL ready=[self.steamCloud prepareWithReport:&report error:&error];
-            dispatch_async(dispatch_get_main_queue(),^{
-                self.cloudPreparing=NO;
-                if(!ready) { self.status.text=report?:WKLocalizedFormat(@"shell.cloudFailed",error.domain,(long)error.code,app.profile);[self showStartStopped];return; }
-                self.cloudPrepared=YES;[self.steamCloud startPeriodicSync];
-                // The guest enters from a timer callout, after this dispatch block returns.
-                [self performSelector:@selector(resumeCloudPreparedNativeGame) withObject:nil afterDelay:0];
-            });
-        });return;
-    }
     NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
     BOOL externalJIT = !container && self.executionMode==TKExecutionModeExternalJIT;
     WKHostLifetimeDiagnosticsBegin(self.executionModeSource);
@@ -1641,15 +1669,17 @@ static NSString *AKAudioStateDescription(void) {
     ng_set_network_health(networkHealth);
     if(networkHealth) fprintf(log,"[host] network health: anonymous TCP counters enabled for this launch\n");
     AKTouchCrashGuardBeginSession();
-    ng_set_exit_observer(GuestExitObserver, (__bridge void *)self);
+    ng_set_exit_observer(GuestExitObserver, NULL);
     BOOL ok = ng_initialize(path.fileSystemRepresentation, NSBundle.mainBundle.privateFrameworksPath.fileSystemRepresentation, map.fileSystemRepresentation, log, fullStartup);
-    if (ok) AKTouchCrashGuardEndSession(); else AKTouchCrashGuardAbandonSession();
+    int guestCode=0;
+    BOOL guestClosed=fullStartup && ng_main_returned(&guestCode);
+    if (ok || guestClosed) AKTouchCrashGuardEndSession(); else AKTouchCrashGuardAbandonSession();
     [TKBattleNetSession gameEnded];
     WKHostLifetimeDiagnosticsMemory(@"native-return");
     WKHostLifetimeDiagnosticsFinish(ok);
     if (externalJIT) {
         WKExternalJITDiagnosticsMemory(@"native-return");
-        WKExternalJITDiagnosticsFinish(ok);
+        WKExternalJITDiagnosticsFinish(ok, guestClosed, guestCode);
     }
     NSString *guestDamage=[NSUserDefaults.standardUserDefaults stringForKey:@"WolkaraForever.GuestFailure.DamagedInstallation"];
     NSString *guestAlert=[NSUserDefaults.standardUserDefaults stringForKey:@"WolkaraForever.GuestAlert.Last"];
@@ -1668,28 +1698,22 @@ static NSString *AKAudioStateDescription(void) {
     }
     // The outcome as the host saw it (tools/run.sh requires "returned").
     fprintf(log,"[host] native %s %s\n",fullStartup?"startup":"first initializer",ok?"returned":"stopped"); fflush(log);
-    self.status.text = ok ? (fullStartup ? [app.name stringByAppendingString:WKLocalized(@"shell.closed")] : WKLocalized(@"shell.firstInitializer")) : WKLocalized(@"shell.nativeStopped");
+    if (guestClosed) fprintf(log,"[host] guest main returned code %d\n",guestCode);
+    self.status.text = guestClosed ? [app.name stringByAppendingString:WKLocalized(@"shell.closed")] :
+                       ok ? WKLocalized(@"shell.firstInitializer") : WKLocalized(@"shell.nativeStopped");
     [self showStartStopped];
-    if (ok && fullStartup) [self.wowController finishStartupWithMessage:WKLocalized(@"shell.sessionEnded") failed:NO];
-    // One guest per process: a full startup, whether it ran or not, means Play
-    // cannot work again here. Say so on the home page as well, so the close
-    // action exists even if the closing page cannot appear.
+    if (guestClosed) [self.wowController finishStartupWithMessage:WKLocalized(@"shell.sessionEnded") failed:NO];
+    // Whether the game returned or never entered, one full attempt consumes this
+    // process. A nonzero main return is still a game exit, not a failure to enter.
     if (fullStartup)
-        [self endSession:ok?WKLocalized(@"shell.session.gameClosed"):
+        [self endSession:guestClosed?WKLocalized(@"shell.session.gameClosed"):
             WKLocalized(@"shell.session.didNotStart")];
-    // One guest per process, and the guest has now ended: whatever the outcome, this process
-    // can never start another. Leaving the launcher up was a dead end - once a session has
-    // been used its Play button answers nothing, and the only way back was to force-quit
-    // WolkaraForever (reported on Dadpad, 2026-10-21: "if I quit the game inside WolkaraForever there is no
-    // way to start it again without killing the app completely"). So the process ends here,
-    // after a short note that the log keeps: the next tap on WolkaraForever is a fresh launch, with
-    // Play working again. This applies whether the guest closed cleanly or refused to start;
-    // neither case can be retried in this process.
     if (fullStartup && self.uiSession) {
-        [self.steamCloud flush];
         fprintf(log,"[host] %s: the session is over; ending this process so the next launch can start the game\n",
-                ok ? "guest closed" : "the guest did not start"); fflush(log);
-        [self showClosingPage:[app.name stringByAppendingString:WKLocalized(@"shell.hasClosed")]];
+                guestClosed ? "guest closed" : "the guest did not start");
+        fflush(log);
+        [self showClosingPage:guestClosed ? [app.name stringByAppendingString:WKLocalized(@"shell.hasClosed")]
+                                         : WKLocalized(@"shell.didNotStart")];
     }
     // Runtime callbacks retain this log for the life of the guest.
 }
@@ -1918,15 +1942,6 @@ static NSString *AKAudioStateDescription(void) {
         fclose(log);
         self.status.text=ok?@"Signed file-mapped code executed natively.":@"Signed file probe failed. See probe log.";
         return;
-    }
-    for(NSString *argument in arguments) if([argument hasPrefix:@"--steam-cloud-sync="]) {
-        NSString *profile=[argument substringFromIndex:19];
-        self.steamCloud=[[TKSteamCloudCoordinator alloc] initWithProfile:profile documents:TKDocumentsPath(@"")];
-        self.status.text=@"Synchronizing Steam Cloud saves…";
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            NSError *error=nil;NSString *report=nil;BOOL ready=[self.steamCloud prepareWithReport:&report error:&error];
-            dispatch_async(dispatch_get_main_queue(),^{self.status.text=ready?report:(report?:[NSString stringWithFormat:@"Steam Cloud sync failed (%@:%ld). Saves preserved.",error.domain,(long)error.code]);});
-        });return;
     }
     if([arguments containsObject:@"--signed-cache-probe"]) { self.status.text=TKSignedCacheProbeReport();return; }
     if([arguments containsObject:@"--shader-pause-probe"]) { self.status.text=TKShaderPauseProbeReport();return; }

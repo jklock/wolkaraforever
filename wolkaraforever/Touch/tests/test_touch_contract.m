@@ -500,7 +500,10 @@ static void contract_changes_are_picked_up(void) {
 
     // Saved with a different hold time: the contract changes.
     ReplaceFile(game, V1With(@"hold=0.45", @"hold=0.6"));
-    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.6; }, 5), "a replaced file with hold=0.6 gives the new contract");
+    // The contract is swapped on the watch queue and announced on the main queue a moment later, so
+    // each change waits for its announcement, not only the new contract: checking the count right after
+    // the swap failed on a busy Mac with the notification still queued (8 Dec).
+    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.6 && changes >= 1; }, 5), "a replaced file with hold=0.6 gives the new contract");
     CHECK(changes == 1 && announced.holdSeconds == 0.6, "one notification, carrying the new contract (%d)", changes);
 
     // The same contract written again is not a change.
@@ -518,7 +521,7 @@ static void contract_changes_are_picked_up(void) {
 
     // The watch survived the replacements: a good file after the bad ones is picked up.
     ReplaceFile(game, V1With(@"hold=0.45", @"hold=0.7"));
-    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.7; }, 5), "the watch was re-armed: hold=0.7 is picked up after the broken ones");
+    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.7 && changes >= 2; }, 5), "the watch was re-armed: hold=0.7 is picked up after the broken ones");
     CHECK(changes == 2, "two changes in all (%d)", changes);
 
     // Deleted: the last good contract stays; written again: picked up.
@@ -526,10 +529,8 @@ static void contract_changes_are_picked_up(void) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
     CHECK(AKTouchCurrentContract().holdSeconds == 0.7 && changes == 2, "a deleted file keeps the previous contract");
     ReplaceFile(game, V1With(@"hold=0.45", @"hold=0.8"));
-    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.8; }, 5), "written again after a delete: hold=0.8");
-    // The contract is swapped before its notification reaches the main queue: let that arrive here,
-    // or it lands in the count below (a 1-in-6 flake on 13 Nov).
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+    // Its announcement is waited for too, or it lands in the count below (a 1-in-6 flake on 13 Nov).
+    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().holdSeconds == 0.8 && changes >= 3; }, 5), "written again after a delete: hold=0.8 (%d)", changes);
 
     // Outside iPad touch mode nothing is watched.
     [defaults setObject:@"ipados" forKey:AKInterfaceModeDefaultsKey];
@@ -551,7 +552,7 @@ static void contract_changes_are_picked_up(void) {
     CHECK(AKTouchContractLoadForGame(freshURL, nil) == nil, "no file yet");
     AKTouchContractWatch(freshURL);
     ReplaceFile(fresh, Fixture(@"TouchPlay-v1.lua"));
-    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().areas.count == 26; }, 5) && changes == 1, "a file that appears later is picked up (%d)", changes);
+    CHECK(WaitFor(^BOOL { return AKTouchCurrentContract().areas.count == 26 && changes >= 1; }, 5) && changes == 1, "a file that appears later is picked up (%d)", changes);
 
     // Reset stops the watch.
     AKTouchContractReset();

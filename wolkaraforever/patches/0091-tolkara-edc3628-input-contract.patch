@@ -1,0 +1,1099 @@
+# WolkaraForever 0091: the imported input adapter and the product input contract
+#
+# Keep the product's full game surface, toolbar, pinch and keyboard behavior in
+# each mode. Keep upstream's window/process lifetimes, safe display callbacks,
+# notification adapter, and opt-in raw physical mouse without aliasing the
+# relative Wolkara camera to the upstream absolute C gesture.
+#
+--- a/translation/AKSupport/AKSupport.h
++++ b/translation/AKSupport/AKSupport.h
+@@ -35,6 +35,38 @@
+ bool AKMouseIsCaptured(void);
+ void AKMouseSetCaptured(bool captured);
+ void AKMouseSetConfined(bool confined);
++// The display a guest sees, in points: the area its windows get, which is the
++// screen minus the on-screen controls' side columns. Unset, it is the screen.
++// How an adapter ends the process for the guest (-[NSApplication terminate:]):
++// through the runtime, which runs its exit observer and bounds the exit.
++// Without a runtime (tests) it is exit().
++void AKSetProcessEnd(void (*end)(int code));
++void AKEndProcess(int code) __attribute__((noreturn));
++bool AKScreenGameSize(double *width, double *height);
++// The backing scale the guest is told: a whole number, as on every Mac.
++// iPadOS Display Zoom ("More Space") and some iPhones give the panel a
++// fractional native scale; a guest that multiplies its point size by that gets
++// a fractional pixel size (World of Warcraft asserts on one). Such a screen
++// reports UIKit's whole scale instead, and the system resamples.
++double AKBackingScale(double scale, double nativeScale);
++void AKScreenSetGameSize(double width, double height);
++
++// Native callbacks can outlive the guest pthread that registered them. The
++// runtime supplies ownership; adapters gate entry and count callbacks already
++// executing. Retirement is permanent for a process slot in this host session.
++void AKConfigureProcessCallbacks(size_t count, size_t (*owner)(uintptr_t));
++size_t AKCallbackProcess(uintptr_t address);
++bool AKEnterProcessCallback(size_t slot);
++void AKLeaveProcessCallback(size_t slot);
++void AKRetireProcessCallbacks(size_t slot);
++bool AKProcessCallbacksDrained(size_t slot);
++
++#ifdef __OBJC__
++// mode: 0 async, 1 sync, 2 after. Retired blocks remain retained so their
++// captured guest objects cannot run destructors after private memory retires.
++void AKDispatchProcessBlock(size_t slot, unsigned mode, dispatch_queue_t queue,
++                            dispatch_time_t when, dispatch_block_t block);
++#endif
+
+ #ifdef __OBJC__
+ // A shared virtual display for every adapter. Geometry is published by the host
+--- a/translation/AKSupport/AKSupport.m
++++ b/translation/AKSupport/AKSupport.m
+@@ -97,6 +97,69 @@
+ void AKMouseSetConfined(bool confined) {
+     if(atomic_exchange(&mouseConfined,confined)!=confined)
+         [NSNotificationCenter.defaultCenter postNotificationName:@"AKMouseCaptureDidChange" object:nil];
++}
++
++#include <stdatomic.h>
++enum { AK_MAX_PROCESS_CALLBACK_SLOTS = 64 };
++#define AK_CALLBACKS_RETIRED (UINT64_C(1) << 63)
++static atomic_uint_fast64_t processCallbacks[AK_MAX_PROCESS_CALLBACK_SLOTS];
++static size_t callbackProcessCount;
++static size_t (*callbackOwner)(uintptr_t);
++void AKConfigureProcessCallbacks(size_t count, size_t (*owner)(uintptr_t)) {
++    callbackProcessCount = count <= AK_MAX_PROCESS_CALLBACK_SLOTS ? count : 0;
++    callbackOwner = owner;
++}
++size_t AKCallbackProcess(uintptr_t address) {
++    return callbackOwner ? callbackOwner(address) : SIZE_MAX;
++}
++bool AKEnterProcessCallback(size_t slot) {
++    if (slot == SIZE_MAX && !callbackOwner) return true; // ordinary single-process adapter
++    if (slot >= callbackProcessCount) return false;
++    uint_fast64_t state = atomic_load(&processCallbacks[slot]);
++    do {
++        if (state & AK_CALLBACKS_RETIRED) return false;
++    } while (!atomic_compare_exchange_weak(&processCallbacks[slot], &state, state + 1));
++    return true;
++}
++void AKLeaveProcessCallback(size_t slot) {
++    if (slot < callbackProcessCount) atomic_fetch_sub(&processCallbacks[slot], 1);
++}
++void AKRetireProcessCallbacks(size_t slot) {
++    if (slot < callbackProcessCount) atomic_fetch_or(&processCallbacks[slot], AK_CALLBACKS_RETIRED);
++}
++bool AKProcessCallbacksDrained(size_t slot) {
++    return slot < callbackProcessCount && atomic_load(&processCallbacks[slot]) == AK_CALLBACKS_RETIRED;
++}
++
++@interface AKProcessDispatchWork : NSObject
++@property(nonatomic, copy) dispatch_block_t block;
++@end
++@implementation AKProcessDispatchWork @end
++
++void AKDispatchProcessBlock(size_t slot, unsigned mode, dispatch_queue_t queue,
++                            dispatch_time_t when, dispatch_block_t block) {
++    if (!AKEnterProcessCallback(slot)) return;
++    static NSMutableSet<AKProcessDispatchWork *> *pending;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ pending=[NSMutableSet new]; });
++    AKProcessDispatchWork *work=[AKProcessDispatchWork new];
++    work.block=block; // Copy helpers may enter guest code: still leased here.
++    @synchronized(pending) { [pending addObject:work]; }
++    AKLeaveProcessCallback(slot);
++    dispatch_block_t invoke=^{
++        if (!AKEnterProcessCallback(slot)) return;
++        @try { work.block(); }
++        @finally {
++            // Dispose helpers also belong to the guest lifetime. A work item
++            // skipped after retirement stays retained, including its captures.
++            work.block=nil;
++            @synchronized(pending) { [pending removeObject:work]; }
++            AKLeaveProcessCallback(slot);
++        }
++    };
++    if (mode==1) dispatch_sync(queue,invoke);
++    else if (mode==2) dispatch_after(when,queue,invoke);
++    else dispatch_async(queue,invoke);
+ }
+
+ // Keep AppKit and CoreGraphics on exactly the same scale, including fractional
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -28,11 +28,6 @@
+
+ @interface NSView (ProcessLifetime)
+ + (void)ak_retireObservers:(NSView *)view;
+-- (void)ak_placeLayerOfSubview:(NSView *)view;
+-@end
+-
+-@interface NSWindow (ContentLayer)
+-- (void)ak_contentLayerChanged;
+ @end
+
+ #pragma mark - NSResponder
+@@ -110,6 +105,11 @@
+ - (void)ak_applyContentScaleToLayer:(CALayer *)layer;
+ @end
+ @implementation NSView { NSMutableArray<NSView *> *_subviews; NSMutableArray<NSDictionary *> *_cursorRects; NSMutableArray<NSTrackingArea *> *_trackingAreas; __weak NSView *_superview; __weak CALayer *_detachedLayerParent; NSUInteger _detachedLayerIndex; }
+++ (void)ak_retireObservers:(NSView *)view {
++    if (!view) return;
++    [NSNotificationCenter.defaultCenter removeObserver:view];
++    for (NSView *child in view->_subviews) [NSView ak_retireObservers:child];
++}
+ - (instancetype)init { return [self initWithFrame:CGRectZero]; }
+ - (instancetype)initWithFrame:(NSRect)frame {
+     if ((self = [super init])) { _frame = frame; _bounds = (CGRect){CGPointZero, frame.size}; _subviews = [NSMutableArray new]; _cursorRects=[NSMutableArray new]; _trackingAreas=[NSMutableArray new]; _autoresizesSubviews=YES; }
+@@ -146,6 +146,7 @@
+     }
+     BOOL hosted = l && old.superlayer && [self.window ak_hostLayer];
+     if (hosted) AKLog(@"view layer replaced on screen: %@ -> %@ (main thread=%d)", NSStringFromClass(old.class), NSStringFromClass(l.class), NSThread.isMainThread);
++    [CATransaction begin]; [CATransaction setDisableActions:YES];
+     [old removeFromSuperlayer];
+     _layer = l;
+     // As AppKit's: a view's layer is placed by its origin, which Wine's Mac driver sets as the position.
+@@ -156,6 +157,7 @@
+         if (self == self.window.contentView) [self.window ak_applyContentScaleToLayer:l];
+         if (parent) [parent insertSublayer:l atIndex:(unsigned)MIN(index, parent.sublayers.count)];
+     }
++    [CATransaction commit];
+ }
+ - (void)setHidden:(BOOL)hidden { _hidden=hidden; _layer.hidden=hidden; [self ak_geometryChanged]; }
+ - (void)setFrame:(NSRect)f {
+@@ -327,6 +329,22 @@
+     return AKHeldFlags(held);
+ }
+
++static BOOL AKWindowInputDiagnostics(void) {
++    static BOOL enabled; static dispatch_once_t once;
++    dispatch_once(&once, ^{ enabled=[NSProcessInfo.processInfo.arguments containsObject:@"--window-input-diagnostics"]; });
++    return enabled;
++}
++@interface AKGuestUIWindow : UIWindow
++@end
++@implementation AKGuestUIWindow
++- (void)sendEvent:(UIEvent *)event {
++    static unsigned reports;
++    if(AKWindowInputDiagnostics() && reports++<24)
++        AKLog(@"UIKit event type=%ld touches=%lu key=%d hidden=%d level=%g",(long)event.type,(unsigned long)event.allTouches.count,self.keyWindow,self.hidden,self.windowLevel);
++    [super sendEvent:event];
++}
++@end
++
+ @interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate, AKTouchKeySink, UIGestureRecognizerDelegate>
+ @property (nonatomic, weak) NSWindow *nsWindow;
+ - (BOOL)ak_needsTrackingEvents;
+@@ -357,6 +375,14 @@
+
+ @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime; CGPoint _cursorHotSpot;
+     AKTouchControls *_touchControls; BOOL _controllerTouchpadActive;
++    BOOL _rawPointer, _rawCursorActive;
++    BOOL _rawLeft, _rawRight;
++    CGFloat _rawSpeed;
++    BOOL _motionGiven, _cameraDragging;
++    CGPoint _motion, _cameraTotal;
++    NSTimeInterval _cameraPressed, _cameraCaptured;
++    CGFloat _cameraLargestStep;
++    unsigned _cameraSteps, _cameraWarps, _cameraReports, _cameraEdgeSteps;
+     AKPerformanceOverlay *_performanceOverlay;
+     AKBatterySaverIdle *_batterySaver;
+     BOOL _touchCursorActive, _touchCursorInitialized, _pressedMiddle;
+@@ -426,7 +452,6 @@
+         // Mac's would somewhere on screen: not in a corner, where a game that
+         // polls the position would hover whatever sits there.
+         _last = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+-        _touchStrip = CGRectNull;
+         _softwareCursor=[NSProcessInfo.processInfo.arguments containsObject:@"--software-cursor"];
+         AKLog(@"cursor presentation=%@",_softwareCursor?@"software overlay":@"native iPad pointer");
+         _rawPointer=!AKPointerAccelerationEnabled(); _rawSpeed=AKPointerSpeed();
+@@ -444,8 +469,7 @@
+             name:@"AKControllerTouchpadActivity" object:nil];
+         for(GCMouse *mouse in GCMouse.mice)[self installMouse:mouse];
+         [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
+-        // Optional on-screen keyboard and trackpad: on by default on iPhone,
+-        // off on iPad, where their columns would take part of the screen.
++        // The product overlay owns the toolbar and its user preference on both devices.
+         if (AKTouchControls.enabled) [self installTouchControls];
+         // The optional performance HUD. It is attached here rather than to the
+         // touch controls, so it also works on a device where those are off, and
+@@ -507,104 +531,15 @@
+ - (void)installTouchControls {
+     _touchControls = [[AKTouchControls alloc] initWithFrame:CGRectZero];
+     _touchControls.delegate = self;
+-    _touchControls.gameView = self;
+     _touchControls.translatesAutoresizingMaskIntoConstraints = NO;
+-    [self placeTouchControlsIn:self];
+-    [self touchTrackpadChanged:_touchControls.trackpadEnabled];
+-}
+-// The controls live in the game's container where it has one, so that their
+-// columns stand beside the game instead of over it.
+-- (void)placeTouchControlsIn:(UIView *)parent {
+-    if (_touchControls.superview == parent) return;
+-    if (_touchRow) [NSLayoutConstraint deactivateConstraints:_touchRow];
+-    if (_touchColumn) [NSLayoutConstraint deactivateConstraints:_touchColumn];
+-    [parent addSubview:_touchControls];
+-    _touchRow = @[
+-        [_touchControls.widthAnchor constraintEqualToConstant:200],
++    [self addSubview:_touchControls];
++    [NSLayoutConstraint activateConstraints:@[
++        [_touchControls.widthAnchor constraintEqualToConstant:96],
+         [_touchControls.heightAnchor constraintEqualToConstant:44],
+         [_touchControls.trailingAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.trailingAnchor constant:-12],
+-        [_touchControls.bottomAnchor constraintEqualToAnchor:parent.keyboardLayoutGuide.topAnchor constant:-8],
+-    ];
+-    // In a column layout the controls cover the container (they take touches
+-    // only on their buttons) down to the iOS keyboard's top. Only that edge
+-    // moves with the keyboard: the buttons keep their places, and those the
+-    // open keyboard would cover are hidden.
+-    _touchColumn = @[
+-        [_touchControls.leadingAnchor constraintEqualToAnchor:parent.leadingAnchor],
+-        [_touchControls.trailingAnchor constraintEqualToAnchor:parent.trailingAnchor],
+-        [_touchControls.topAnchor constraintEqualToAnchor:parent.topAnchor],
+-        [_touchControls.bottomAnchor constraintEqualToAnchor:parent.keyboardLayoutGuide.topAnchor],
+-    ];
+-    [NSLayoutConstraint activateConstraints:_touchControls.vertical ? _touchColumn : _touchRow];
+-}
+-// The iPhone Duo's inner display keeps a column at one side for the status
+-// bar, an occlusion region; Apple's own bars stack their buttons under it.
+-// Returns that column below the status bar in the view's coordinates, narrowed
+-// to the buttons' width (AKTouchControlsColumnWidth) at the screen's edge, or a
+-// null rect on other screens. The region is also looked for while inactive:
+-// on the device it goes once the game hides the status bar, and safe-area
+-// insets never mark the strip.
+-+ (CGRect)touchControlsStripIn:(UIView *)view regions:(NSUInteger *)count {
+-    *count = 0;
+-    // UIView's reserved regions (iOS 27.1), named at run time: an Xcode whose
+-    // SDK is older, as on the release's build machine, does not declare them.
+-    // Options 1 is UIViewReservedRegionQueryOptionsIncludeInactive.
+-    SEL query = NSSelectorFromString(@"reservedRegionsOfKind:options:"), occlusion = NSSelectorFromString(@"occlusionRegionKind");
+-    Class kinds = NSClassFromString(@"UIViewReservedRegionKind");
+-    if (kinds && [kinds respondsToSelector:occlusion] && [view respondsToSelector:query]) {
+-        CGRect bounds = view.bounds;
+-        id kind = ((id (*)(id, SEL))objc_msgSend)(kinds, occlusion);
+-        NSArray *regions = ((NSArray *(*)(id, SEL, id, NSUInteger))objc_msgSend)(view, query, kind, 1);
+-        *count = regions.count;
+-        for (id region in regions) {
+-            if (![region respondsToSelector:@selector(frame)]) continue;
+-            CGRect frame = ((CGRect (*)(id, SEL))objc_msgSend)(region, @selector(frame));
+-            BOOL trailing = CGRectGetMaxX(frame) >= CGRectGetMaxX(bounds) - 1, leading = CGRectGetMinX(frame) <= CGRectGetMinX(bounds) + 1;
+-            if (trailing == leading || frame.size.width < 44 || frame.size.width > bounds.size.width / 4 ||
+-                CGRectGetMinY(frame) > CGRectGetMinY(bounds) + 1 || CGRectGetMaxY(frame) > CGRectGetMidY(bounds)) continue;
+-            // Only as wide as the buttons need, against the screen's edge.
+-            CGFloat width = MIN(frame.size.width, AKTouchControlsColumnWidth);
+-            CGFloat x = trailing ? CGRectGetMaxX(frame) - width : frame.origin.x;
+-            return CGRectMake(x, CGRectGetMaxY(frame) + 8, width, CGRectGetMaxY(bounds) - CGRectGetMaxY(frame) - 8);
+-        }
+-    }
+-    return CGRectNull;
+-}
+-// Called by the container (or, without one, by this view itself).
+-- (void)layoutTouchControlsIn:(UIView *)parent {
+-    if (!_touchControls) {
+-        if (parent != self && !CGRectEqualToRect(self.frame, parent.bounds)) self.frame = parent.bounds;
+-        return;
+-    }
+-    [self placeTouchControlsIn:parent];
+-    NSUInteger regions;
+-    CGRect strip = [AKHostView touchControlsStripIn:parent regions:&regions];
+-    CGSize size = parent.bounds.size;
+-    // The strip is part of the screen: once found it stays for this screen
+-    // size even if UIKit stops reporting it; a new size looks again.
+-    BOOL kept = CGRectIsNull(strip) && !CGRectIsNull(_touchStrip) && CGSizeEqualToSize(_touchStripSize, size);
+-    if (kept) strip = _touchStrip;
+-    _touchStrip = strip;
+-    _touchStripSize = size;
+-    // Row, one column a side or two: from the container's size, its safe area
+-    // and the strip, never from the iOS keyboard, so that opening it moves
+-    // neither the game nor a button.
+-    AKTouchLayout layout = AKTouchLayoutFor(size, parent.safeAreaInsets, strip), old = _touchControls.layout;
+-    CGRect game = parent == self ? self.bounds : layout.game;
+-    if (memcmp(&layout, &old, sizeof layout)) {
+-        // Positions only: no screen contents or touches.
+-        AKLog(@"touch controls layout=%@ strip=%@ game=%@ size=%@ safe=%@ regions=%lu",
+-              @[@"row", @"column", @"two columns"][layout.columns], NSStringFromCGRect(strip), NSStringFromCGRect(game),
+-              NSStringFromCGSize(size), NSStringFromUIEdgeInsets(parent.safeAreaInsets), (unsigned long)regions);
+-        [NSLayoutConstraint deactivateConstraints:layout.columns ? _touchRow : _touchColumn];
+-        [NSLayoutConstraint activateConstraints:layout.columns ? _touchColumn : _touchRow];
+-        _touchControls.layout = layout;
+-    }
+-    if (parent == self) return;
+-    // The game draws only between the columns, and sees a display that size,
+-    // as a Mac whose screen ends where the columns begin.
+-    if (!CGRectEqualToRect(self.frame, game)) self.frame = game;
+-    AKScreenSetGameSize(game.size.width, game.size.height);
++        [_touchControls.bottomAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor constant:-8],
++    ]];
++    [self touchTrackpadChanged:_touchControls.trackpadEnabled];
+ }
+ - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+     UIView *target=[super hitTest:point withEvent:event];
+@@ -684,11 +619,11 @@
+         [self postRelativeMouseX:delta.x y:-delta.y];
+         [self positionCursor];
+     } else {
+-        [self movePointerBy:delta];
++        [self movePointerBy:delta preserveMotion:_pressedRight];
+     }
+ }
+ // Moves the free pointer by a relative step (touch trackpad, raw mouse).
+-- (void)movePointerBy:(CGPoint)delta {
++- (void)movePointerBy:(CGPoint)delta preserveMotion:(BOOL)preserveMotion {
+     NSEventType type = _pressedRight ? NSEventTypeRightMouseDragged : _pressedLeft ? NSEventTypeLeftMouseDragged : _pressedMiddle ? NSEventTypeOtherMouseDragged : NSEventTypeMouseMoved;
+     CGPoint wanted = CGPointMake(_last.x + delta.x, _last.y + delta.y);
+     CGPoint point = CGPointMake(MAX(0, MIN(self.bounds.size.width - 1, wanted.x)),
+@@ -697,7 +632,7 @@
+     // As a Mac's mouse: the pointer stops at the window's edge, but the
+     // event still carries the motion. A game that turns its camera by the
+     // deltas without capturing the pointer keeps turning there.
+-    _motionGiven = YES; _motion = delta;
++    _motionGiven = preserveMotion; _motion = delta;
+     [self postMouse:type at:point button:_pressedRight ? 1 : _pressedMiddle ? 2 : 0];
+     _motionGiven = NO;
+ }
+@@ -712,25 +647,12 @@
+     event.timestamp = NSProcessInfo.processInfo.systemUptime;
+     [NSApp postEvent:event atStart:NO];
+ }
+-// Camera mode: the pointer goes where the finger touched, so a tap clicks what
+-// is under it and a camera drag starts there. A pointer the game holds
+-// (captured) stays where it is.
+-- (void)touchPointAt:(CGPoint)point {
+-    if (!isfinite(point.x) || !isfinite(point.y)) return;
+-    [self activateTouchCursor];
+-    if (AKMouseIsCaptured()) return;
+-    point = CGPointMake(MAX(0, MIN(self.bounds.size.width - 1, point.x)), MAX(0, MIN(self.bounds.size.height - 1, point.y)));
+-    if (CGPointEqualToPoint(point, _last)) return;
+-    NSEventType type = _pressedRight ? NSEventTypeRightMouseDragged : _pressedLeft ? NSEventTypeLeftMouseDragged :
+-                       _pressedMiddle ? NSEventTypeOtherMouseDragged : NSEventTypeMouseMoved;
+-    [self postMouse:type at:point button:_pressedRight ? 1 : _pressedMiddle ? 2 : 0];
+-}
+ - (void)touchButton:(unsigned)button pressed:(BOOL)pressed {
+     if (button > 2) return;
+     if (pressed && [self ak_consumeBatterySaverInput:@"touchpad"]) return;
+     [self activateTouchCursor];
+     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+-    if (button == 1) [self touchCamera:pressed];
++    if (button == 1 && AKWindowInputDiagnostics()) [self touchCamera:pressed];
+     if (pressed) {
+         BOOL twice = _touchClickCount == 1 && button == _lastTouchButton && now - _lastTouchClickTime < 0.5 &&
+                      hypot(_last.x - _lastTouchClickPoint.x, _last.y - _lastTouchClickPoint.y) < 4;
+@@ -982,7 +904,12 @@
+     if (recognizer != _pinch || !_touchAreas) return YES;
+     return AKWalkStickPinchMayBegin(self);
+ }
+-- (BOOL)usesRelativeMouse { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
++- (BOOL)wantsPointerLock { return (AKMouseIsCaptured() || _rawPointer) && GCMouse.mice.count>0; }
++// The free pointer follows the mouse's raw motion: only while iPadOS holds
++// its own pointer still, or both would move the game's.
++- (BOOL)rawPointerActive { return _rawPointer && !_controllerTouchpadActive && GCMouse.mice.count>0 && self.window.windowScene.pointerLockState.locked; }
++- (BOOL)usesRelativeMouse { return GCMouse.mice.count>0 && AKMouseIsCaptured(); }
++
+ - (void)captureChanged:(NSNotification *)notification {
+     (void)notification;
+     if(!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{[self captureChanged:nil];});return; }
+@@ -995,7 +922,12 @@
+     AKLog(@"pointer lock active=%d",self.window.windowScene.pointerLockState.locked);
+     // The raw pointer appears where the iPadOS pointer was, and hides once
+     // iPadOS draws its own again.
+-    if(_rawPointer) { _rawCursorActive=[self rawPointerActive]; if(_rawCursorActive)_pointerInside=YES; [self positionCursor]; }
++    if (_rawPointer) {
++        _rawCursorActive = [self rawPointerActive];
++        if (_rawCursorActive) _pointerInside = YES;
++        // A pointer lock may go away in Stage Manager; hand the cursor back.
++        [self positionCursor];
++    }
+ }
+ - (void)anchorChanged:(NSNotification *)notification {
+     if(!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{[self anchorChanged:notification];});return; }
+@@ -1030,8 +962,8 @@
+     __weak AKHostView *weakSelf=self;
+     mouse.mouseInput.mouseMovedHandler=^(GCMouseInput *input,float dx,float dy) {
+         (void)input; AKHostView *view=weakSelf;
+-        if(!view || !view.window.isKeyWindow || view->_controllerTouchpadActive || ![view usesRelativeMouse])return;
+-        [view postRelativeMouseX:dx y:dy];
++        if(!view || !view.window.isKeyWindow || view->_controllerTouchpadActive || !([view usesRelativeMouse] || [view rawPointerActive]))return;
++        [view rawMouseMovedX:dx y:dy];
+     };
+     mouse.mouseInput.leftButton.pressedChangedHandler=^(GCControllerButtonInput *button,float value,BOOL pressed) { (void)button;(void)value;[weakSelf rawButton:0 pressed:pressed]; };
+     mouse.mouseInput.rightButton.pressedChangedHandler=^(GCControllerButtonInput *button,float value,BOOL pressed) { (void)button;(void)value;[weakSelf rawButton:1 pressed:pressed]; };
+@@ -1053,9 +985,10 @@
+ // it at a constant speed, with no acceleration, and stops at the view's edge.
+ - (void)rawMouseMovedX:(CGFloat)dx y:(CGFloat)dy {
+     if(!isfinite(dx) || !isfinite(dy))return;
++    if ([self ak_consumeBatterySaverInput:@"mouse"]) return;
+     if(AKMouseIsCaptured()) { [self postRelativeMouseX:dx y:dy]; if(_rawCursorActive)[self positionCursor]; return; }
+     _touchCursorActive=NO; _rawCursorActive=YES; _pointerInside=YES;
+-    [self movePointerBy:CGPointMake(dx*_rawSpeed,-dy*_rawSpeed)];
++    [self movePointerBy:CGPointMake(dx*_rawSpeed,-dy*_rawSpeed) preserveMotion:YES];
+ }
+ // Preserve physical deltas while keeping a virtual cursor inside the desktop
+ // confinement rect. Wine uses absolute positions inside it and deltas at its edges.
+@@ -1080,8 +1013,9 @@
+ - (void)rawButton:(NSInteger)button pressed:(BOOL)pressed {
+     if(!self.window.isKeyWindow || _controllerTouchpadActive)return;
+     if ([self ak_consumeBatterySaverInput:@"mouse"]) return;
+-    BOOL previous=button?_pressedRight:_pressedLeft;
+-    if(previous==pressed || (pressed && ![self usesRelativeMouse]))return;
++    BOOL *held = button ? &_rawRight : &_rawLeft;
++    if (*held == pressed || (pressed && !([self usesRelativeMouse] || [self rawPointerActive]))) return;
++    *held = pressed;
+     NSEventType type=button?(pressed?NSEventTypeRightMouseDown:NSEventTypeRightMouseUp):(pressed?NSEventTypeLeftMouseDown:NSEventTypeLeftMouseUp);
+     [self postMouse:type at:_last button:button];
+ }
+@@ -1136,10 +1070,7 @@
+     [CATransaction setDisableActions:YES];
+     _cursorView.frame=(CGRect){CGPointMake(_last.x-_cursorHotSpot.x,_last.y-_cursorHotSpot.y),_cursorView.bounds.size};
+     unsigned reasons=(!_pointerInside?1:0) | (AKCursorIsHidden()?2:0) | (!_cursorView.image?4:0);
+-    // Camera mode touches the game where the finger is: no pointer is drawn,
+-    // except in a left drag, where the game shows what is being carried on it.
+-    BOOL cameraMode=_touchCursorActive && _touchControls.trackpadEnabled && !_touchControls.cursorMode && !_pressedLeft;
+-    _cursorView.hidden=!(_softwareCursor || _touchCursorActive || _rawCursorActive) || reasons!=0 || cameraMode;
++    _cursorView.hidden=!(_softwareCursor || _touchCursorActive || _rawCursorActive) || reasons!=0;
+     if(reasons!=_cursorVisibilityReasons) { _cursorVisibilityReasons=reasons; AKLog(@"cursor visibility hidden=%d outside=%d game_hidden=%d no_image=%d",reasons!=0,!!(reasons&1),!!(reasons&2),!!(reasons&4)); }
+     [CATransaction commit];
+     // The desktop client owns a nested event loop. UIKit's outer-loop commit
+@@ -1163,10 +1094,10 @@
+     return defaultRegion;
+ }
+ - (void)moveHoverTo:(CGPoint)point inside:(BOOL)inside {
+-    if([self usesRelativeMouse])return;
++    if ([self usesRelativeMouse] || [self rawPointerActive]) return;
+     if(inside && [self ak_consumeBatterySaverInput:@"mouse"])return;
+-    BOOL wasTouchCursor = _touchCursorActive;
+-    _touchCursorActive = NO;
++    BOOL wasTouchCursor = _touchCursorActive || _rawCursorActive;
++    _touchCursorActive = NO; _rawCursorActive = NO;
+     BOOL changed=wasTouchCursor || _pointerInside!=inside || !CGPointEqualToPoint(_last,point);
+     _pointerInside=inside;
+     if(changed) [self postMouse:_pressedRight?NSEventTypeRightMouseDragged:_pressedLeft?NSEventTypeLeftMouseDragged:NSEventTypeMouseMoved at:point button:_pressedRight?1:0];
+@@ -1191,6 +1122,9 @@
+ static BOOL AKTouchesAreIndirect(NSSet<UITouch *> *touches) {
+     for (UITouch *touch in touches) if (touch.type != UITouchTypeIndirectPointer) return NO;
+     return touches.count > 0;
++}
++- (BOOL)rawPointerOwns:(NSSet<UITouch *> *)touches {
++    return AKTouchesAreIndirect(touches) && [self rawPointerActive];
+ }
+ static BOOL AKIsRight(UIEvent *ev) { return (ev.buttonMask & UIEventButtonMaskSecondary) != 0; }
+ - (BOOL)handleTrackpadTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event {
+@@ -1307,6 +1241,7 @@
+     return rest;
+ }
+ - (void)touchesBegan:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
++    if ([self rawPointerOwns:t]) return;
+     if ([self ak_consumeBatterySaverInput:@"touch"]) return;
+     [_batterySaver setHeld:YES reason:@"touch"];
+     // iPad touch: a finger on a TouchPlay button is the button's; only the others go on.
+@@ -1352,6 +1287,7 @@
+     [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];
+ }
+ - (void)touchesMoved:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
++    if ([self rawPointerOwns:t]) return;
+     if (_touchAreas && !(t = [_touchAreas unclaimedTouches:t phase:UITouchPhaseMoved]).count) return;
+     if (_directIgnored.count) {
+         t = [t objectsPassingTest:^BOOL(UITouch *touch, BOOL *stop) { return ![_directIgnored containsObject:touch]; }];
+@@ -1388,6 +1324,7 @@
+     _directMulti = NO; _directTouch = nil;
+ }
+ - (void)touchesEnded:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
++    if ([self rawPointerOwns:t]) return;
+     [_batterySaver setHeld:NO reason:@"touch"];
+     if (_touchAreas && !(t = [_touchAreas unclaimedTouches:t phase:UITouchPhaseEnded]).count) return;
+     for (UITouch *touch in t) [_directFingers removeObject:touch];
+@@ -1430,6 +1367,7 @@
+     [self postMouse:_pressedRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:[self usesRelativeMouse]?_last:[t.anyObject locationInView:self] button:_pressedRight];
+ }
+ - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)ev {
++    if ([self rawPointerOwns:t]) return;
+     [_batterySaver setHeld:NO reason:@"touch"];
+     if (_touchAreas && !(t = [_touchAreas unclaimedTouches:t phase:UITouchPhaseCancelled]).count) return;
+     for (UITouch *touch in t) [_directFingers removeObject:touch];
+@@ -1501,20 +1439,7 @@
+ - (void)pressesCancelled:(NSSet<UIPress *> *)p withEvent:(UIPressesEvent *)e { [_batterySaver setHeld:NO reason:@"key"]; [self postKeys:p down:NO]; }
+ @end
+
+-@implementation AKHostContainerView
+-- (void)layoutSubviews {
+-    [super layoutSubviews];
+-    [self.host layoutTouchControlsIn:self];
+-}
+-// The columns depend on the safe area, which UIKit sets after the first layout.
+-- (void)safeAreaInsetsDidChange {
+-    [super safeAreaInsetsDidChange];
+-    [self setNeedsLayout];
+-}
+-@end
+-
+ @interface AKHostViewController : UIViewController
+-@property (nonatomic, readonly) AKHostView *host;
+ @end
+ @implementation AKHostViewController
+ - (void)loadView {
+@@ -1530,8 +1455,8 @@
+ // This is an immersive preference, not a device-wide kiosk lock.
+ - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
+ - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+-- (BOOL)prefersPointerLocked { return [self.host wantsPointerLock]; }
+-- (void)viewDidAppear:(BOOL)a { [super viewDidAppear:a]; [self.host becomeFirstResponder]; }
++- (BOOL)prefersPointerLocked { return [(AKHostView *)self.view wantsPointerLock]; }
++- (void)viewDidAppear:(BOOL)a { [super viewDidAppear:a]; [self.view becomeFirstResponder]; }
+ @end
+
+ #pragma mark - NSWindow
+@@ -1572,6 +1497,10 @@
+         class_replaceMethod(NSRunLoop.class,@selector(runMode:beforeDate:),(IMP)observedRunMode,method_getTypeEncoding(method));
+     });
+ }
++static BOOL guestWindowOption(NSString *argument, const char *name) {
++    const char *value=getenv(name);
++    return [NSProcessInfo.processInfo.arguments containsObject:argument] || (value && !strcmp(value,"1"));
++}
+ static BOOL coversLauncher(void) {
+     static BOOL enabled; static dispatch_once_t once;
+     dispatch_once(&once, ^{
+@@ -1599,7 +1528,7 @@
+     AKLog(@"layer depth=%u ptr=%p class=%@ frame=%@ bounds=%@ hidden=%d opacity=%g super=%p",depth,layer,NSStringFromClass(layer.class),NSStringFromCGRect(layer.frame),NSStringFromCGRect(layer.bounds),layer.hidden,layer.opacity,layer.superlayer);
+     for(CALayer *child in layer.sublayers) logLayer(child,depth+1);
+ }
+-@implementation NSWindow { UIWindow *_uiWindow; AKHostView *_host; NSRect _contentRect; NSResponder *_firstResponder; NSUInteger _collectionBehavior; }
++@implementation NSWindow { UIWindow *_uiWindow; AKHostView *_host; NSRect _contentRect; NSResponder *_firstResponder; NSUInteger _collectionBehavior; id _backgroundColor; BOOL _opaque; size_t _processSlot; BOOL _processExited; }
+ - (CALayer *)ak_hostLayer { return _host.layer; }
+ - (BOOL)ak_needsTrackingEvents { return [_host ak_needsTrackingEvents]; }
+ - (instancetype)initWithContentRect:(NSRect)r styleMask:(NSUInteger)m backing:(NSUInteger)b defer:(BOOL)d {
+@@ -1732,11 +1661,9 @@
+     if (_host) [self ak_attach];
+     else if (v) v.frame = (NSRect){CGPointZero, _contentRect.size};
+     [v ak_geometryChanged];
+ }
+ - (UIView *)ak_hostView { return _host; }
+ - (void)center {}
+-// The content view was given a layer after it had none.
+-- (void)ak_contentLayerChanged { if (_host && _contentView.layer && !_contentView.layer.superlayer) [self ak_attach]; }
+ - (void)ak_attach {
+     [_host.layer addSublayer:_contentView.layer];
+     [self ak_hostBoundsChanged:_host.bounds];
+@@ -1746,7 +1673,7 @@
+         layer.contentsScale = scale;
+ }
+ - (void)ak_hostBoundsChanged:(CGRect)b {
+-    if (CGSizeEqualToSize(b.size, CGSizeZero)) return;
++    if (_processExited || CGSizeEqualToSize(b.size, CGSizeZero)) return;
+     // As AppKit: the view may keep its own scale, as Wine's does when it draws
+     // one pixel a point.
+     [self ak_applyContentScaleToLayer:_contentView.layer];
+@@ -1766,9 +1693,8 @@
+     AKToggleFullscreenWindow(self);
+ }
+ - (void)ak_layoutFullscreenWindow {
+-    UIView *root = _host.superview ?: _host;
+-    [root setNeedsLayout];
+-    [root layoutIfNeeded];
++    [_host setNeedsLayout];
++    [_host layoutIfNeeded];
+     if(_host) [self ak_hostBoundsChanged:_host.bounds];
+ }
+ // Every way of showing a window ends here, never in a method a guest's window
+@@ -1780,8 +1706,8 @@
+         UIWindowScene *scene = nil;
+         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+             if ([s isKindOfClass:UIWindowScene.class]) { scene = (UIWindowScene *)s; break; }
+-        if (!scene) { AKLog(@"makeKeyAndOrderFront: no UIWindowScene connected"); return; }
+-        _uiWindow = [[UIWindow alloc] initWithWindowScene:scene];
++        if (!scene) { AKLog(@"show window: no UIWindowScene connected"); return NO; }
++        _uiWindow = [[AKGuestUIWindow alloc] initWithWindowScene:scene];
+         // A resizable phone can have a scene larger than UIScreen.bounds. Seed
+         // the display before the first content attachment: some clients allocate
+         // their drawable on that first resize and never revisit it afterwards.
+@@ -1791,6 +1717,7 @@
+         _uiWindow.rootViewController = vc;
+         _host = (AKHostView *)vc.view;
+         _host.frame=_uiWindow.bounds; _host.nsWindow = self;
++        [self ak_applyWindowAppearance];
+         if (_contentView) { [self ak_attach]; [_contentView ak_geometryChanged]; }
+         if(AKWindowInputDiagnostics()) {
+             __weak NSWindow *weakWindow=self;
+--- a/translation/AppKit/TouchTrackpad.h
++++ b/translation/AppKit/TouchTrackpad.h
+@@ -59,3 +59,19 @@
+ void AKTrackpadHold(AKTrackpad *pad, double time, AKTrackpadEmit emit, void *context);
+ // Suppress the remainder of a cancelled gesture until every finger is lifted.
+ void AKTrackpadCancel(AKTrackpad *pad, AKTrackpadEmit emit, void *context);
++
++// The Wolkara camera and physical controller's touchpad are a separate relative
++// input contract: length of the entire path, no acceleration, and a one-finger
++// hold that keeps the left button down. Do not share Tolkara's reach/gain state.
++typedef struct {
++    unsigned fingers, peak;
++    double x, y, started, travelled, scrollX, scrollY;
++    bool blocked, lifting, dragging;
++    unsigned button;
++} AKWolkaraTrackpad;
++
++void AKWolkaraTrackpadUpdate(AKWolkaraTrackpad *pad, unsigned fingers, double x, double y, double time,
++                     AKTrackpadEmit emit, void *context);
++void AKWolkaraTrackpadHold(AKWolkaraTrackpad *pad, double time, AKTrackpadEmit emit, void *context);
++// Suppress the remainder of a cancelled gesture until every finger is lifted.
++void AKWolkaraTrackpadCancel(AKWolkaraTrackpad *pad, AKTrackpadEmit emit, void *context);
+--- a/translation/AppKit/TouchTrackpad.c
++++ b/translation/AppKit/TouchTrackpad.c
+@@ -140,3 +140,72 @@
+         if (linesX || linesY) emit(context, AKTrackpadScroll, linesX, linesY, 0);
+     }
+ }
++
++void AKWolkaraTrackpadCancel(AKWolkaraTrackpad *pad, AKTrackpadEmit emit, void *context) {
++    if (pad->dragging && emit) emit(context, AKTrackpadUp, 0, 0, pad->button);
++    pad->dragging = false;
++    pad->blocked = true;
++    pad->scrollX = pad->scrollY = 0;
++}
++
++void AKWolkaraTrackpadHold(AKWolkaraTrackpad *pad, double time, AKTrackpadEmit emit, void *context) {
++    if (!isfinite(time) || pad->blocked || pad->lifting || pad->dragging ||
++        pad->fingers < 1 || pad->fingers > 2 || pad->travelled > 8 || time - pad->started < 0.45) return;
++    pad->dragging = true;
++    pad->button = pad->fingers == 2 ? 1 : 0;
++    emit(context, AKTrackpadDown, 0, 0, pad->button);
++}
++
++void AKWolkaraTrackpadUpdate(AKWolkaraTrackpad *pad, unsigned fingers, double x, double y, double time,
++                     AKTrackpadEmit emit, void *context) {
++    if (!fingers) {
++        if (pad->dragging) emit(context, AKTrackpadUp, 0, 0, pad->button);
++        else if (pad->fingers && !pad->blocked && pad->travelled <= 8 &&
++                 isfinite(time) && time >= pad->started && time - pad->started <= 0.35) {
++            unsigned button = pad->peak == 3 ? 2 : pad->peak == 2 ? 1 : 0;
++            emit(context, AKTrackpadDown, 0, 0, button);
++            emit(context, AKTrackpadUp, 0, 0, button);
++        }
++        memset(pad, 0, sizeof *pad);
++        return;
++    }
++    if (fingers > 3 || !isfinite(x) || !isfinite(y) || !isfinite(time) ||
++        (pad->fingers && time < pad->started)) {
++        AKWolkaraTrackpadCancel(pad, emit, context);
++        pad->fingers = fingers;
++        return;
++    }
++    if (!pad->fingers) {
++        pad->started = time;
++        pad->x = x; pad->y = y;
++    }
++    if (pad->fingers != fingers) {
++        // A changed centroid must not jump the pointer or produce a scroll.
++        // Once lifting starts, consume the remaining fingers without moving.
++        if (pad->fingers > fingers) pad->lifting = true;
++        if (pad->dragging) AKWolkaraTrackpadCancel(pad, emit, context);
++        pad->x = x; pad->y = y;
++        pad->scrollX = pad->scrollY = 0;
++    }
++    pad->fingers = fingers;
++    if (fingers > pad->peak) pad->peak = fingers;
++    double dx = x - pad->x, dy = y - pad->y;
++    pad->x = x; pad->y = y;
++    if (pad->blocked || pad->lifting) return;
++    double distance = hypot(dx, dy);
++    if (!isfinite(distance) || distance > 10000) {
++        AKWolkaraTrackpadCancel(pad, emit, context);
++        return;
++    }
++    pad->travelled += distance;
++    if (!distance) return;
++    if (fingers == 1 || pad->dragging) emit(context, AKTrackpadMove, dx, dy, pad->button);
++    else if (fingers == 2 && pad->travelled > 8) {
++        // Keep sub-line motion: the Quartz adapter exposes integer wheel ticks.
++        pad->scrollX += dx / 12;
++        pad->scrollY += dy / 12;
++        double linesX = trunc(pad->scrollX), linesY = trunc(pad->scrollY);
++        pad->scrollX -= linesX; pad->scrollY -= linesY;
++        if (linesX || linesY) emit(context, AKTrackpadScroll, linesX, linesY, 0);
++    }
++}
+--- a/translation/CoreGraphics/Displays.m
++++ b/translation/CoreGraphics/Displays.m
+@@ -10,11 +10,6 @@
+     return kCGErrorSuccess;
+ }
+ typedef uint32_t CGDirectDisplayID;
+-// The guest's display: the game area when the on-screen controls take side columns.
+-static CGRect displayBounds(void) {
+-    double width, height;
+-    return AKScreenGameSize(&width, &height) ? CGRectMake(0, 0, width, height) : UIScreen.mainScreen.bounds;
+-}
+ typedef CFDictionaryRef CGDisplayModeRef;
+ typedef void (*DisplayCallback)(CGDirectDisplayID, uint32_t, void *);
+ static NSDictionary *displayMode;
+@@ -95,7 +90,10 @@
+                 [tokens addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil
+                     queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
+                     @synchronized(UIScreen.class) { displayMode=nil; }
+-                    callback(1,(1<<4)|(1<<12),context);
++                    if (AKEnterProcessCallback(processSlot)) {
++                        callback(1,(1<<4)|(1<<12),context);
++                        AKLeaveProcessCallback(processSlot);
++                    }
+                 }]];
+             observers[key]=tokens;
+         }
+--- a/tests/test_appkit_views.m
++++ b/tests/test_appkit_views.m
+@@ -5,6 +5,14 @@
+ #import "TouchControls.h"
+ #import "Drawing.h"
+ #include <assert.h>
++extern void AKGuestProcessDidExit(size_t slot);
++extern void AKSetWindowProcess(NSWindow *window,size_t slot);
++
++// Exercise the ordering model without requiring a UIKit scene.
++@interface NSWindow (OrderingTest)
++- (void)ak_order:(NSInteger)mode relativeTo:(NSInteger)number;
++@end
++
+ // The host view's trackpad switch: the touch controls call it when the user turns the
+ // trackpad on or off, and this suite drives it directly to cover both interface modes.
+ @interface NSObject (FixtureTrackpadMode)
+@@ -107,85 +115,6 @@
+     NSEvent *event = [NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+     assert(event);
+     return event;
+-}
+-
+-// What every column layout must hold: the buttons on the screen, clear of each
+-// other, of the game and of the home indicator's inset, the left side's left
+-// of the game and the right side's right of it, on `columns` columns a side.
+-static void check_touch_layout(AKTouchLayout layout, CGSize size, UIEdgeInsets safe, NSUInteger columns) {
+-    CGRect bounds = CGRectMake(0, 0, size.width, size.height);
+-    assert(layout.columns == columns && CGRectContainsRect(bounds, layout.game));
+-    if (!columns) { assert(CGRectEqualToRect(layout.game, bounds)); return; }
+-    assert(layout.game.origin.y == 0 && layout.game.size.height == size.height && layout.game.size.width >= 400);
+-    NSMutableSet<NSNumber *> *left = [NSMutableSet new], *right = [NSMutableSet new];
+-    for (unsigned i = 0; i < AKTouchButtonCount; i++) {
+-        CGRect frame = layout.buttons[i];
+-        assert(CGRectContainsRect(bounds, frame) && frame.size.width >= 34 && frame.size.width <= 44 && frame.size.height == frame.size.width);
+-        assert(CGRectGetMaxY(frame) <= size.height - safe.bottom && CGRectGetMinY(frame) >= safe.top);
+-        BOOL leftSide = i < AKTouchLeftButtons;
+-        assert(leftSide ? CGRectGetMaxX(frame) <= CGRectGetMinX(layout.game) : CGRectGetMinX(frame) >= CGRectGetMaxX(layout.game));
+-        [leftSide ? left : right addObject:@(CGRectGetMidX(frame))];
+-        for (unsigned j = 0; j < i; j++) assert(!CGRectIntersectsRect(CGRectInset(frame, -3, -3), layout.buttons[j]));
+-    }
+-    assert(left.count == columns && right.count == columns);
+-}
+-static void touch_layout_tests(void) {
+-    CGRect none = CGRectNull;
+-    // iPhone Duo, unfolded: one column in the strip and one mirroring it, from
+-    // the strip's top, wherever the strip is; the game between them.
+-    CGSize duo = CGSizeMake(951, 669);
+-    AKTouchLayout layout = AKTouchLayoutFor(duo, UIEdgeInsetsZero, CGRectMake(895, 132, 56, 537));
+-    AKTouchLayout mirrored = AKTouchLayoutFor(duo, UIEdgeInsetsZero, CGRectMake(0, 132, 56, 537));
+-    check_touch_layout(layout, duo, UIEdgeInsetsZero, 1);
+-    assert(!memcmp(&layout, &mirrored, sizeof layout) && CGRectEqualToRect(layout.game, CGRectMake(56, 0, 839, 669)));
+-    assert(CGRectEqualToRect(layout.buttons[0], CGRectMake(6, 132, 44, 44)) && CGRectEqualToRect(layout.buttons[8], CGRectMake(6, 548, 44, 44)));
+-    assert(CGRectEqualToRect(layout.buttons[9], CGRectMake(901, 132, 44, 44)) && CGRectEqualToRect(layout.buttons[16], CGRectMake(901, 496, 44, 44)));
+-    // An iPad: one full-size column a side, in the middle of the height, the
+-    // rows level and Jump beside key 0; also upright.
+-    CGSize pad = CGSizeMake(1376, 1032);
+-    UIEdgeInsets padSafe = UIEdgeInsetsMake(0, 0, 20, 0);
+-    layout = AKTouchLayoutFor(pad, padSafe, none);
+-    check_touch_layout(layout, pad, padSafe, 1);
+-    assert(CGRectEqualToRect(layout.game, CGRectMake(56, 0, 1264, 1032)));
+-    assert(CGRectEqualToRect(layout.buttons[0], CGRectMake(6, 276, 44, 44)) && CGRectEqualToRect(layout.buttons[8], CGRectMake(6, 692, 44, 44)));
+-    assert(CGRectEqualToRect(layout.buttons[9], CGRectMake(1326, 328, 44, 44)) && CGRectEqualToRect(layout.buttons[16], CGRectMake(1326, 692, 44, 44)));
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(1032, 1376), padSafe, none), CGSizeMake(1032, 1376), padSafe, 1);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(1133, 744), padSafe, none), CGSizeMake(1133, 744), padSafe, 1);
+-    // An iPhone on its side (iPhone 17 Pro): two columns a side at full size,
+-    // 20 points from the top for the rounded corners.
+-    // The inner ones stand past the Dynamic Island's inset, so the game loses
+-    // one column beyond it; Escape and Tab, keyboard and stick stand in the
+-    // inset, above the island (which starts 63 points above the middle).
+-    CGSize phone = CGSizeMake(874, 402);
+-    UIEdgeInsets phoneSafe = UIEdgeInsetsMake(0, 62, 20, 62);
+-    layout = AKTouchLayoutFor(phone, phoneSafe, none);
+-    check_touch_layout(layout, phone, phoneSafe, 2);
+-    assert(CGRectEqualToRect(layout.game, CGRectMake(118, 0, 638, 402)));
+-    assert(CGRectEqualToRect(layout.buttons[0], CGRectMake(12, 22, 44, 44)) && CGRectEqualToRect(layout.buttons[1], CGRectMake(12, 73, 44, 44)));
+-    assert(CGRectEqualToRect(layout.buttons[2], CGRectMake(68, 22, 44, 44)) && CGRectEqualToRect(layout.buttons[8], CGRectMake(68, 328, 44, 44)));
+-    assert(CGRectEqualToRect(layout.buttons[9], CGRectMake(818, 22, 44, 44)) && CGRectEqualToRect(layout.buttons[10], CGRectMake(818, 73, 44, 44)));
+-    assert(CGRectEqualToRect(layout.buttons[11], CGRectMake(762, 73, 44, 44)) && CGRectEqualToRect(layout.buttons[16], CGRectMake(762, 328, 44, 44)));
+-    for (unsigned i = 0; i < AKTouchButtonCount; i++) if (layout.buttons[i].origin.x < 62 || CGRectGetMaxX(layout.buttons[i]) > 812)
+-        assert(CGRectGetMaxY(layout.buttons[i]) < 201 - 63);
+-    // The largest and a small one with insets, and one without (two columns
+-    // beside each other at the edge); the buttons shrink where they must.
+-    UIEdgeInsets wide = UIEdgeInsetsMake(0, 62, 20, 62), narrow = UIEdgeInsetsMake(0, 47, 21, 47);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(956, 440), wide, none), CGSizeMake(956, 440), wide, 2);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(844, 390), narrow, none), CGSizeMake(844, 390), narrow, 2);
+-    layout = AKTouchLayoutFor(CGSizeMake(667, 375), UIEdgeInsetsZero, none);
+-    check_touch_layout(layout, CGSizeMake(667, 375), UIEdgeInsetsZero, 2);
+-    assert(CGRectEqualToRect(layout.game, CGRectMake(112, 0, 443, 375)) && layout.buttons[0].origin.x == 6 && layout.buttons[2].origin.x == 62);
+-    layout = AKTouchLayoutFor(CGSizeMake(568, 320), UIEdgeInsetsZero, none);
+-    check_touch_layout(layout, CGSizeMake(568, 320), UIEdgeInsetsZero, 0);
+-    layout = AKTouchLayoutFor(CGSizeMake(700, 320), UIEdgeInsetsZero, none);
+-    check_touch_layout(layout, CGSizeMake(700, 320), UIEdgeInsetsZero, 2);
+-    assert(layout.buttons[2].size.width == 38);
+-    // Where columns would leave the game under 400 points of width, the row
+-    // over the whole screen: an iPhone upright, a narrow iPad window.
+-    UIEdgeInsets upright = UIEdgeInsetsMake(62, 0, 34, 0);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(402, 874), upright, none), CGSizeMake(402, 874), upright, 0);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(500, 700), UIEdgeInsetsZero, none), CGSizeMake(500, 700), UIEdgeInsetsZero, 0);
+-    check_touch_layout(AKTouchLayoutFor(CGSizeMake(512, 700), UIEdgeInsetsZero, none), CGSizeMake(512, 700), UIEdgeInsetsZero, 1);
+ }
+
+ int main(void) { @autoreleasepool {
+@@ -261,6 +190,11 @@
+     assert(CGSizeEqualToSize(front.frame.size,CGSizeMake(100,50)));
+     back.hidden=YES;assert(back.isHidden && back.layer.hidden);
+     back.hidden=NO;assert(!back.layer.hidden);
++    CALayer *originalBack = back.layer;
++    back.layer = nil;
++    CALayer *newBack = [CALayer layer];
++    back.layer = newBack;
++    assert(!originalBack.superlayer && parent.layer.sublayers[0] == newBack);
+     [parent addSubview:back positioned:1 relativeTo:front];
+     assert(parent.subviews.lastObject==back && parent.layer.sublayers.lastObject==back.layer);
+     parent.autoresizesSubviews=NO;parent.frame=CGRectMake(0,0,300,150);
+@@ -379,11 +313,6 @@
+     // Unicode and never depend on reading the guest's text/selection.
+     AKTouchControls *controls = [host valueForKey:@"_touchControls"];
+     assert(controls && controls.hasText && controls.isSecureTextEntry);
+-    // Only the four buttons (Jump, stick, trackpad, keyboard) take touches;
+-    // the gaps between them are the game's.
+-    controls.frame = CGRectMake(0, 0, 200, 44); [controls layoutIfNeeded];
+-    for (CGFloat x = 20; x < 200; x += 52) assert([controls pointInside:CGPointMake(x, 20) withEvent:nil]);
+-    for (CGFloat x = 48; x < 200; x += 52) assert(![controls pointInside:CGPointMake(x, 20) withEvent:nil]);
+     [controls insertText:@"@ñ🙂"];
+     NSArray<NSString *> *typed = @[@"@", @"ñ", @"🙂"];
+     for (unsigned i = 0; i < 3; i++) for (unsigned up = 0; up < 2; up++) {
+@@ -462,7 +391,7 @@
+         // Something that is not one of ours is refused, not followed.
+         assert(AKGuestUserNotificationUpdate((__bridge CFTypeRef)@"x", 0, 0, NULL) == -1);
+     }
+-    // Pointer acceleration is on unless the launcher's switch stored a choice.
++    // Physical pointer acceleration is on unless its preference was explicitly changed.
+     [defaults removeObjectForKey:AKPointerAccelerationDefaultsKey];
+     [defaults removeObjectForKey:AKPointerSpeedDefaultsKey];
+     assert(AKPointerAccelerationEnabled() && AKPointerSpeed() == 1);
+@@ -540,143 +469,6 @@
+     [host touchButton:1 pressed:NO];
+     assert(next_input().type == NSEventTypeRightMouseUp);
+     AKMouseSetCaptured(false);
+-    touch_layout_tests();
+-    // The movement stick needs trackpad mode, and turning that off ends it.
+-    controls.trackpadEnabled = NO;
+-    controls.stickEnabled = YES;
+-    assert(controls.trackpadEnabled && hostView.multipleTouchEnabled);
+-    // The stick holds W, A, S and D down as the host's key events, with
+-    // diagonals as two keys and every key released when the finger lifts.
+-    [hostView addSubview:controls];
+-    [controls stickPhase:UITouchPhaseBegan at:CGPointMake(50, 50)];
+-    [controls stickPhase:UITouchPhaseMoved at:CGPointMake(50, 10)];
+-    NSEvent *stickKey = next_input();
+-    assert(stickKey.type == NSEventTypeKeyDown && stickKey.keyCode == 13 && [stickKey.characters isEqual:@"w"] && stickKey.window == window);
+-    [controls stickPhase:UITouchPhaseMoved at:CGPointMake(20, 20)];
+-    stickKey = next_input();
+-    assert(stickKey.type == NSEventTypeKeyDown && stickKey.keyCode == 0 && [stickKey.charactersIgnoringModifiers isEqual:@"a"]);
+-    [controls stickPhase:UITouchPhaseMoved at:CGPointMake(20, 80)];
+-    NSEvent *upW = next_input(), *downS = next_input();
+-    assert(upW.type == NSEventTypeKeyUp && upW.keyCode == 13 && downS.type == NSEventTypeKeyDown && downS.keyCode == 1);
+-    UIView *stickBase = [controls valueForKey:@"_stickBase"];
+-    assert(stickBase.superview == hostView && !stickBase.hidden && !stickBase.userInteractionEnabled);
+-    // Cancelling (a rotation, switching apps) releases the held keys and the drawn stick.
+-    [controls cancelTouches];
+-    NSEvent *upA = next_input(), *upS = next_input();
+-    assert(upA.type == NSEventTypeKeyUp && upS.type == NSEventTypeKeyUp && upA.keyCode + upS.keyCode == 1);
+-    assert(stickBase.hidden);
+-    [controls stickPhase:UITouchPhaseBegan at:CGPointMake(50, 50)];
+-    [controls stickPhase:UITouchPhaseMoved at:CGPointMake(90, 50)];
+-    assert(next_input().keyCode == 2);
+-    [controls stickPhase:UITouchPhaseEnded at:CGPointMake(90, 50)];
+-    stickKey = next_input();
+-    assert(stickKey.type == NSEventTypeKeyUp && stickKey.keyCode == 2 && stickBase.hidden);
+-    // The right half's tap is a left click where the pointer is, not where the finger is.
+-    [host touchMoveBy:CGPointMake(-10000, 10000)];
+-    assert(next_input().type == NSEventTypeMouseMoved);
+-    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+-    [controls padFingers:1 at:CGPointMake(180, 90) time:now];
+-    [controls padFingers:0 at:CGPointZero time:now + 0.05];
+-    // A tap's release follows its press after a click's length, not at once.
+-    NSEvent *tapDown = next_input();
+-    assert(![NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:NO]);
+-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
+-    NSEvent *tapUp = next_input();
+-    assert(tapDown.type == NSEventTypeLeftMouseDown && tapUp.type == NSEventTypeLeftMouseUp);
+-    assert(CGPointEqualToPoint(tapDown.locationInWindow, CGPointMake(0, 1)) && CGPointEqualToPoint(tapUp.locationInWindow, CGPointMake(0, 1)));
+-    // The side strip: a column in it and one mirroring it at the other edge.
+-    // On the right Escape, Tab, keys 1 to 5 and Jump; on the left keyboard,
+-    // stick, trackpad, Shift and keys 6 to 0. Shrunk, then hidden from the bottom
+-    // when they do not fit; a key button holds its key while touched.
+-    // (UIControl actions need a UIApplication, so the handlers are called directly.)
+-    assert(!controls.vertical && controls.layout.columns == 0);
+-    NSArray<UIButton *> *quick = [controls valueForKey:@"_quickButtons"];
+-    UIButton *jump = [controls valueForKey:@"_jumpButton"], *escape = [controls valueForKey:@"_escapeButton"], *tab = [controls valueForKey:@"_tabButton"];
+-    UIButton *keyboardButton = [controls valueForKey:@"_keyboardButton"];
+-    assert(quick.count == 10 && quick[0].hidden && quick[9].hidden && escape.hidden && tab.hidden && !jump.hidden);
+-    [controls removeFromSuperview];   // free of the host's row constraints
+-    controls.translatesAutoresizingMaskIntoConstraints = YES;
+-    controls.frame = CGRectMake(0, 0, 600, 300);
+-    controls.layout = AKTouchLayoutFor(controls.frame.size, UIEdgeInsetsZero, CGRectMake(556, 0, 44, 300));
+-    [controls layoutIfNeeded];
+-    assert(controls.vertical);
+-    // 300 points: eight buttons a column shrink to 34 on a 40-point pitch, and seven fit.
+-    assert(CGRectEqualToRect(escape.frame, CGRectMake(561, 0, 34, 34)) && tab.frame.origin.y == 40);
+-    assert(quick[0].frame.origin.y == 80 && quick[1].frame.origin.y == 120 && quick[4].frame.origin.y == 240 && CGRectGetMidX(quick[4].frame) == 578);
+-    assert(jump.hidden && jump.frame.origin.y == 280 && CGRectGetMidX(jump.frame) == 578);
+-    assert(CGRectGetMidX(keyboardButton.frame) == 22 && keyboardButton.frame.origin.y == 0);
+-    UIButton *shift = [controls valueForKey:@"_shiftButton"];
+-    assert(!shift.hidden && CGRectGetMidX(shift.frame) == 22 && shift.frame.origin.y == 120);
+-    assert(CGRectGetMidX(quick[5].frame) == 22 && quick[5].frame.origin.y == 160 && !quick[7].hidden && quick[8].hidden);
+-    // Shift is held while touched: the key's press and release, once each,
+-    // with the modifier on what is sent meanwhile.
+-    [(id)controls quickKeyDown:shift];
+-    [(id)controls quickKeyDown:shift];
+-    NSEvent *shiftKey = next_input();
+-    assert(shiftKey.type == NSEventTypeFlagsChanged && shiftKey.keyCode == 56 && (shiftKey.modifierFlags & NSEventModifierFlagShift));
+-    [(id)controls quickKeyDown:quick[5]];
+-    shiftKey = next_input();
+-    assert(shiftKey.type == NSEventTypeKeyDown && (shiftKey.modifierFlags & NSEventModifierFlagShift));
+-    [(id)controls quickKeyUp:quick[5]];
+-    (void)next_input();
+-    [(id)controls quickKeyUp:shift];
+-    shiftKey = next_input();
+-    assert(shiftKey.type == NSEventTypeFlagsChanged && !(shiftKey.modifierFlags & NSEventModifierFlagShift));
+-    assert([controls pointInside:CGPointMake(578, 130) withEvent:nil] && ![controls pointInside:CGPointMake(578, 157) withEvent:nil]);
+-    assert(![controls pointInside:CGPointMake(578, 290) withEvent:nil] && ![controls pointInside:CGPointMake(300, 150) withEvent:nil]);
+-    assert([controls pointInside:CGPointMake(22, 20) withEvent:nil]);
+-    [(id)controls quickKeyDown:quick[1]];
+-    [(id)controls quickKeyDown:quick[1]];
+-    NSEvent *quickKey = next_input();
+-    assert(quickKey.type == NSEventTypeKeyDown && quickKey.keyCode == 19 && [quickKey.characters isEqual:@"2"]);
+-    [(id)controls quickKeyUp:quick[1]];
+-    quickKey = next_input();
+-    assert(quickKey.type == NSEventTypeKeyUp && quickKey.keyCode == 19);
+-    // Escape and Tab (target), held while touched.
+-    for (UIButton *button in @[escape, tab]) {
+-        [(id)controls quickKeyDown:button];
+-        quickKey = next_input();
+-        assert(quickKey.type == NSEventTypeKeyDown && quickKey.keyCode == (button == escape ? 53 : 48));
+-        assert([quickKey.characters isEqual:button == escape ? @"\x1b" : @"\t"]);
+-        [(id)controls quickKeyUp:button];
+-        assert(next_input().type == NSEventTypeKeyUp);
+-    }
+-    // The toggles are not key buttons.
+-    [(id)controls quickKeyDown:keyboardButton];
+-    assert(![NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:NO]);
+-    // Room for all at full size (nine on the left): Jump at the bottom of the right column, holding Space.
+-    controls.frame = CGRectMake(0, 0, 600, 480);
+-    controls.layout = AKTouchLayoutFor(controls.frame.size, UIEdgeInsetsZero, CGRectMake(556, 0, 44, 480)); [controls layoutIfNeeded];
+-    assert(!jump.hidden && CGRectEqualToRect(jump.frame, CGRectMake(556, 364, 44, 44)) && !quick[9].hidden);
+-    [(id)controls quickKeyDown:jump];
+-    quickKey = next_input();
+-    assert(quickKey.type == NSEventTypeKeyDown && quickKey.keyCode == 49 && [quickKey.characters isEqual:@" "]);
+-    [(id)controls quickKeyUp:jump];
+-    assert(next_input().type == NSEventTypeKeyUp);
+-    [(id)controls quickKeyDown:quick[9]];
+-    quickKey = next_input();
+-    assert(quickKey.keyCode == 29 && [quickKey.charactersIgnoringModifiers isEqual:@"0"]);
+-    [(id)controls quickKeyUp:quick[9]];
+-    assert(next_input().type == NSEventTypeKeyUp);
+-    // With the strip on the left the columns keep their sides.
+-    controls.layout = AKTouchLayoutFor(controls.frame.size, UIEdgeInsetsZero, CGRectMake(0, 0, 44, 480)); [controls layoutIfNeeded];
+-    assert(CGRectGetMidX(jump.frame) == 578 && CGRectGetMidX(keyboardButton.frame) == 22);
+-    [(id)controls quickKeyDown:quick[0]];
+-    assert(next_input().keyCode == 18);
+-    // The view's bottom edge follows the iOS keyboard, and UIKit can leave it
+-    // raised: without the keyboard open, no button moves or hides for it.
+-    CGRect jumpFrame = jump.frame;
+-    controls.frame = CGRectMake(0, 0, 600, 200); [controls layoutIfNeeded];
+-    assert(!controls.keyboardVisible && !jump.hidden && CGRectEqualToRect(jump.frame, jumpFrame) && !quick[9].hidden);
+-    assert([controls pointInside:CGPointMake(578, 380) withEvent:nil]);
+-    controls.frame = CGRectMake(0, 0, 600, 480); [controls layoutIfNeeded];
+-    // Leaving the column releases a held key exactly once.
+-    controls.layout = AKTouchLayoutFor(CGSizeMake(300, 480), UIEdgeInsetsZero, CGRectNull); [controls layoutIfNeeded];
+-    quickKey = next_input();
+-    assert(quickKey.type == NSEventTypeKeyUp && quickKey.keyCode == 18 && quick[0].hidden && quick[5].hidden && escape.hidden);
+-    assert(!jump.hidden && CGRectEqualToRect(jump.frame, CGRectMake(0, 0, 44, 44)));
+-    [(id)controls quickKeyUp:quick[0]];
+-    assert(![NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:NO]);
+     controls.trackpadEnabled = NO;
+     // Standard: the trackpad off is single-touch again, as it has always been.
+     assert(!hostView.multipleTouchEnabled);
+@@ -706,11 +498,11 @@
+     assert(NSApp.keyWindow==nil && NSApp.mainWindow==nil);
+     [window close]; [panel close]; [other close];
+     assert(NSApp.windows.count==0);
+-    // Retiring a game removes only its windows, leaving Steam's ordering intact.
+-    NSWindow *steam=[[NSWindow alloc] initWithContentRect:CGRectZero styleMask:0 backing:0 defer:NO];
++    // Retiring one synthetic process preserves the other process's window order.
++    NSWindow *neighbor=[[NSWindow alloc] initWithContentRect:CGRectZero styleMask:0 backing:0 defer:NO];
+     NSWindow *game=[[NSWindow alloc] initWithContentRect:CGRectZero styleMask:0 backing:0 defer:NO];
+-    AKSetWindowProcess(steam,1); AKSetWindowProcess(game,3);
+-    [steam ak_order:1 relativeTo:0]; [game ak_order:1 relativeTo:0];
++    AKSetWindowProcess(neighbor,1); AKSetWindowProcess(game,3);
++    [neighbor ak_order:1 relativeTo:0]; [game ak_order:1 relativeTo:0];
+     LayerView *retiredView=[[LayerView alloc] initWithFrame:CGRectZero];
+     game.contentView=retiredView;
+     LayerView *retiredChild=[LayerView new], *survivingObserver=[LayerView new];
+@@ -744,14 +536,14 @@
+     CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,false);
+     assert(retiredView.updates==0);
+     // The surviving process still receives events.
+-    assert([steam makeFirstResponder:retiredResponder]); lateKey.window=steam;
++    assert([neighbor makeFirstResponder:retiredResponder]); lateKey.window=neighbor;
+     [app sendEvent:lateKey]; assert(retiredResponder.downs==2);
+-    assert(([NSApp.windows isEqualToArray:@[steam]]));
++    assert(([NSApp.windows isEqualToArray:@[neighbor]]));
+     [game orderFront:nil];
+-    assert(([NSApp.windows isEqualToArray:@[steam]]));
++    assert(([NSApp.windows isEqualToArray:@[neighbor]]));
+     AKGuestProcessDidExit(3); // duplicate exit is harmless
+     assert(NSApp.windows.count==1);
+-    [steam close];
++    [neighbor close];
+     // Modifier keys: a key's press and release set and clear it, left and right
+     // apart (device bits); the flag stays while either side is held.
+     const NSEventModifierFlags LeftOption = 0x20, RightOption = 0x40, LeftCommand = 0x08, LeftShift = 0x02;
+--- a/tests/test_displays.m
++++ b/tests/test_displays.m
+@@ -20,6 +20,13 @@
+ extern CGError CGDisplaySetDisplayMode(CGDirectDisplayID, CGDisplayModeRef, CFDictionaryRef);
+ extern CGError CGDisplayRegisterReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
+ extern CGError CGDisplayRemoveReconfigurationCallback(void (*)(uint32_t,uint32_t,void *),void *);
++typedef void (*FixtureDisplayCallback)(uint32_t,uint32_t,void *);
++extern CGError CGDisplayRegisterReconfigurationCallback(FixtureDisplayCallback,void *);
++extern CGError CGDisplayRemoveReconfigurationCallback(FixtureDisplayCallback,void *);
++static unsigned retiredCalls, liveCalls;
++static void retiredCallback(uint32_t display,uint32_t flags,void *context) { (void)display;(void)flags;(void)context; retiredCalls++; }
++static void liveCallback(uint32_t display,uint32_t flags,void *context) { (void)display;(void)flags;(void)context; liveCalls++; }
++static size_t callbackOwner(uintptr_t address) { return address==(uintptr_t)retiredCallback ? 1 : 2; }
+ static unsigned changes;
+ static void DisplayChanged(uint32_t display,uint32_t flags,void *context) {
+     assert(display==1 && (flags&(1<<4)) && context==&changes);
+@@ -45,8 +52,10 @@
+     assert(AKBackingScale(2, 2048.0 / 1192.0) == 2 && AKBackingScale(3, 2.608) == 3 && AKBackingScale(2, 2.34) == 2);
+     assert(AKBackingScale(0, 0) == 1);
+     extern size_t CGDisplayPixelsWide(CGDirectDisplayID), CGDisplayPixelsHigh(CGDirectDisplayID);
+-    double whole = AKBackingScale(UIScreen.mainScreen.scale, UIScreen.mainScreen.nativeScale);
+-    assert(CGDisplayPixelsWide(1) == (size_t)lround(points.width * whole) && CGDisplayPixelsHigh(1) == (size_t)lround(points.height * whole));
++    // CoreGraphics exposes integral pixels even for a selected fractional render profile.
++    double configured = AKConfiguredGuestBackingScale();
++    assert(CGDisplayPixelsWide(1) == (size_t)lround(points.width * configured) &&
++           CGDisplayPixelsHigh(1) == (size_t)lround(points.height * configured));
+     // The screen's own mode is the only one to set.
+     CGDisplayModeRef mode=CGDisplayCopyDisplayMode(1); assert(mode && CGDisplayModeIsUsableForDesktopGUI(mode));
+     assert(CGDisplayModeRetain(mode)==mode); CGDisplayModeRelease(mode);
+@@ -83,5 +92,16 @@
+     AKSetGuestDisplayGeometry(CGSizeMake(NAN,0),120);
+     CGSize retained; assert(AKGetGuestDisplayGeometry(&retained,NULL));
+     assert(CGSizeEqualToSize(retained,viewports[4]));
+-    puts("online displays, physical size, OpenGL masks, capture and display modes: PASS");
++    // The layer's geometry-change route must not call into a retired process either.
++    AKConfigureProcessCallbacks(3, callbackOwner);
++    assert(CGDisplayRegisterReconfigurationCallback(retiredCallback, NULL) == kCGErrorSuccess);
++    assert(CGDisplayRegisterReconfigurationCallback(liveCallback, NULL) == kCGErrorSuccess);
++    AKSetGuestDisplayGeometry(viewports[0], 120);
++    assert(retiredCalls == 1 && liveCalls == 1);
++    AKRetireProcessCallbacks(1);
++    AKSetGuestDisplayGeometry(viewports[1], 120);
++    assert(retiredCalls == 1 && liveCalls == 2 && AKProcessCallbacksDrained(1));
++    assert(CGDisplayRemoveReconfigurationCallback(retiredCallback, NULL) == kCGErrorSuccess);
++    assert(CGDisplayRemoveReconfigurationCallback(liveCallback, NULL) == kCGErrorSuccess);
++    puts("online displays, physical size, OpenGL masks, capture, modes and retiring callbacks: PASS");
+ } }

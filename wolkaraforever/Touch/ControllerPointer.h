@@ -4,8 +4,7 @@
 // A controller's touchpad as the pointer: the in-game half of "Controller touchpad as mouse".
 //
 // The app relays the touchpad (see launcher/Input/ControllerTouchpad.h) and this turns it into
-// the same pointer calls a finger on the screen makes. Motion goes through the platform's own
-// trackpad state machine (`TouchTrackpad.c`, unchanged), so one finger moves and two fingers
+// the same pointer calls a finger on the screen makes. Motion goes through the same Wolkara relative trackpad state machine used on glass, so one finger moves and two fingers
 // scroll exactly as they do on the glass. Two things differ, both because this surface is a
 // controller's and not the screen's:
 //
@@ -20,7 +19,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef struct AKControllerPointer {
-    AKTrackpad pad;
+    AKWolkaraTrackpad pad;
     // The click is down, and which button it pressed.
     bool clicked;
     unsigned button;

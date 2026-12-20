@@ -1,4 +1,5 @@
 #import "AppLibrary.h"
+#import "GameDownload.h"
 #import "GuestImage.h"
 #import "GuestModule.h"
 #include <ctype.h>
@@ -47,6 +48,18 @@ static BOOL valid_case_aliases(id aliases) {
     }
     return YES;
 }
+// homeLinks, as tools/check_profile.py checks them: at most 16 folders under the
+// home directory's Library, each kept in a folder inside Documents.
+static BOOL valid_home_links(id links) {
+    if (!links) return YES;
+    if (![links isKindOfClass:NSDictionary.class] || [links count]>16) return NO;
+    for (id link in links) {
+        if (!valid_relative(link,NO) || !valid_relative(links[link],NO)) return NO;
+        NSArray<NSString *> *parts=[link pathComponents];
+        if (parts.count<2 || ![parts[0] isEqual:@"Library"]) return NO;
+    }
+    return YES;
+}
 static BOOL inside_folder(NSString *path, NSString *root) {
     return path && ([path isEqualToString:root] || [path hasPrefix:[root stringByAppendingString:@"/"]]);
 }
@@ -74,11 +87,34 @@ static BOOL valid_libraries(id libraries) {
     for (id library in libraries) if (!valid_relative(library,NO)) return NO;
     return YES;
 }
-// codePool, as tools/check_profile.py checks it: 1 to 1024 megabytes, only with a runtime.
+// codePool, as tools/check_profile.py checks it: 1 to 2048 megabytes, only with a runtime.
 static BOOL valid_code_pool(id size) {
     return [size isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)size)!=CFBooleanGetTypeID() &&
            [size doubleValue]==[size integerValue] &&
-           [size integerValue]>=1 && [size integerValue]<=1024;
+           [size integerValue]>=1 && [size integerValue]<=2048;
+}
+// processes, as tools/check_profile.py checks it: 1 to 8 at once, only with a runtime.
+static BOOL valid_processes(id count) {
+    return [count isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)count)!=CFBooleanGetTypeID() &&
+           [count doubleValue]==[count integerValue] &&
+           [count integerValue]>=1 && [count integerValue]<=8;
+}
+// steamCloud, as tools/check_profile.py checks it: a Steam app ID, the saves'
+// Steam Cloud folder, their Documents folder and 1 to 64 distinct file names.
+static BOOL valid_steam_cloud(id cloud) {
+    if (![cloud isKindOfClass:NSDictionary.class]) return NO;
+    NSSet *known=[NSSet setWithArray:@[@"appID",@"remoteDirectory",@"localDirectory",@"fileNames",@"uploadsEnabled",@"required"]];
+    for (id key in cloud) if (![known containsObject:key]) return NO;
+    id appID=cloud[@"appID"], remote=cloud[@"remoteDirectory"], names=cloud[@"fileNames"];
+    if (![appID isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)appID)==CFBooleanGetTypeID() ||
+        [appID doubleValue]!=[appID unsignedLongLongValue] || [appID unsignedLongLongValue]<1 || [appID unsignedLongLongValue]>UINT32_MAX) return NO;
+    if (![remote isKindOfClass:NSString.class] || ![remote length] || [remote length]>1024) return NO;
+    if (!valid_relative(cloud[@"localDirectory"],NO) || [cloud[@"localDirectory"] length]>1024) return NO;
+    if (![names isKindOfClass:NSArray.class] || ![names count] || [names count]>64 || [NSSet setWithArray:names].count!=[names count]) return NO;
+    for (id name in names) if (!valid_relative(name,NO) || [name containsString:@"/"] || [name length]>255) return NO;
+    for (NSString *key in @[@"uploadsEnabled",@"required"])
+        if (cloud[key] && (![cloud[key] isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)cloud[key])!=CFBooleanGetTypeID())) return NO;
+    return YES;
 }
 static NSString *clean_name(id name) {
     if (![name isKindOfClass:NSString.class]) return nil;
@@ -116,6 +152,8 @@ static NSString *clean_name(id name) {
 - (NSString *)runtime { return self.launchProfile[@"runtime"]; }
 - (NSArray<NSString *> *)libraries { return self.launchProfile[@"libraries"]?:@[]; }
 - (NSUInteger)codePool { return [self.launchProfile[@"codePool"] unsignedIntegerValue]; }
+- (NSUInteger)processes { return MAX([self.launchProfile[@"processes"] unsignedIntegerValue],1u); }
+- (NSDictionary *)steamCloud { return self.launchProfile[@"steamCloud"]; }
 - (NSDate *)added { return [NSDate dateWithTimeIntervalSince1970:[self.record[@"added"] doubleValue]]; }
 - (NSDate *)lastLaunched {
     NSNumber *value=self.record[@"lastLaunched"];
@@ -144,16 +182,32 @@ static NSString *clean_name(id name) {
         if (![profile isKindOfClass:NSDictionary.class] || !clean_name(profile[@"name"]) ||
             ![profile[@"id"] isKindOfClass:NSString.class] || ![profile[@"id"] length] || [seen containsObject:profile[@"id"]] ||
             !valid_relative(profile[@"workingDirectory"],NO) || !valid_relative(profile[@"executable"],NO) ||
-            !valid_case_aliases(profile[@"caseAliases"])) continue;
+            !valid_case_aliases(profile[@"caseAliases"]) || !valid_home_links(profile[@"homeLinks"])) continue;
         if ((profile[@"runtime"] && !valid_relative(profile[@"runtime"],NO)) ||
             (profile[@"arguments"] && !valid_arguments(profile[@"arguments"])) ||
             (profile[@"environment"] && !valid_environment(profile[@"environment"])) ||
             (profile[@"libraries"] && (!profile[@"runtime"] || !valid_libraries(profile[@"libraries"]))) ||
-            (profile[@"codePool"] && (!profile[@"runtime"] || !valid_code_pool(profile[@"codePool"])))) continue;
+            (profile[@"codePool"] && (!profile[@"runtime"] || !valid_code_pool(profile[@"codePool"]))) ||
+            (profile[@"processes"] && (!profile[@"runtime"] || !valid_processes(profile[@"processes"]))) ||
+            (profile[@"steamCloud"] && !valid_steam_cloud(profile[@"steamCloud"])) ||
+            (profile[@"download"] && ![TKGameDownload validConfiguration:profile[@"download"]
+                workingDirectory:profile[@"workingDirectory"] runtime:profile[@"runtime"]])) continue;
         [seen addObject:profile[@"id"]];
         [profiles addObject:profile];
     }
     return profiles;
+}
+- (NSArray<NSDictionary *> *)downloadProfiles {
+    return [_profiles filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *profile,id bindings) {
+        (void)bindings; return profile[@"download"]!=nil;
+    }]];
+}
+- (NSArray<NSDictionary *> *)downloadableProfiles {
+    NSMutableArray *out=[NSMutableArray new];
+    for (NSDictionary *profile in _profiles) {
+        if (profile[@"download"] && ![TKGameDownload profileIsInPlace:profile documents:_documents]) [out addObject:profile];
+    }
+    return out;
 }
 + (NSString *)executableOfProfile:(NSDictionary *)profile {
     return join(profile[@"runtime"]?:profile[@"workingDirectory"],profile[@"executable"]);
@@ -348,7 +402,26 @@ static NSString *bundle_executable(NSString *path, NSError **error) {
     }
     for (NSDictionary *profile in _profiles) {
         NSString *relative=[TKAppLibrary executableOfProfile:profile];
-        if ([dismissed containsObject:profile[@"id"]] || [known containsObject:relative]) continue;
+        if ([dismissed containsObject:profile[@"id"]]) continue;
+        if ([known containsObject:relative]) {
+            // Runtime profiles share their runtime's executable: an entry that came from
+            // this profile follows a newer one that starts the application elsewhere.
+            BOOL directory=NO;
+            if (![NSFileManager.defaultManager fileExistsAtPath:join(_documents,profile[@"workingDirectory"]) isDirectory:&directory] || !directory) continue;
+            @synchronized (self) {
+                for (NSUInteger i=0;i<_records.count;i++) {
+                    NSDictionary *existing=_records[i];
+                    if (![existing[@"profile"] isEqual:profile[@"id"]] || [existing[@"workingDirectory"] isEqual:profile[@"workingDirectory"]]) continue;
+                    NSMutableArray *records=[_records mutableCopy];
+                    NSMutableDictionary *updated=[existing mutableCopy];
+                    updated[@"workingDirectory"]=profile[@"workingDirectory"];
+                    records[i]=updated;
+                    [self saveRecords:records dismissed:_dismissedProfiles legacy:_legacyImported error:NULL];
+                    break;
+                }
+            }
+            continue;
+        }
         // Recorded by its real location, as an import from the picker would be.
         NSString *real=[self relativeInDocuments:join(_documents,relative)];
         if (!real || [known containsObject:real]) continue;
@@ -519,6 +592,47 @@ static BOOL path_inside(id path, NSString *folder) {
         else if (!inside_folder(real_path([folder stringByAppendingPathComponent:target]),root))
             [report addObject:[shown stringByAppendingString:@"the target is missing"]];
         else if (symlink(target.fileSystemRepresentation,link.fileSystemRepresentation))
+            [report addObject:[shown stringByAppendingFormat:@"failed: %s",strerror(errno)]];
+        else [report addObject:[shown stringByAppendingString:@"linked"]];
+    }
+    return report;
+}
+- (NSDictionary<NSString *,NSString *> *)homeLinksForApp:(TKApp *)app {
+    if (app.profile) for (NSDictionary *profile in _profiles)
+        if ([profile[@"id"] isEqual:app.profile]) return profile[@"homeLinks"]?:@{};
+    return @{};
+}
+- (NSArray<NSString *> *)linkHomeFoldersForApp:(TKApp *)app home:(NSString *)home {
+    NSDictionary<NSString *,NSString *> *links=[self homeLinksForApp:app];
+    NSMutableArray<NSString *> *report=[NSMutableArray new];
+    NSString *documents=real_path(_documents), *library=real_path([home stringByAppendingPathComponent:@"Library"]);
+    for (NSString *link in [links.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *folder=links[link], *shown=[NSString stringWithFormat:@"home link %@ -> Documents/%@: ",link,folder];
+        NSString *target=real_path([_documents stringByAppendingPathComponent:folder]);
+        NSString *path=[home stringByAppendingPathComponent:link], *parent=path.stringByDeletingLastPathComponent;
+        BOOL directory=NO;
+        struct stat st;
+        if (!documents || !library) { [report addObject:[shown stringByAppendingString:@"no Documents or Library folder"]]; continue; }
+        if (!inside_folder(target,documents) || ![NSFileManager.defaultManager fileExistsAtPath:target isDirectory:&directory] || !directory) {
+            [report addObject:[shown stringByAppendingString:@"the folder in Documents is missing"]]; continue;
+        }
+        if (!lstat(path.fileSystemRepresentation,&st)) {
+            // What is there stays: a link made earlier, or files the application already wrote.
+            if (S_ISLNK(st.st_mode)) [report addObject:[shown stringByAppendingString:[real_path(path) isEqual:target]?@"present":@"another link is there; left as it is"]];
+            else if (S_ISDIR(st.st_mode) && !rmdir(path.fileSystemRepresentation)) goto create;   // an empty folder gives way
+            else [report addObject:[shown stringByAppendingString:@"files are there already; left as they are"]];
+            continue;
+        }
+    create:
+        if (![NSFileManager.defaultManager createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:NULL] ||
+            !inside_folder(real_path(parent),library)) {
+            [report addObject:[shown stringByAppendingString:@"its folder cannot be made inside Library"]]; continue;
+        }
+        // Relative, so that the link survives the container moving (a restore, a reinstall in the simulator).
+        NSMutableString *relative=[NSMutableString new];
+        for (NSUInteger i=1;i<link.pathComponents.count;i++) [relative appendString:@"../"];
+        [relative appendFormat:@"Documents/%@",folder];
+        if (symlink(relative.fileSystemRepresentation,path.fileSystemRepresentation))
             [report addObject:[shown stringByAppendingFormat:@"failed: %s",strerror(errno)]];
         else [report addObject:[shown stringByAppendingString:@"linked"]];
     }

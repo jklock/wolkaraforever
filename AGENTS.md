@@ -6,6 +6,8 @@
   pull request; do not force-push a shared branch.
 - Rebase on current `main`, require review, resolve every conversation, and run the relevant
   checks before merge.
+- Never run or rerun a manual GitHub Actions workflow or job unless the user directly requests that run.
+  A local validation, install, merge, or release request is not that authorization.
 - Squash ordinary pull requests. A merge commit is reserved for an intentional integration
   branch. Do not mix upstream ingestion, product behavior, documentation-only work, and
   formatting cleanup in one pull request.
@@ -50,7 +52,7 @@ written here instead of left to judgement. These are prohibitions, not preferenc
 - `platform/tests/`: the engine's C, Objective-C, Swift and Python tests; `platform/testguest/`: the synthetic guest fixture.
 - `addons/`: the bundled WoW add-on source (`WolkaraRoue`). `profiles/`: product-owned profile data, plus one helper script that merges a Mac add-on folder into the selected game container.
 - `wolkaraforever/tools/`: the layer's scripts - prepare, the gate, and the wrappers that run the platform's own build, install, run and test scripts against the prepared tree. The platform's own tools are `platform/tools/` and run inside that tree. `docs/` is user-facing; `docs/agent/` is the operational reference for agents and contributors.
-- `platform/`: upstream tolkara, vendored byte-identical to `upstream/main` and never edited by hand; `wolkaraforever/`: our layer above it. Start at `docs/agent/README.md`.
+- `platform/`: upstream Tolkara, vendored byte-identical to the committed subtree pin and never edited by hand; `wolkaraforever/`: our layer above it. `upstream/main` may advance beyond that pin. Start at `docs/agent/README.md`.
 - `build/` and `logs/` are ignored outputs. Third-party applications and assets are never committed.
   Validation reports, simulator logs, device captures and temporary support bundles exist only to
   decide whether a PR or release may proceed; remove them after that decision with
