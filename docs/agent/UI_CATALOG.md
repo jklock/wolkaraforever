@@ -18,6 +18,17 @@ change together.
   `--guide-captures` and writes `docs/screenshots/ui-*.jpg`. The capture walk asserts nothing and is
   not part of the gate.
 
+### Physical screenshot review
+
+`wolkaraforever/tools/pilot.sh controls <destination>` runs the installed app's control walk on
+the physical iPad and copies before/after pictures from `Documents/qa`. It requires a configured,
+inspectable device and the matching installed build. Check the walk's verdict and its deferred
+control list. The walk covers home-page actions and their immediate outcomes; nested sheets,
+settings states and in-game controls need separate captures. Record the build, device model,
+OS and capture path for each picture. Review every image for private data before publishing.
+Keep simulator baselines separate from physical guide images. Describe visible controls, their
+state, the action taken and the resulting screen beside each guide image.
+
 ## Rules a new control must satisfy
 
 1. A label from the strings tables, never a literal (`LOCALIZATION_AND_ACCESSIBILITY.md`).

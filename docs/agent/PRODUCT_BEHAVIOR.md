@@ -19,6 +19,12 @@ A plain launch starts the game in the route the build carries: the `Tolkara` bui
 
 Steam is not part of WolkaraForever: Steam Cloud synchronization, the `--steam-cloud-sync` development path, Steam download profiles and Steam profile packaging are disabled. The product packages and exposes only the Forever profile.
 
+The on-screen controller settings expose independent movement and camera sensitivity from
+30–100%, saved with the layout. A value of 100% preserves the original response. Lower values
+soften the response and reduce maximum speed. The launcher reuses a successful foreground
+readiness check for 30 seconds; backgrounding invalidates it. Repair still verifies the full
+installation. See [What every control does](../UI_REFERENCE.md) for the user-facing controls.
+
 ## Refresh when
 
 Refresh after any user-visible launcher, lifecycle, localization, input, add-on, recovery, diagnostics, or execution-mode change.
