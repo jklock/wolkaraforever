@@ -1,6 +1,6 @@
 # What every control does
 
-> Verified: 2026-11-21 · Source: `8375cbb`
+> Verified: 2026-12-21 · Source: `c178697` · Capture: iPad Pro 13-inch (M5) simulator
 
 This page is the reference for the launcher: every row, switch, button and sheet, what it does, and
 how to use it. The task-by-task instructions are in [Use WolkaraForever](USING_WOLKARAFOREVER.md);
@@ -14,6 +14,31 @@ fixture view of WolkaraForever's own toolbar and settings panel, never a game ca
 
 A control that changes also changes its picture and this page; the build-and-test side of that is
 in the contributor documentation, not here.
+
+## Screenshot guide
+
+The screenshots show the launcher fixture and the controller fixture on the iPad simulator.
+The following descriptions identify the state shown and the action that opens it.
+
+| Screenshot | What is shown |
+| --- | --- |
+| [Home](screenshots/ui-home.jpg) | The ready launcher, with game, add-on, input, performance, UI and launcher settings. Play starts the selected edition. |
+| [Game Edition](screenshots/ui-edition.jpg) | The edition chooser opened from Game Edition. Select an edition or cancel. |
+| [Download preferences](screenshots/ui-preferences.jpg) | The first sheet for Region / Locale. Choose Region or Language to open its respective list. |
+| [App language](screenshots/ui-language.jpg) | The launcher language choices. Selecting a language redraws the app labels. |
+| [Device profile](screenshots/ui-device-profile.jpg) | The device-profile choices and automatic selection, used to determine available render scales. |
+| [Render profile](screenshots/ui-render-profile.jpg) | The available rendering quality choices. Select one to change the next launch's render scale. |
+| [Battery Saver](screenshots/ui-battery-saver.jpg) | Frame limit and AFK saver choices. Each group marks its current selection. |
+| [Interface Mode](screenshots/ui-interface-mode.jpg) | The interface choices for automatic, iPadOS and phone layouts. The selected choice is saved. |
+| [Create layout](screenshots/ui-layout-create.jpg) | The starting templates for a new controller layout. Choose a template before naming it. |
+| [Controller Layout](screenshots/ui-layout-editor.jpg) | The editor for the current layout and its controls. Changes are stored with that layout. |
+| [Voice](screenshots/ui-voice-page.jpg) | The dictation and controller-button configuration page. Open the test page to check recognition. |
+| [Touchpad](screenshots/ui-touchpad-page.jpg) | The controller touchpad pointer settings and live test. The pointer feature is opt-in. |
+| [My Add-ons](screenshots/ui-addons-myaddons.jpg) | The installed add-on library. The empty fixture has no installed game add-ons. Browse and Discover offer other sources. |
+| [Settings](screenshots/ui-settings.jpg) | The launcher settings menu, including repair, diagnostics and About. |
+| [Settings after failure](screenshots/ui-settings-failed.jpg) | The same menu with Technical details available after a startup failure. |
+| [About](screenshots/ui-about.jpg) | The project information and bundled license documents. |
+| [Touch controls](screenshots/ui-touch-settings.jpg) | The controller settings overlay. Adjust size, transparency, movement and camera sensitivity, or choose the phone-layout options. |
 
 ## Contents
 
