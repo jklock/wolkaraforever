@@ -25,7 +25,12 @@ The following descriptions identify the state shown and the action that opens it
 | [Home](screenshots/ui-home.jpg) | The ready launcher, with game, add-on, input, performance, UI and launcher settings. Play starts the selected edition. |
 | [Game Edition](screenshots/ui-edition.jpg) | The edition chooser opened from Game Edition. Select an edition or cancel. |
 | [Download preferences](screenshots/ui-preferences.jpg) | The first sheet for Region / Locale. Choose Region or Language to open its respective list. |
+| [Region](screenshots/ui-region.jpg) | The regional choices opened from Download preferences. Select a region or cancel. |
+| [Game language](screenshots/ui-game-language.jpg) | The game text and audio language choices opened from Download preferences. |
 | [App language](screenshots/ui-language.jpg) | The launcher language choices. Selecting a language redraws the app labels. |
+| [Login off](screenshots/ui-battle-login.jpg) | The experimental login sheet before opt-in, with its explanation and enable action. |
+| [Login enabled](screenshots/ui-login-enabled.jpg) | The home page with experimental login enabled and the Stay signed in switch available. |
+| [Login options](screenshots/ui-battle-login-enabled.jpg) | The enabled login sheet, with actions to disable the feature or clear sign-in data. |
 | [Device profile](screenshots/ui-device-profile.jpg) | The device-profile choices and automatic selection, used to determine available render scales. |
 | [Render profile](screenshots/ui-render-profile.jpg) | The available rendering quality choices. Select one to change the next launch's render scale. |
 | [Battery Saver](screenshots/ui-battery-saver.jpg) | Frame limit and AFK saver choices. Each group marks its current selection. |
@@ -33,9 +38,14 @@ The following descriptions identify the state shown and the action that opens it
 | [Create layout](screenshots/ui-layout-create.jpg) | The starting templates for a new controller layout. Choose a template before naming it. |
 | [Controller Layout](screenshots/ui-layout-editor.jpg) | The editor for the current layout and its controls. Changes are stored with that layout. |
 | [Voice](screenshots/ui-voice-page.jpg) | The dictation and controller-button configuration page. Open the test page to check recognition. |
+| [Test Voice](screenshots/ui-voice-test.jpg) | Voice is off and no gamepad button is mapped. The empty text box receives test dictation after configuration. Clear removes the test text. |
 | [Touchpad](screenshots/ui-touchpad-page.jpg) | The controller touchpad pointer settings and live test. The pointer feature is opt-in. |
 | [My Add-ons](screenshots/ui-addons-myaddons.jpg) | The installed add-on library. The empty fixture has no installed game add-ons. Browse and Discover offer other sources. |
+| [Bundled](screenshots/ui-addons-bundled.jpg) | WolkaraRoue's version, archive digest and Install action. Opening this tab installs nothing. |
+| [Discover](screenshots/ui-addons-discover.jpg) | Provider discovery with the setup action when no CurseForge key is configured. |
+| [Browse](screenshots/ui-addons-browse.jpg) | Provider search and its setup state before a CurseForge key is configured. |
 | [Settings](screenshots/ui-settings.jpg) | The launcher settings menu, including repair, diagnostics and About. |
+| [Add-on diagnostics](screenshots/ui-addon-diagnostics.jpg) | The event and input diagnostic switches and the log location. Both switches start off. |
 | [Settings after failure](screenshots/ui-settings-failed.jpg) | The same menu with Technical details available after a startup failure. |
 | [About](screenshots/ui-about.jpg) | The project information and bundled license documents. |
 | [Touch controls](screenshots/ui-touch-settings.jpg) | The controller settings overlay. Adjust size, transparency, movement and camera sensitivity, or choose the phone-layout options. |
@@ -336,7 +346,7 @@ manager which project it is. **Remove from device** deletes that package's folde
 | **Add a space after the text** (switch) | Adds a trailing space, for chaining two dictations. |
 | **Words field** | Names, places and game terms you want recognised, separated by commas. |
 
-![Test Voice](screenshots/ui-voice-page.jpg)
+![Test Voice with voice disabled and no mapping](screenshots/ui-voice-test.jpg)
 
 ## Controller Touchpad Configuration
 

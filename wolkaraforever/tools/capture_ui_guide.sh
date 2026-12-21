@@ -69,7 +69,9 @@ fi
 # stopped opening cannot leave the guide pointing at a picture of the page underneath it.
 names=(home edition preferences language device-profile render-profile battery-saver
        interface-mode layout-create layout-editor voice-page touchpad-page
-       addons-myaddons settings settings-failed about touch-settings)
+       addons-myaddons settings settings-failed about touch-settings region game-language
+       battle-login login-enabled battle-login-enabled voice-test addon-diagnostics
+       addons-bundled addons-discover addons-browse)
 
 output=$(SIMULATOR="$simulator" wolkaraforever/tools/test_wow_launcher_ui.sh --guide-captures)
 printf '%s\n' "$output" | tail -2
