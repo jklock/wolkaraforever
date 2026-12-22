@@ -2,7 +2,7 @@
 
 > Verified: 2026-11-21 · Source: `8375cbb` · Proof: Git history and `git status --short`
 
-WolkaraForever is a source-built iPad and iPhone launcher layer for WoW Forever over the immutable Tolkara vendor tree. The newest release tag is `v1.0.21`; `main` carries unreleased work beyond it, listed under **Unreleased** in [Changelog](../../CHANGELOG.md).
+WolkaraForever is a source-built iPad and iPhone launcher layer for WoW Forever over the immutable Tolkara vendor tree. The latest published release is `v1.0.26`, integrated at `c178697`. Consult [Changelog](../../CHANGELOG.md) for product changes and the release page for the release-specific verification boundary.
 
 ## Execution modes
 

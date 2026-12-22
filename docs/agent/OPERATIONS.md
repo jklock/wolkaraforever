@@ -12,6 +12,15 @@ restarting anything this run did not start - including "read-only" probes such a
 not repaired by hand and not routed around. `AGENTS.md` carries the same rule; it was broken on
 2026-11-21 and is recorded here so it cannot be argued away.
 
+Never enroll, re-enroll or forget the developer-service pairing, and never do USB enrollment: no
+`tools/enroll.sh`, no `--prepare-authorization-import`, `--import-authorization-enrollment`,
+`--expected-device`, `--expected-enrollment-fingerprint` or `--forget-authorization-enrollment`,
+and no edit or delete of the Keychain enrollment, its marker or its reference. `install.sh` and
+`after_install.sh` never enroll. A pairing failure is reported, not repaired by re-enrolling. The
+iPad is always left running the latest `origin/main` build installed by `wolkaraforever/tools/install.sh`.
+`check_layers.sh` fails if the layer or the app gains any way to forget or clear the enrollment, and
+`tests/test_after_install.sh` proves no execution mode runs `tools/enroll.sh`.
+
 | Task | Command |
 | --- | --- |
 | Prepare and validate assembly | `prepare.sh`, `apply.sh`, `overlay_map.sh`, `check_layers.sh`, `update_tolkara.sh --check`, `adopt.sh` |

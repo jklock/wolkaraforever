@@ -2075,6 +2075,20 @@ static void TestIPadM5RenderProfile(void) {
     [self captureSheetForRow:@"wow.launcher.interfaceMode" name:@"guide-interface-mode.png" titled:@"Interface Mode"];
     [self captureSheetForRow:@"wow.launcher.layoutCreate" name:@"guide-layout-create.png" titled:@"Create a Controller Layout"];
     [self captureSheetForRow:@"wow.launcher.interfaceSetup" name:@"guide-layout-editor.png" titled:@"Controller Layout"];
+    [self captureNestedPreference:@"Region" name:@"guide-region.png"];
+    [self captureNestedPreference:@"Language" name:@"guide-game-language.png"];
+    [self captureSheetForRow:@"wow.browserLogin" name:@"guide-battle-login.png" titled:@"Battle.net Login (Experimental)"];
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    id previousLogin=[defaults objectForKey:@"WoWBrowserLogin"];
+    [defaults setBool:YES forKey:@"WoWBrowserLogin"];
+    [self.controller render];
+    Pump(1.0);
+    RemoveButtonAnimations(self.window);
+    [self capture:@"guide-login-enabled.png"];
+    [self captureSheetForRow:@"wow.browserLogin" name:@"guide-battle-login-enabled.png" titled:@"Battle.net Login (Experimental)"];
+    if (previousLogin) [defaults setObject:previousLogin forKey:@"WoWBrowserLogin"];
+    else [defaults removeObjectForKey:@"WoWBrowserLogin"];
+    [self.controller render];
 
     // The Battery Saver options, as the page they are. The page opens with the switch off, which
     // is the state the home page above was drawn in, so nothing has to be turned on for it.
@@ -2086,15 +2100,38 @@ static void TestIPadM5RenderProfile(void) {
     [self presentRow:@"wow.voice"];
     if ([self settledPresentedController]) [self capture:@"guide-voice-page.png"];
     [self dismissPresented];
+    [self.controller testVoice];
+    if ([self settledPresentedController]) [self capture:@"guide-voice-test.png"];
+    [self dismissPresented];
     [self presentRow:@"wow.touchpad"];
     if ([self settledPresentedController]) [self capture:@"guide-touchpad-page.png"];
     [self dismissPresented];
     [self presentRow:@"wow.addons.manage"];
-    if ([self settledPresentedController]) [self capture:@"guide-addons-myaddons.png"];
+    UINavigationController *addons = [self settledPresentedController];
+    if ([addons.topViewController isKindOfClass:TKWoWAddonManagerViewController.class]) {
+        TKWoWAddonManagerViewController *manager = (id)addons.topViewController;
+        // The standalone fixture does not link the app's Swift package verifier.
+        // Mirror the shipped manifest for the guide's Bundled tab.
+        manager.bundledPackageProvider = ^NSDictionary *(NSError **error) {
+            (void)error;
+            return @{@"release":@"1.0.4", @"folder":@"WolkaraRoue", @"files":@35,
+                     @"sha256":@"99d84c1054c1c2c8da878cde7271d55e81c9a220acaa1d413b3e8c0286e468e6"};
+        };
+        [self capture:@"guide-addons-myaddons.png"];
+        for (NSNumber *tab in @[@(TKAddonHubTabBundled), @(TKAddonHubTabDiscover), @(TKAddonHubTabBrowse)]) {
+            [manager selectTab:tab.integerValue];
+            Pump(0.8);
+            if (manager.tab == tab.integerValue) {
+                NSArray *names = @[@"", @"guide-addons-bundled.png", @"guide-addons-discover.png", @"guide-addons-browse.png"];
+                [self capture:names[tab.integerValue]];
+            }
+        }
+    }
     [self dismissPresented];
 
     // Settings, with and without a failure (the failure adds "Technical details"), and About.
     [self openSettingsAndCapture:@"guide-settings.png" failure:nil];
+    [self captureAddonDiagnostics];
     [self openSettingsAndCapture:@"guide-settings-failed.png"
                           failure:@"WolkaraForever could not start the game in this session."];
     [self captureAboutPage];
@@ -2102,6 +2139,31 @@ static void TestIPadM5RenderProfile(void) {
     puts("WoW UIKit GUIDE: done");
     fflush(stdout);
     exit(0);
+}
+- (void)captureNestedPreference:(NSString *)title name:(NSString *)name {
+    [self presentRow:@"wow.preferences"];
+    UIAlertController *sheet = WaitForSheetTitled(self.controller, @"Download preferences", 20.0);
+    UIAlertAction *chosen = nil;
+    for (UIAlertAction *action in sheet.actions) if ([action.title isEqual:title]) chosen = action;
+    [self dismissPresented];
+    if (chosen) {
+        RunAction(chosen);
+        NSString *sheetTitle = [title isEqual:@"Language"] ? @"Download language" : title;
+        if (WaitForSheetTitled(self.controller, sheetTitle, 20.0)) [self capture:name];
+        [self dismissPresented];
+    }
+}
+- (void)captureAddonDiagnostics {
+    TapBarItem(self.controller.navigationItem.rightBarButtonItem);
+    UIAlertController *sheet = WaitForSheetTitled(self.controller, @"Settings", 20.0);
+    UIAlertAction *chosen = nil;
+    for (UIAlertAction *action in sheet.actions)
+        if ([action.title isEqual:@"Add-On Manager diagnostics"]) chosen = action;
+    [self dismissPresented];
+    if (!chosen) return;
+    RunAction(chosen);
+    if ([self settledPresentedController]) [self capture:@"guide-addon-diagnostics.png"];
+    [self dismissPresented];
 }
 - (void)presentRow:(NSString *)identifier {
     UIButton *row=[self row:identifier];

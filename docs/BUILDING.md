@@ -61,7 +61,7 @@ development launch can override it for one run with `--execution-mode=`.
 
 | Mode | What it needs | Where the code executes |
 | --- | --- | --- |
-| Developer service | Developer Mode, plus a one-time enrollment from a Mac so the iPad's own developer service prepares memory | The developer service's arena; the service detaches before any application code runs |
+| Developer service | Developer Mode, plus the one-time enrollment already stored on the iPad (never created, replaced or forgotten by an install or an agent) | The developer service's arena; the service detaches before any application code runs |
 | Local signing | A page container derived from the application's code pages, signed with your own developer identity on a Mac, copied to the app's `Documents/LocalSigning/` | A signed page container (`SignedImage`) |
 | External JIT | A JIT enabler that attaches at launch, prepares memory, and detaches again | The `DebuggerArena`; the runtime refuses guest entry while anything is still attached |
 
@@ -117,10 +117,10 @@ wolkaraforever/tools/install.sh
    the device, so a compile error costs nothing; with no iPad attached it builds for the generic
    iOS destination.
 3. **After the install** — decided by `TOLKARA_MODE`
-   (`wolkaraforever/tools/after_install.sh`): Developer service enrolls the developer service;
+   (`wolkaraforever/tools/after_install.sh`): Developer service does not enroll (its one-time
+   enrollment is device state that no install, script or agent creates, replaces or forgets);
    Local signing checks that the page container for this build's executable is on the device;
-   External JIT does nothing, because its enabler acts at launch. With no mode chosen, nothing
-   is enrolled yet.
+   External JIT does nothing, because its enabler acts at launch.
 4. **Verify** — the device is asked to list the bundle.
 5. **Return to the launcher** — the app is relaunched plainly, so an install never leaves a
    development status screen up.
@@ -313,7 +313,7 @@ and GitHub check conclusions must be reported separately. Physical iPad rows are
 | `prepare.sh` says the tree is dirty | Expected while developing; commit before producing evidence. |
 | `install.sh` refuses to replace the app | Something is running. Stop it from the app, or use `--replace-running`. |
 | The build fails and nothing reached the iPad | Rerun with `--build-only` and read `build/platform/logs/install-*.log`. |
-| Developer service is "not ready" | The enrollment is missing: run `wolkaraforever/tools/install.sh` again with `TOLKARA_MODE=developer-service`, which enrolls for you. |
+| Developer service is "not ready" | The app reports what failed in `Documents/local-game-setup.txt`. Enrollment is one-time device state: never run `tools/enroll.sh` (no USB enrollment) and never edit or clear the enrollment, its marker or its reference. Report the exact failure with the log. |
 | The app says a page container is missing | Build with `TOLKARA_MODE=local-signing`, or copy the container for this executable's SHA-256 into `Documents/LocalSigning/`. |
 | The app says External JIT is unavailable | That is the `Tolkara` build. External JIT is offered by the unsigned `TolkaraDiagnostics` `.ipa`. |
 | A simulator suite fails with `time limit: '…'` | That step (a compile, a boot, an install or a launch) hung, and the suite failed there rather than wait for ever. Nothing is killed: the message gives the hung process's pid, and it is left running for you to deal with (a hang is reported, never repaired). Rerun; a first boot and a compile get 15 minutes (`FIXTURE_COMPILE_LIMIT` for the compile), launching a fixture and checking that it is not already running `FIXTURE_LAUNCH_LIMIT` (300 by default), every other step `FIXTURE_STEP_LIMIT` seconds (300 by default). |

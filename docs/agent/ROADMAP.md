@@ -7,6 +7,7 @@ Current work is recorded only as outcomes that are not in the current source. Co
 - [Feature port](roadmap/feature-port.md)
 - [Source-built enablement](roadmap/source-built-enablement.md)
 - [External JIT world entry](roadmap/external-jit-world-entry.md)
+- [Tolkara edc3628 integration](roadmap/tolkara-edc3628/README.md)
 
 ## Refresh when
 

@@ -15,6 +15,8 @@ Use the launcher to prepare Forever, configure the interface, and recover safely
 3. Wait for the ready state before selecting **Play**.
 
 Changing game language can require additional files. App language and game language are separate settings.
+China and Simplified Chinese are available as configuration choices. The launcher currently cannot
+download from the China region or fetch Simplified Chinese files through its update service.
 
 ## Choose how a game starts
 

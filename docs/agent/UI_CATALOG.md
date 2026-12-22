@@ -18,6 +18,21 @@ change together.
   `--guide-captures` and writes `docs/screenshots/ui-*.jpg`. The capture walk asserts nothing and is
   not part of the gate.
 
+### Guide screenshot review
+
+Run `wolkaraforever/tools/capture_ui_guide.sh` for the iPad Pro 13-inch (M5) simulator guide.
+The launcher and touch fixtures produce the images listed in the script. The capture walk does
+not replace the reviewed UI baseline checks. Review the pictures and update the screenshot guide
+in `docs/UI_REFERENCE.md` with the visible controls, their state and the action that opens them.
+The fixture has no game or account, so describe empty and simulated states explicitly.
+The guide walk also opens the region and game-language lists, both login states, Test Voice,
+Add-On Manager diagnostics and all four add-on tabs. The Bundled tab uses fixture metadata
+matching the shipped WolkaraRoue manifest because the standalone launcher fixture omits the Swift
+verifier. Refresh that metadata when the bundled manifest changes. No login or microphone session
+is started by the guide walk.
+For a physical control walk, `pilot.sh controls <destination>` requires an inspectable iPad and
+matching installed build. Its before/after pictures cover immediate home-page outcomes.
+
 ## Rules a new control must satisfy
 
 1. A label from the strings tables, never a literal (`LOCALIZATION_AND_ACCESSIBILITY.md`).
@@ -86,7 +101,7 @@ Built by `-settingsSheet`; each row is a `UIAlertAction`.
 | --- | --- | --- | --- |
 | About | `-about` (`home.about.title`, `about.intro`, `about.document.*`, `about.documentMissing`) | fixture asserts the four documents and a missing one | `ui-about` |
 | Key / Controller Button Configuration | `wolkaraforever/Voice/VoiceViewController.m` (`voice.*`) | `test_voice.sh`, fixture | `ui-voice-page` |
-| Test Voice | `VoiceTestViewController.m` (`voice.test.*`, `voice.state.*`) | `test_voice.sh`, fixture | `wow-voice-test-de` |
+| Test Voice | `VoiceTestViewController.m` (`voice.test.*`, `voice.state.*`) | `test_voice.sh`, fixture | `ui-voice-test` |
 | Controller Touchpad Configuration | `Voice/ControllerTouchpadViewController.m` (`touchpad.*`) | `test_controller_input.sh`, `test_voice.sh` | `ui-touchpad-page` |
 | Add-On Manager | `wolkaraforever/WoW/AddonManager.m` (`addons.*`) | `test_addon_archive.sh`, `test_curseforge.sh`, `test_addon_hub_live.sh`, fixture (`test_wow_launcher_ui.sh`) | `ui-addons-myaddons`, `addon-hub-discover`, `addon-hub-browse` |
 | Add-On Manager diagnostics | `wolkaraforever/WoW/AddonDiagnosticsViewController.m` (`addons.diagnostics.*`, `home.settings.addonDiagnostics`) | fixture (`test_wow_launcher_ui.sh`: both switches, off by default, the stored value, no root toggle) | none — a Settings page, not drawn by the guide captures |

@@ -250,6 +250,27 @@ else
     bad "no wolkaraforever/tools/check_localization.py: nothing checks the app's string tables"
 fi
 
+# 10. The developer-service enrollment is one-time device state in the app's device-only
+#     Keychain, and nothing in the layer or the app may forget, clear or replace it. A
+#     `--forget-authorization-enrollment` path was added and run on 2026-12-21 and wiped a
+#     live iPad's enrollment; this gate is what makes adding it again fail before it can
+#     be built, run or installed. The vendor StorageProbe fixture and its synthtic
+#     identifier are the only places that call PairingKeychain.forget, and they live
+#     outside the app targets this scan covers.
+# This script is the one exemption: it has to spell the argument to forbid it.
+forgetArgs=$(git grep -l 'forget-authorization-enrollment' -- wolkaraforever 2>/dev/null \
+    | grep -v '\.md$' | grep -v '^wolkaraforever/tools/check_layers.sh$' | head -5)
+forgetCalls=$(grep -RIn --include='*.swift' --include='*.m' --include='*.h' -e '\.forget(deviceIdentifier' \
+    -e 'removeObject(forKey: markerKey' -e 'removeObject(forKey: *@"\?TKEnrolledDeviceIdentifier' \
+    -e 'removeObjectForKey:@"TKEnrolledDeviceIdentifier"' \
+    build/platform/authorization build/platform/launcher 2>/dev/null | head -5)
+if [ -z "$forgetArgs" ] && [ -z "$forgetCalls" ]; then
+    ok "nothing in the layer or the app can forget the developer-service enrollment"
+else
+    bad "the developer-service enrollment is one-time device state and must never be forgotten or cleared:"
+    printf '     %s\n' $forgetArgs $forgetCalls
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "check_layers: OK"
 else

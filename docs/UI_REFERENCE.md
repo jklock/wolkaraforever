@@ -1,6 +1,6 @@
 # What every control does
 
-> Verified: 2026-11-21 · Source: `8375cbb`
+> Verified: 2026-12-21 · Source: `c178697` · Capture: iPad Pro 13-inch (M5) simulator
 
 This page is the reference for the launcher: every row, switch, button and sheet, what it does, and
 how to use it. The task-by-task instructions are in [Use WolkaraForever](USING_WOLKARAFOREVER.md);
@@ -14,6 +14,41 @@ fixture view of WolkaraForever's own toolbar and settings panel, never a game ca
 
 A control that changes also changes its picture and this page; the build-and-test side of that is
 in the contributor documentation, not here.
+
+## Screenshot guide
+
+The screenshots show the launcher fixture and the controller fixture on the iPad simulator.
+The following descriptions identify the state shown and the action that opens it.
+
+| Screenshot | What is shown |
+| --- | --- |
+| [Home](screenshots/ui-home.jpg) | The ready launcher, with game, add-on, input, performance, UI and launcher settings. Play starts the selected edition. |
+| [Game Edition](screenshots/ui-edition.jpg) | The edition chooser opened from Game Edition. Select an edition or cancel. |
+| [Download preferences](screenshots/ui-preferences.jpg) | The first sheet for Region / Locale. Choose Region or Language to open its respective list. |
+| [Region](screenshots/ui-region.jpg) | The regional choices opened from Download preferences. Select a region or cancel. |
+| [Game language](screenshots/ui-game-language.jpg) | The game text and audio language choices opened from Download preferences. |
+| [App language](screenshots/ui-language.jpg) | The launcher language choices. Selecting a language redraws the app labels. |
+| [Login off](screenshots/ui-battle-login.jpg) | The experimental login sheet before opt-in, with its explanation and enable action. |
+| [Login enabled](screenshots/ui-login-enabled.jpg) | The home page with experimental login enabled and the Stay signed in switch available. |
+| [Login options](screenshots/ui-battle-login-enabled.jpg) | The enabled login sheet, with actions to disable the feature or clear sign-in data. |
+| [Device profile](screenshots/ui-device-profile.jpg) | The device-profile choices and automatic selection, used to determine available render scales. |
+| [Render profile](screenshots/ui-render-profile.jpg) | The available rendering quality choices. Select one to change the next launch's render scale. |
+| [Battery Saver](screenshots/ui-battery-saver.jpg) | Frame limit and AFK saver choices. Each group marks its current selection. |
+| [Interface Mode](screenshots/ui-interface-mode.jpg) | The interface choices for automatic, iPadOS and phone layouts. The selected choice is saved. |
+| [Create layout](screenshots/ui-layout-create.jpg) | The starting templates for a new controller layout. Choose a template before naming it. |
+| [Controller Layout](screenshots/ui-layout-editor.jpg) | The editor for the current layout and its controls. Changes are stored with that layout. |
+| [Voice](screenshots/ui-voice-page.jpg) | The dictation and controller-button configuration page. Open the test page to check recognition. |
+| [Test Voice](screenshots/ui-voice-test.jpg) | Voice is off and no gamepad button is mapped. The empty text box receives test dictation after configuration. Clear removes the test text. |
+| [Touchpad](screenshots/ui-touchpad-page.jpg) | The controller touchpad pointer settings and live test. The pointer feature is opt-in. |
+| [My Add-ons](screenshots/ui-addons-myaddons.jpg) | The installed add-on library. The empty fixture has no installed game add-ons. Browse and Discover offer other sources. |
+| [Bundled](screenshots/ui-addons-bundled.jpg) | WolkaraRoue's version, archive digest and Install action. Opening this tab installs nothing. |
+| [Discover](screenshots/ui-addons-discover.jpg) | Provider discovery with the setup action when no CurseForge key is configured. |
+| [Browse](screenshots/ui-addons-browse.jpg) | Provider search and its setup state before a CurseForge key is configured. |
+| [Settings](screenshots/ui-settings.jpg) | The launcher settings menu, including repair, diagnostics and About. |
+| [Add-on diagnostics](screenshots/ui-addon-diagnostics.jpg) | The event and input diagnostic switches and the log location. Both switches start off. |
+| [Settings after failure](screenshots/ui-settings-failed.jpg) | The same menu with Technical details available after a startup failure. |
+| [About](screenshots/ui-about.jpg) | The project information and bundled license documents. |
+| [Touch controls](screenshots/ui-touch-settings.jpg) | The controller settings overlay. Adjust size, transparency, movement and camera sensitivity, or choose the phone-layout options. |
 
 ## Contents
 
@@ -58,7 +93,7 @@ button that starts, installs or repairs the game.
 | **Region / Locale: EU English** | The game's region and the language its text and audio are downloaded in. | Opens [Region and game language](#region-and-game-language). |
 | **App language: English** | The language of WolkaraForever's own labels. | Opens [App language](#app-language). It is a separate setting from the game's language. |
 | **Battle.net Login (Experimental): Off** | Whether a launch may open Battle.net's own sign-in page first, whether that sign-in is kept on this device, and whether one game password is kept on this device. | Tap to open the sheet: **Enable experimental login** (asks you to acknowledge the risk), **Disable experimental login**, **Stay signed in** / **Stop staying signed in** (only while experimental login is on; turning it on asks you to confirm), **Sign in with the saved password** (only while a password is saved), **Forget the saved password** and **Clear sign-in data**. |
-| **Stay signed in** | Keeps an isolated Battle.net browser session on this device. | Enable experimental login above it, then turn on the switch and confirm. Play requests Face ID or your passcode. Turning it off clears the kept session. |
+| **Stay signed in** | Keeps an isolated Battle.net browser session on this device. The switch is unavailable until experimental login is enabled. | Enable experimental login above it, then turn on the switch and confirm. Play requests Face ID or your passcode. Cancelling authentication leaves the game unstarted. An expired or unresponsive session opens the sign-in page. Turning it off clears the kept session. |
 
 ### Add-On Manager card
 
@@ -166,12 +201,14 @@ Two decisions, each its own sheet:
 
 | Option | What it does |
 | --- | --- |
-| **Region** | Which regional game service the download uses: EU, US, KR or TW. It also decides which regional files are fetched. |
+| **Region** | Selects EU, US, KR, TW or China for the game configuration. The launcher's update service currently supports EU, US, KR and TW. |
 | **Language** | The game's text and audio language (for example English (US), Deutsch, Français, Español). Changing it downloads the selected-language files before **Play**. |
 
 The row on the home page reads back both, for example `Region / Locale: EU English`. The launcher
 writes each changed choice into the game's own `WTF/Config.wtf` (`portal`, `textLocale`,
 `audioLocale`) while preserving every other game setting. The client reads those values at login.
+Simplified Chinese can be selected for the game configuration. The update service does not
+currently download `zhCN` files.
 
 ## App language
 
@@ -309,7 +346,7 @@ manager which project it is. **Remove from device** deletes that package's folde
 | **Add a space after the text** (switch) | Adds a trailing space, for chaining two dictations. |
 | **Words field** | Names, places and game terms you want recognised, separated by commas. |
 
-![Test Voice](screenshots/ui-voice-page.jpg)
+![Test Voice with voice disabled and no mapping](screenshots/ui-voice-test.jpg)
 
 ## Controller Touchpad Configuration
 

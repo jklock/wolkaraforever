@@ -60,13 +60,13 @@ run_mode() {
 
 enrolled() { [ -s "$work/enroll.log" ]; }
 
-# Developer service: enrollment is this mode's own step, and it must run.
+# Developer service: enrollment is one-time device state stored in the app's
+# Keychain. Never an install step, and never a USB enrollment here.
 run_mode developer-service
 check $? "developer-service should succeed"
-enrolled
-check $? "developer-service should enroll"
-grep -q "enroll" "$work/out.txt"
-check $? "and should say so"
+enrolled && check 1 "developer-service must not enroll"
+grep -q "does not run tools/enroll.sh" "$work/out.txt"
+check $? "and should say enrollment is not done by the install"
 
 # Local signing: no enrollment at all, and the page containers are checked instead.
 WOLKAREFOREVER_FAKE_FILES="Documents/LocalSigning/$sha.dylib" run_mode local-signing
@@ -97,9 +97,8 @@ run_mode ""
 check $? "an unset mode should succeed"
 enrolled && check 1 "an unset mode must not enroll"
 
-# Two enrollments that both exit 1, and the difference between them decides whether the
-# install did its job. The bridge not seeing the iPad means nothing was attempted; a
-# rejection means something was, and it failed.
+# An enrollment script that would fail loudly is never reached by any mode: no
+# install runs enrollment, whether the device is available or not.
 cat > "$work/tree/tools/enroll.sh" <<SH
 #!/bin/bash
 echo "Enrollment failed at trusted USB handshake (EOFError); no identity accepted or exported."
@@ -107,22 +106,8 @@ exit 1
 SH
 chmod +x "$work/tree/tools/enroll.sh"
 run_mode developer-service
-check $? "an iPad the pairing bridge cannot see must not be reported as a failed install"
-grep -q "enrollment not attempted" "$work/out.txt"
-check $? "and should say the enrollment was not attempted"
-grep -q "cannot prepare memory" "$work/out.txt" && check 1 "and must not call it a failure"
-
-cat > "$work/tree/tools/enroll.sh" <<SH
-#!/bin/bash
-echo "Enrollment rejected: the device answered and refused this identity."
-exit 1
-SH
-chmod +x "$work/tree/tools/enroll.sh"
-run_mode developer-service
-[ $? -ne 0 ]
-check $? "a refusal the device actually answered must fail the install"
-grep -q "enrollment failed" "$work/out.txt"
-check $? "and should say the enrollment failed"
+check $? "a failing enrollment script must not fail a developer-service install"
+enrolled && check 1 "and must not have run"
 
 # Anything else is a mistake worth stopping for.
 run_mode "local-signing-but-typo"
