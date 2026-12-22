@@ -288,7 +288,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // The section headings, by their box's identifier, so a language change can rewrite
     // them where they were made instead of rebuilding the page.
     NSMutableDictionary<NSString *, UILabel *> *_headings;
-    TKWoWSwitchRow *_staySignedInRow, *_gamepadRow, *_batterySaverModeRow;
+    TKWoWSwitchRow *_gamepadRow, *_batterySaverModeRow;
     UIButton *_interfaceSetupButton;
     // Set while the layout-import picker is up, so a document chosen there is read as a layout
     // backup and never mistaken for the UI restore's snapshot.
@@ -475,8 +475,6 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _backupButton=[self button:@"wow.performance.backup" action:@selector(backupUI)];
     _resetButton=[self button:@"wow.performance.reset" action:@selector(resetGraphics)];
     _restoreButton=[self button:@"wow.performance.restore" action:@selector(restoreUI)];
-    _staySignedInRow=[[TKWoWSwitchRow alloc] initWithTitle:@"" identifier:@"wow.staySignedIn"
-        target:self action:@selector(staySignedInChanged:)];
     _gamepadRow=[[TKWoWSwitchRow alloc] initWithTitle:@"" identifier:@"wow.performance.gamepad"
         target:self action:@selector(gamepadChanged:)];
     // Battery Saver is one switch and one page. The switch is the decision - off is full
@@ -508,7 +506,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // files, and keeping them apart is what makes either safe to press. Every word in them
     // comes from -localize, below, which is also what a language change runs.
     UIView *editionBox=[self sectionBoxWithIdentifier:@"wow.box.edition"
-        rows:@[_editionButton,_preferencesButton,_languageButton,_browserLoginButton,_staySignedInRow]];
+        rows:@[_editionButton,_preferencesButton,_languageButton,_browserLoginButton]];
     UIView *addonsBox=[self sectionBoxWithIdentifier:@"wow.box.addons"
         rows:@[_addonsButton,_addonsDirectoryButton,_addonsBackupButton,_addonsRestoreButton]];
     UIView *voiceBox=[self sectionBoxWithIdentifier:@"wow.box.voice"
@@ -980,7 +978,6 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _headings[@"wow.box.launcherManager"].text=WKLocalized(@"home.box.launcherManager").uppercaseString;
     [_gamepadRow applyTitle:WKLocalized(@"home.performance.gamepad")];
     [_batterySaverModeRow applyTitle:WKLocalized(@"home.performance.batterySaverMode")];
-    [_staySignedInRow applyTitle:WKLocalized(@"login.stay.turnOn")];
     _browserLoginButton.accessibilityLabel=WKLocalized(@"login.row");
     [_diagnosticsButton setTitle:WKLocalized(@"home.diagnostics") forState:UIControlStateNormal];
     _updatesLabel.text=WKLocalized(@"home.updates.note");
@@ -1199,8 +1196,6 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         WKLocalized(browserLoginState)) filled:NO];
     _browserLoginButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     _browserLoginButton.enabled=browserLoginAvailable;
-    _staySignedInRow.enabled=browserLoginOn && [self browserLoginAllowed];
-    _staySignedInRow.toggle.on=browserLoginOn && [TKBattleNetBrowser staySignedIn];
     self.navigationItem.rightBarButtonItem.enabled=!_updating && !_starting && !_running;
     _primaryButton.hidden=_starting || _running;
     _updatesLabel.hidden=_starting || _running;
@@ -1504,13 +1499,6 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         [self clearBrowserLoginDataWithMessage:YES];
     }]];
     [self presentSheet:sheet anchor:_browserLoginButton];
-}
-- (void)staySignedInChanged:(UISwitch *)sender {
-    // The switch reflects committed consent, including after Cancel.
-    BOOL wasOn=[TKBattleNetBrowser staySignedIn];
-    sender.on=wasOn;
-    if (![self browserLoginAllowed] || ![NSUserDefaults.standardUserDefaults boolForKey:@"WoWBrowserLogin"]) return;
-    if (wasOn) [self turnOffStaySignedIn]; else [self confirmStaySignedIn];
 }
 - (void)confirmStaySignedIn {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"login.stay.title")

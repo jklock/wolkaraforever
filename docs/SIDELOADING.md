@@ -3,8 +3,8 @@
 > Verified: 2026-11-21 · Source: `8375cbb`
 
 This page is for the unsigned `.ipa`: `wolkaraforever-unsigned.ipa`, the app a sideloading tool
-signs with your own Apple ID. It is a convenience published for an existing release, or a package
-you build yourself. Building the app from source and using the Developer service is the supported
+signs with your own Apple ID. You build it yourself from source: no release carries an `.ipa`.
+Building the app from source and using the Developer service is the supported
 route and is described in [Install WolkaraForever](INSTALLATION.md); this route is the one to take
 when you cannot or do not want to run Xcode.
 
@@ -27,15 +27,13 @@ another copy rather than replace it.
 
 ## Where a package comes from
 
-1. **A published release.** The maintainer can build and publish the package for an existing tag
-   with the manual **Experimental IPA** workflow. It is built exactly as a source build is, verified
-   before it is published, and named `wolkaraforever-unsigned.ipa`.
-2. **Yourself.** `wolkaraforever/tools/package_altstore_ipa.sh` builds the same package from your own
-   tree, verifies it, and writes `build/ipa/wolkaraforever-unsigned.ipa`.
-   [Build and run WolkaraForever](BUILDING.md) has the details and the check that proves a package
-   is what it claims.
+Releases carry source only — never a prebuilt `.ipa`. `wolkaraforever/tools/package_altstore_ipa.sh`
+builds the package from your own tree, verifies it, and writes
+`build/ipa/wolkaraforever-unsigned.ipa`.
+[Build and run WolkaraForever](BUILDING.md) has the details and the check that proves a package
+is what it claims.
 
-Before you install one you did not build, verify it:
+Before you install a package you did not build yourself, verify it:
 
 ```sh
 wolkaraforever/tools/verify_ipa.sh wolkaraforever-unsigned.ipa
@@ -50,9 +48,8 @@ The package is unsigned on purpose: your sideloading tool signs it with **your**
 what makes it runnable on your device. Every tool has its own screens; these are the steps they all
 share.
 
-1. Install a sideloading tool on the device. The release notes name **SideStore** and
-   **LiveContainer** and give a link line for each, for example
-   `sidestore://install?url=…/wolkaraforever-unsigned.ipa`; **AltStore** works the same way.
+1. Install a sideloading tool on the device. **SideStore**, **LiveContainer** and **AltStore** are
+   the tools the guide's examples use; sideload the `wolkaraforever-unsigned.ipa` you built.
 2. Install the package with that tool and let it sign the app with your Apple ID.
 3. Trust the developer certificate on the device if iPadOS asks: **Settings → General → VPN &
    Device Management**.

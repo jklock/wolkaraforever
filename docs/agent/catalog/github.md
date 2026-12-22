@@ -1,12 +1,11 @@
 # Github catalog
 
-> Verified: 2026-12-22 · Source: `58c7ada` · Proof: SHA-256 of each tracked file
+> Verified: 2026-12-22 · Source: `5c5d94a` · Proof: SHA-256 of each tracked file
 
 | Path | Folder | Type | Purpose | Contents/function | Dependencies | Human-doc impact | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| .github/CODEOWNERS | .github | repository file | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:ad30b4a9dddd9cbf3b2556cce39ca3a22f029ee10fe687e6889339cbb56f0be5`; `58c7ada`; 2026-12-22 |
-| .github/copilot-instructions.md | .github | documentation | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:8efa484c12c0a555e7228b360ae9cf2db0ff3e037e0148faeff95ecb24be7230`; `58c7ada`; 2026-12-22 |
-| .github/pull_request_template.md | .github | documentation | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:14dc9d712ed6d45ba781f43a42de587d3de470c94a29907f4adf59a85764d453`; `58c7ada`; 2026-12-22 |
-| .github/workflows/ci.yml | .github/workflows | configuration | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:de33ea7f6b52197ed70372bc9e13261a440dd30c606a6e1b8249442d16b888b4`; `58c7ada`; 2026-12-22 |
-| .github/workflows/release.yml | .github/workflows | configuration | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:0b2e0040e588ad6b060dbff5028fd0045dd209f7cd390b8636109664c74b99df`; `58c7ada`; 2026-12-22 |
-| .github/workflows/validate.yml | .github/workflows | configuration | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:2fa69c30680c3f6e91324e304bf79ba07aedae25859001c3707ce72fb107402b`; `58c7ada`; 2026-12-22 |
+| .github/CODEOWNERS | .github | repository file | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:ad30b4a9dddd9cbf3b2556cce39ca3a22f029ee10fe687e6889339cbb56f0be5`; `5c5d94a`; 2026-12-22 |
+| .github/copilot-instructions.md | .github | documentation | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:703224ed1b82a7486026c591133fffdf4c99df2f73962dab346b3ec27eec6901`; `5c5d94a`; 2026-12-22 |
+| .github/pull_request_template.md | .github | documentation | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:14dc9d712ed6d45ba781f43a42de587d3de470c94a29907f4adf59a85764d453`; `5c5d94a`; 2026-12-22 |
+| .github/workflows/ci.yml | .github/workflows | configuration | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:de33ea7f6b52197ed70372bc9e13261a440dd30c606a6e1b8249442d16b888b4`; `5c5d94a`; 2026-12-22 |
+| .github/workflows/validate.yml | .github/workflows | configuration | Repository automation or governance configuration | Controls review, ownership, or release workflow | GitHub and repository policy | None | `sha256:2fa69c30680c3f6e91324e304bf79ba07aedae25859001c3707ce72fb107402b`; `5c5d94a`; 2026-12-22 |

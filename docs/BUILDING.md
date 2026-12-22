@@ -222,11 +222,10 @@ sideloading tool — or a JIT enabler it installs — signs the app with your ow
 provides the memory that External JIT needs.
 
 `package_altstore_ipa.sh` refuses a dirty source tree and verifies the result before reporting
-success; its default output is `build/ipa/wolkaraforever-unsigned.ipa`. A maintainer can publish
-the same artifact for an existing tag with the manual **Experimental IPA** workflow, which builds
-and verifies it the same way; nothing is built or published on a tag push. Both wrappers resolve a
-relative output path from the repository root, so `build/ipa/wolkaraforever-unsigned.ipa` survives
-the next `prepare.sh` and is the name the release workflow uploads. `package_ipa.sh` on its own
+success; its default output is `build/ipa/wolkaraforever-unsigned.ipa`. The package is yours to
+build locally: a release carries source only and never an `.ipa`, and nothing is built or published
+for a tag. Both wrappers resolve a relative output path from the repository root, so
+`build/ipa/wolkaraforever-unsigned.ipa` survives the next `prepare.sh`. `package_ipa.sh` on its own
 keeps the engine packager's default name, `Tolkara-unsigned.ipa`, in the repository root.
 
 The app inside is `TolkaraDiagnostics.app` with External JIT preselected, and it appears on the

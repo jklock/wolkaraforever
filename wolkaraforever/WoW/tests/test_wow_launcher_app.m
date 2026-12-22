@@ -1869,14 +1869,8 @@ static void TestIPadM5RenderProfile(void) {
     sheet=[self openLoginSheet];
     UIAlertAction *stay=[self action:@"Stay signed in" in:sheet];
     assert(stay && ![self action:@"Stop staying signed in" in:sheet]);
-    [self.controller dismissViewControllerAnimated:NO completion:nil];
-    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
-    [self.controller render];
-    UISwitch *toggle=(UISwitch *)Find(self.controller.view, @"wow.staySignedIn.switch");
-    assert(toggle && toggle.enabled && !toggle.on);
-    toggle.on=YES;
-    [toggle sendActionsForControlEvents:UIControlEventValueChanged];
-    assert(!toggle.on);
+    assert(!Find(self.controller.view, @"wow.staySignedIn.switch"));
+    [self runAndDismiss:stay];
     UIAlertController *confirm=WaitForSheetTitled(self.controller, @"Stay signed in?", 20.0);
     assert(confirm && CancelActions(confirm)==1);
     assert([confirm.message containsString:@"Battle.net may ask you to sign in again"]);
@@ -1884,7 +1878,6 @@ static void TestIPadM5RenderProfile(void) {
     assert(![defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]);
     [self runAndDismiss:[self action:@"Stay signed in" in:confirm]];
     assert(PumpUntil(^{ return [defaults boolForKey:@"WoWBrowserLoginStaySignedIn"]; }, 20.0));
-    assert(toggle.on);
     // A session kept from an earlier sign-in, then Play, and the person cancels Face ID. The
     // simulator's own Face ID waits for a match nobody gives, so the answer is the fixture's.
     Method evaluate=class_getInstanceMethod(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:));
@@ -2308,7 +2301,7 @@ static void TestIPadM5RenderProfile(void) {
         // experimental browser-login setting belongs here because it is a Forever
         // launch choice, not a general launcher preference.
         @"wow.box.edition": @[@"wow.heading.edition", @"wow.edition", @"wow.preferences",
-                              @"wow.language", @"wow.browserLogin", @"wow.staySignedIn"],
+                              @"wow.language", @"wow.browserLogin"],
         // The Add-On Manager card. The recommendation row is not drawn here any more; the
         // page's own Browse tab reaches it. What is left is what a person uses day to day,
         // plus the two whole-folder rows.

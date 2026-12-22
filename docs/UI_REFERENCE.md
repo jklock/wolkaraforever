@@ -29,8 +29,8 @@ The following descriptions identify the state shown and the action that opens it
 | [Game language](screenshots/ui-game-language.jpg) | The game text and audio language choices opened from Download preferences. |
 | [App language](screenshots/ui-language.jpg) | The launcher language choices. Selecting a language redraws the app labels. |
 | [Login off](screenshots/ui-battle-login.jpg) | The experimental login sheet before opt-in, with its explanation and enable action. |
-| [Login enabled](screenshots/ui-login-enabled.jpg) | The home page with experimental login enabled and the Stay signed in switch available. |
-| [Login options](screenshots/ui-battle-login-enabled.jpg) | The enabled login sheet, with actions to disable the feature or clear sign-in data. |
+| [Login enabled](screenshots/ui-login-enabled.jpg) | The home page with experimental login enabled. Open its row to access Stay signed in. |
+| [Login options](screenshots/ui-battle-login-enabled.jpg) | The enabled login sheet, with actions to stay signed in, disable the feature, or clear sign-in data. |
 | [Device profile](screenshots/ui-device-profile.jpg) | The device-profile choices and automatic selection, used to determine available render scales. |
 | [Render profile](screenshots/ui-render-profile.jpg) | The available rendering quality choices. Select one to change the next launch's render scale. |
 | [Battery Saver](screenshots/ui-battery-saver.jpg) | Frame limit and AFK saver choices. Each group marks its current selection. |
@@ -93,7 +93,7 @@ button that starts, installs or repairs the game.
 | **Region / Locale: EU English** | The game's region and the language its text and audio are downloaded in. | Opens [Region and game language](#region-and-game-language). |
 | **App language: English** | The language of WolkaraForever's own labels. | Opens [App language](#app-language). It is a separate setting from the game's language. |
 | **Battle.net Login (Experimental): Off** | Whether a launch may open Battle.net's own sign-in page first, whether that sign-in is kept on this device, and whether one game password is kept on this device. | Tap to open the sheet: **Enable experimental login** (asks you to acknowledge the risk), **Disable experimental login**, **Stay signed in** / **Stop staying signed in** (only while experimental login is on; turning it on asks you to confirm), **Sign in with the saved password** (only while a password is saved), **Forget the saved password** and **Clear sign-in data**. |
-| **Stay signed in** | Keeps an isolated Battle.net browser session on this device. The switch is unavailable until experimental login is enabled. | Enable experimental login above it, then turn on the switch and confirm. Play requests Face ID or your passcode. Cancelling authentication leaves the game unstarted. An expired or unresponsive session opens the sign-in page. Turning it off clears the kept session. |
+| **Stay signed in** | Keeps an isolated Battle.net browser session on this device. The action appears in the Battle.net login sheet when experimental login is enabled. | Choose **Stay signed in** in the sheet and confirm. Play requests Face ID or your passcode. Cancelling authentication leaves the game unstarted. An expired or unresponsive session opens the sign-in page. Turning it off clears the kept session. |
 
 ### Add-On Manager card
 
