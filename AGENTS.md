@@ -161,6 +161,10 @@ Do not create a simulator. `wolkaraforever/tools/setup_simulators.sh --apply` cr
 those two simulators and never deletes one. Every suite resolves its device through
 `wolkaraforever/tools/simulators.sh`, which refuses anything off this list rather than
 substituting the nearest iPad or iPhone, so `SIMULATOR=` cannot widen the matrix either.
+For explicitly requested physical QA, follow the
+[physical iPad runbook](docs/agent/OPERATIONS.md#physical-ipad-qa) on the exact candidate
+checkout. Check that checkout's private configuration and run project preflight; an absent
+`local.env` in a disposable worktree does not establish that the host or device is unconfigured.
 When a result is reported, name which device ran; a fixture pass with no device name is
 a sentence nobody can check. A missing iPad run is not a failed run — say "simulators
 only" plainly, and never present a simulator result as a physical one. Adding a fourth
