@@ -106,6 +106,14 @@ gameplay benchmark. The fixture verifies QuartzCore still owns the drawable meth
 background and foreground transitions. The pacing limits remain 190 ms in the measured active and
 inactive windows, and 60 ms for the first foreground acquisition.
 
+Report signed-build and physical-device coverage separately from simulator results.
+`validate.sh` runs the signed build only with `DEVELOPMENT_TEAM` configured, and it installs
+and validates on the physical iPad only with `--device`. Those rows are expected to be
+`NOT RUN` in an unconfigured simulator-only run, not failures or proof of missing host
+signing. When physical QA is part of the assignment, follow the
+[physical iPad runbook](OPERATIONS.md#physical-ipad-qa) and record automated and manual
+device evidence separately.
+
 Reviewed UI baselines cover two surfaces, each on both matrix devices: the launcher's pages (`wolkaraforever/WoW/tests/ui-baselines/launcher/`, drawn by `test_wow_launcher_ui.sh`) and the on-screen controller (`wolkaraforever/Touch/tests/ui-baselines/gamepad/`, drawn by `test_touch_gamepad_ui.sh` after its lifecycle run: the controller at rest and its settings panel in iPadOS and iOS, and in iOS the floating sticks at rest and with the camera stick held; iOS on Duo and iPad touch draw the same pictures as iOS, so they are not captured). Both suites take `UI_BASELINE_MODE=check|record|off` (check by default) and compare with `compare_ui_baselines.swift`; `check_ui_policy.sh` runs both on both devices. Use `test_launcher_matrix.sh --check` for the launcher's images alone; it is the launcher half of what `check_ui_policy.sh` runs, with durable transcripts. `record_ui_baselines.sh` requires `UI_BASELINE_RECORD=I_HAVE_APPROVED_THE_UI_CHANGE`. Keep approved baselines and deterministic fixtures tracked; keep reports, captures, logs, and temporary support bundles ignored.
 
 `capture_ui_guide.sh` is the one launcher run that is not a gate: it draws the pages and sheets for
