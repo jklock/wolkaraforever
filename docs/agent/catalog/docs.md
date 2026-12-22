@@ -1,6 +1,6 @@
 # Docs catalog
 
-> Verified: 2026-12-20 · Source: `86d0400` · Proof: SHA-256 of each tracked file
+> Verified: 2026-12-21 · Source: `c178697` · Proof: SHA-256 of each tracked file
 
 | Path | Folder | Type | Purpose | Contents/function | Dependencies | Human-doc impact | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | docs/SENDING_LOGS.md | docs | documentation | Standalone human documentation or public asset | Explains a supported user task or illustrates it | User-guide links and screenshots | This document | `sha256:b301cca675da24faa9ab6ee8b12be4c510290afbfe96504bfd5f92d7227a0fde`; `86d0400`; 2026-12-20 |
 | docs/SIDELOADING.md | docs | documentation | Standalone human documentation or public asset | Explains a supported user task or illustrates it | User-guide links and screenshots | This document | `sha256:c0fd33243036b22d7c8b14e423392a075548ea43e8989fbd1ea68adfed798464`; `86d0400`; 2026-12-20 |
 | docs/UI_REFERENCE.md | docs | documentation | Standalone human documentation or public asset | Explains a supported user task or illustrates it | User-guide links and screenshots | This document | `sha256:f7dd0a591a8fcb30078551324e2614788a4313367f343efe1b7442692848061a`; `86d0400`; 2026-12-20 |
-| docs/USING_WOLKARAFOREVER.md | docs | documentation | Standalone human documentation or public asset | Explains a supported user task or illustrates it | User-guide links and screenshots | This document | `sha256:e5b4fcd4e34c20032342545602c03f07a840c38295d68268b81e1697940cd2e7`; `86d0400`; 2026-12-20 |
+| docs/USING_WOLKARAFOREVER.md | docs | documentation | Standalone human documentation or public asset | Explains a supported user task or illustrates it | User-guide links and screenshots | This document | `sha256:967c9aab00a99e341ec43ea6e6e71899e0b1448fe9f585fd74b452482f1dca90`; `c178697`; 2026-12-21 |
 | docs/agent/ADDON_MANAGER_ACTION_REGISTER.md | docs/agent | documentation | Repository-level file | Documentation supporting repository operation or policy | docs/agent | None | `sha256:d3aeff8ff3de1d90da4b6fe3c0aaa89c9b8d9c6285d16b2f973eab2730e8d78a`; `86d0400`; 2026-12-20 |
 | docs/agent/ARCHITECTURE.md | docs/agent | documentation | Repository-level file | Documentation supporting repository operation or policy | docs/agent | None | `sha256:d6b8c76830aa6b67a4c809f35c502c03dfd33cf86f29090a405b6a6954d9fcca`; `86d0400`; 2026-12-20 |
 | docs/agent/FILE_CATALOG.md | docs/agent | documentation | Repository-level file | Documentation supporting repository operation or policy | docs/agent | None | `sha256:d7a4feff3d9c6a113025c4ef2e702d003d6a1a3e56458a888eecdf93835bcb4e`; `86d0400`; 2026-12-20 |

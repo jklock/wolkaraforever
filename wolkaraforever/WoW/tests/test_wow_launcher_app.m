@@ -1249,6 +1249,14 @@ static void TestIPadM5RenderProfile(void) {
     [self performSelector:@selector(checkReady) withObject:nil afterDelay:0.3];
 }
 - (void)checkReady {
+    // A saved Simplified Chinese choice must survive a new launcher controller.
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    id previousLocale=[defaults objectForKey:@"WoWLocale"];
+    [defaults setObject:@"zhCN" forKey:@"WoWLocale"];
+    TKWoWViewController *restored=[[TKWoWViewController alloc] initWithLibrary:[self.controller valueForKey:@"library"]];
+    assert([[restored valueForKey:@"_locale"] isEqual:@"zhCN"]);
+    if (previousLocale) [defaults setObject:previousLocale forKey:@"WoWLocale"];
+    else [defaults removeObjectForKey:@"WoWLocale"];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--lifecycle-only"]) {
         assert([[self status] isEqual:@"Ready to play"]);
         [self startThenBackground];
