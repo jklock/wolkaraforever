@@ -3,17 +3,16 @@
 #
 # Run from inside the prepared tree (build/platform) with the mode as its argument.
 # Split out of install.sh so it can be tested without building anything: the test puts
-# a stub `enroll.sh` and a stub `xcrun` in front of it and asserts which of them the
-# mode actually reaches for.
+# a stub `enroll.sh` and a stub `xcrun` in front of it and asserts what the mode does.
 #
-# Why it is not one unconditional step any more: install.sh used to run the platform's
-# enroll.sh after every install. Enrolling is developer-service work - it pairs the
-# app with the developer service so that service can prepare memory - and it is wrong
-# for the other two modes. Local signing signs page containers with the user's own
-# identity and never touches the service; External JIT is prepared by a JIT enabler at
-# launch and the runtime refuses to enter the guest while anything is attached. Doing
-# it anyway is unrelated work against a service the mode does not use. The rule for each
-# mode is in docs/BUILDING.md.
+# Enrollment is never an install step. The developer-service enrollment is one-time
+# device state in the app's device-only Keychain: no install, script or agent creates,
+# replaces or forgets it, and there is no USB enrollment here. Developer service
+# therefore has nothing to run after an install. Local signing checks that the page
+# container for this build's executable is on the device; External JIT is prepared by
+# a JIT enabler at launch and the runtime refuses to enter the guest while anything is
+# attached; an unchosen mode does nothing. The rule for each mode is in
+# docs/BUILDING.md.
 #
 # usage: after_install.sh [developer-service|local-signing|external-jit|""]
 set -uo pipefail
@@ -51,31 +50,14 @@ device_has_container() {
 
 case "$mode" in
 developer-service)
-    step "after install: enroll the developer service (this mode's own step)"
-    # Idempotent: with a valid pin it verifies and refuses to replace it, which is a
-    # success, so the output decides rather than the exit code alone.
-    enroll_out=$(tools/enroll.sh 2>&1) && enroll_rc=0 || enroll_rc=$?
-    printf '%s\n' "$enroll_out"
-    if [ "${enroll_rc:-0}" -ne 0 ] &&
-       ! printf '%s' "$enroll_out" | grep -q "no existing trust pin was replaced"; then
-        # Two different things were being reported as one. "The pairing bridge cannot see
-        # this iPad" means the enrollment was never attempted - nothing was measured, and
-        # the app on the device keeps the enrollment it already had (the pin lives in the
-        # shared Keychain group, so a reinstall does not take it away). "The bridge
-        # answered and refused" is a real failure. Measured 2026-22-10: devicectl reaches
-        # the iPad over the network while usbmuxd lists no device at all (`idevice_id -l`
-        # empty), and the install was being called a failure for it.
-        if printf '%s' "$enroll_out" | grep -qE "Selected device unavailable|Enrollment channel closed|trusted USB handshake \(EOFError\)"; then
-            echo "   enrollment not attempted: the iPad is not visible to the pairing bridge." >&2
-            echo "   That bridge needs a USB link, or Wi-Fi sync enabled in Finder, which needs" >&2
-            echo "   USB once. The app is installed and keeps any enrollment it already has;" >&2
-            echo "   if this iPad has never been enrolled, connect it by USB and run tools/enroll.sh." >&2
-        else
-            echo "   enrollment failed (exit $enroll_rc): the app is installed, but the developer" >&2
-            echo "   service cannot prepare memory until this succeeds" >&2
-            exit 1
-        fi
-    fi
+    step "after install: nothing (this mode's own step)"
+    # The one-time enrollment lives in the app's device-only Keychain. It is not an
+    # install step: no install, script or agent creates, replaces or forgets it, and
+    # no USB enrollment runs here. Missing or unverifiable enrollment is the device's
+    # state and is reported, never repaired by this script.
+    echo "   Developer service is installed with the app; its one-time enrollment is stored"
+    echo "   on the iPad and is never created, replaced or forgotten by an install. This"
+    echo "   script does not run tools/enroll.sh."
     ;;
 
 local-signing)
@@ -111,9 +93,8 @@ external-jit)
 
 "")
     step "after install: nothing yet (no mode chosen)"
-    echo "   The app asks for its execution mode on first launch. Nothing is enrolled now,"
-    echo "   because enrolling is developer-service work and the choice has not been made."
-    echo "   Choose Developer service in the app, then run: tools/enroll.sh"
+    echo "   The app asks for its execution mode on first launch. Enrollment is one-time"
+    echo "   device state and is never created, replaced or forgotten by an install."
     ;;
 
 *)

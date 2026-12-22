@@ -43,6 +43,28 @@ written here instead of left to judgement. These are prohibitions, not preferenc
 - **Do not escalate after breaking something.** Damage done by a stray command is not a licence
   for a bigger command. Report the breakage and stop.
 
+## Never enroll, re-enroll or forget the developer service (standing rule, 2026-12-21)
+
+The one-time developer-service enrollment is device state in the app's device-only Keychain (with
+its marker and reference in the app's UserDefaults). It is not part of an install, and no agent
+creates, replaces, forgets or deletes it. These are prohibitions, not preferences.
+
+- **No USB enrollment.** Never run `tools/enroll.sh` (in `platform/` or the prepared tree) and
+  never launch the app with `--prepare-authorization-import`, `--import-authorization-enrollment`,
+  `--expected-device`, `--expected-enrollment-fingerprint` or
+  `--forget-authorization-enrollment`. `install.sh`, `after_install.sh` and no other project
+  script enrolls a device or removes an enrollment.
+- **Never edit or clear the stored enrollment.** Do not delete the Keychain record, the
+  `TKEnrolledDeviceIdentifier` marker or the enrollment reference.
+- **A pairing failure is reported, never "fixed" by re-enrolling.** Read
+  `Documents/local-game-setup.txt` and the app log, report the exact failure and stop.
+- **Leave the latest version installed.** The iPad runs the latest `origin/main` (`v1.0.26` or
+  newer) built by `wolkaraforever/tools/install.sh`; verify the installed launcher afterwards and
+  never leave a diagnostic, older, or forgotten-enrollment build installed.
+- **The gate enforces it.** `wolkaraforever/tools/check_layers.sh` fails if the layer or the app
+  gains any way to forget or clear the enrollment, and `tests/test_after_install.sh` proves no
+  execution mode runs `tools/enroll.sh`.
+
 ## Project Structure & Module Organization
 
 - `platform/runtime/`: Mach-O loading, guest memory, native execution (Developer service arena, Local signing page container `SignedImage`, or External JIT arena `DebuggerArena`), carried libraries (`GuestLink`), runtime stubs (`GuestStubs`), interpreter diagnostics.
