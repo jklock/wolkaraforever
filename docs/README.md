@@ -13,8 +13,8 @@ Use this guide to install WolkaraForever and manage a Forever installation.
    page and sheet.
 5. [Use WolkaraForever on iPhone](IPHONE.md) for phone-specific setup and limits.
 6. [Play by touch on iPad](IPAD_TOUCH.md) with TouchPlay.
-7. [Install the unsigned External JIT app](SIDELOADING.md) when you are sideloading
-   `wolkaraforever-unsigned.ipa` instead of building the app.
+7. [Install the unsigned External JIT app](SIDELOADING.md) when you are sideloading a
+   `wolkaraforever-unsigned.ipa` you built yourself instead of using the Developer service route.
 8. [Send us a log](SENDING_LOGS.md) when something goes wrong — a few taps on the iPad, and no
    computer needed.
 

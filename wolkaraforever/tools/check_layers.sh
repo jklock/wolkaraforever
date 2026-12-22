@@ -271,6 +271,18 @@ else
     printf '     %s\n' $forgetArgs $forgetCalls
 fi
 
+# 11. Releases are source tags and release notes only: no workflow may attach an IPA (or any
+#     other build artifact) to a release. Users who want the External JIT .ipa package their
+#     own from source. A manual "Experimental IPA" workflow that uploaded
+#     wolkaraforever-unsigned.ipa to a release existed until 2026-12-22 and was removed.
+releaseIpa=$(git grep -l -E 'gh release (create|upload|edit|upload-asset)|softprops/action-gh-release|upload-release-asset|releases/download' -- .github/workflows 2>/dev/null | head -5)
+if [ -z "$releaseIpa" ]; then
+    ok "no workflow attaches an IPA to a release"
+else
+    bad "releases are source only; no workflow may attach an IPA (or any other artifact) to a release:"
+    printf '     %s\n' $releaseIpa
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "check_layers: OK"
 else

@@ -21,6 +21,11 @@ iPad is always left running the latest `origin/main` build installed by `wolkara
 `check_layers.sh` fails if the layer or the app gains any way to forget or clear the enrollment, and
 `tests/test_after_install.sh` proves no execution mode runs `tools/enroll.sh`.
 
+Releases are source tags and release notes only. Never attach an `.ipa` (or any other build
+artifact) to a release and never run an IPA release workflow; users who want the unsigned
+External JIT package build their own from source with `package_altstore_ipa.sh`/`package_ipa.sh`.
+`check_layers.sh` fails if a workflow attaches an IPA to a release.
+
 | Task | Command |
 | --- | --- |
 | Prepare and validate assembly | `prepare.sh`, `apply.sh`, `overlay_map.sh`, `check_layers.sh`, `update_tolkara.sh --check`, `adopt.sh` |
