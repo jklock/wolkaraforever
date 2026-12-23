@@ -995,6 +995,16 @@ static void TestAddonHub(void) {
     paged.projectSlug = @"details-damage-meter";
     assert([paged.projectURL.absoluteString isEqual:
             @"https://www.curseforge.com/wow/addons/details-damage-meter"]);
+    // With no release named the browser lands on the project page. With one it lands on
+    // that file's own download URL - the page WebKit turns into the archive download - so
+    // an API-refused release does not need the player to find its Download control.
+    assert([paged.landingURL.absoluteString isEqual:paged.projectURL.absoluteString]);
+    paged.fileID = @10545556;
+    assert([paged.landingURL.absoluteString isEqual:
+            @"https://www.curseforge.com/wow/addons/details-damage-meter/download/10545556"]);
+    paged.fileID = @0;
+    assert([paged.landingURL.absoluteString isEqual:paged.projectURL.absoluteString]);
+    assert(bare.landingURL == nil);
     // The site's Download button changes its five-second handoff page into WKDownload. WebKit
     // reports that page replacement as -999; it must not paint the false offline error over the
     // page the player is watching.

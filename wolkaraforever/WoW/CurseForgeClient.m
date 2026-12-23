@@ -9,7 +9,20 @@
 #endif
 
 static NSString *const BaseURL=@"https://api.curseforge.com/v1";
+NSString *const TKCurseForgeHTTPStatusKey=@"TKCurseForgeHTTPStatus";
+NSString *const TKCurseForgeKeyRejectedKey=@"TKCurseForgeKeyRejected";
 static NSError *CFError(NSString *message) { return [NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:@{NSLocalizedDescriptionKey:message}]; }
+static NSError *CFHTTPErrorValue(NSString *message, NSInteger status, BOOL keyRejected) {
+    NSMutableDictionary *info=[@{ NSLocalizedDescriptionKey: message,
+        TKCurseForgeHTTPStatusKey: @(status) } mutableCopy];
+    if (keyRejected) info[TKCurseForgeKeyRejectedKey]=@YES;
+    return [NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:info];
+}
+BOOL TKCurseForgeDownloadRefused(NSError *error) {
+    if (![error isKindOfClass:NSError.class]) return NO;
+    if (![error.userInfo[TKCurseForgeHTTPStatusKey] isEqual:@403]) return NO;
+    return ![error.userInfo[TKCurseForgeKeyRejectedKey] boolValue];
+}
 
 // What CurseForge said, in CurseForge's words. Every 403 used to be reported as "this key
 // was rejected", which is true only for the API's own credential check: the edge answers
@@ -36,7 +49,7 @@ static NSError *CFHTTPError(NSInteger status, NSData *data) {
     NSString *said = CFSentText(data);
     BOOL namesTheKey = [said rangeOfString:@"api key" options:NSCaseInsensitiveSearch].location != NSNotFound;
     if (status == 403 && namesTheKey && ![said.lowercaseString containsString:@"download"]) {
-        return CFError(@"CurseForge rejected this Core API key. Create an approved Core API key in the developer console.");
+        return CFHTTPErrorValue(@"CurseForge rejected this Core API key. Create an approved Core API key in the developer console.", status, YES);
     }
     NSString *reason;
     switch (status) {
@@ -51,7 +64,7 @@ static NSError *CFHTTPError(NSInteger status, NSData *data) {
             break;
     }
     if (said.length && ![said.lowercaseString hasSuffix:@"forbidden"]) reason = [reason stringByAppendingFormat:@" (%@)", said];
-    return CFError(reason);
+    return CFHTTPErrorValue(reason, status, NO);
 }
 
 @interface TKCurseForgeSortField ()

@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **Add-ons whose author does not allow API downloads install and update again.** When CurseForge's
+  `download-url` refuses a file (HTTP 403), the Add-On Manager now opens that file in its in-app
+  browser, which downloads the archive from CurseForge's own page and installs it under the same
+  project identity. The row then reads **Needs browser confirmation · Open**, and **Update All**
+  counts the package instead of failing the run. Before this, **Install** and **Update** ended in
+  an error alert.
 - **Small game updates no longer rescan all 51 GB.** Verification records now bind cached
   segments to each file's content identity, so a metadata-only change no longer makes unchanged
   data look new. A successful foreground readiness check is reused for 30 seconds while the app

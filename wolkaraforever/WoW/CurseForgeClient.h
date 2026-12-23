@@ -4,6 +4,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^TKCurseForgeCompletion)(id _Nullable value, NSError *_Nullable error);
 
+// The HTTP status behind an error this client returns, in `userInfo`, and whether that
+// status was the API refusing the credential itself.
+FOUNDATION_EXPORT NSString *const TKCurseForgeHTTPStatusKey;
+FOUNDATION_EXPORT NSString *const TKCurseForgeKeyRejectedKey;
+
+// YES when CurseForge refused a file download because the project or file does not allow
+// downloads through the API (HTTP 403, not a refused credential). The project's own page
+// in the in-app browser is the supported route for that archive.
+FOUNDATION_EXPORT BOOL TKCurseForgeDownloadRefused(NSError *_Nullable error);
+
 // One of the sort fields CurseForge offers for a project list.
 //
 // The wire value is what `sortField=` carries and is never shown to a person. The

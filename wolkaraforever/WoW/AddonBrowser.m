@@ -21,6 +21,18 @@
     return [NSURL URLWithString:[NSString stringWithFormat:@"https://www.curseforge.com/wow/addons/%@", slug]];
 }
 
+- (NSURL *)landingURL {
+    NSURL *project = [self projectURL];
+    if (!project) return nil;
+    NSNumber *file = [self.fileID isKindOfClass:NSNumber.class] ? self.fileID : nil;
+    if (!file || file.longLongValue <= 0) return project;
+    // The site's own handoff page: after a few seconds it starts the archive download,
+    // which WebKit turns into a WKDownload under the handoff's identity.
+    return [NSURL URLWithString:[NSString stringWithFormat:
+        @"https://www.curseforge.com/wow/addons/%@/download/%lld", self.projectSlug, file.longLongValue]]
+        ?: project;
+}
+
 @end
 
 @interface TKWoWAddonBrowserViewController () <WKNavigationDelegate, WKDownloadDelegate>
@@ -201,7 +213,7 @@
         [_statusLabel.topAnchor constraintEqualToAnchor:_spinner.bottomAnchor constant:10],
     ]];
 
-    NSURL *page = [_handoff projectURL];
+    NSURL *page = [_handoff landingURL];
     if (!page) {
         // No page this app can honestly call *that* project's page. Say so instead of opening a
         // search that would let the player install something else under this identity.

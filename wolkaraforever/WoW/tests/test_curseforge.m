@@ -51,9 +51,16 @@ int main(void) {
         session.status=403; session.body=@"Forbidden: API Key missing or invalid";
         [client categoriesForGameID:1 completion:completion];
         CHECK([error.localizedDescription containsString:@"rejected this Core API key"], "a refused credential names the key");
+        CHECK(!TKCurseForgeDownloadRefused(error), "a refused credential is not a download refusal");
         session.status=403; session.body=@"{\"error\":\"This file is not available for third-party download\"}";
         [client downloadURLForModID:@1 fileID:@2 completion:completion];
         CHECK([error.localizedDescription containsString:@"does not allow downloads"], "a refused file does not blame the key");
+        CHECK(TKCurseForgeDownloadRefused(error), "a refused file download is a download refusal");
+        CHECK([error.userInfo[TKCurseForgeHTTPStatusKey] isEqual:@403], "a refusal keeps its HTTP status");
+        session.status=401; session.body=@"{}";
+        [client downloadURLForModID:@1 fileID:@2 completion:completion];
+        CHECK(!TKCurseForgeDownloadRefused(error), "an unauthenticated reply is not a download refusal");
+        CHECK(!TKCurseForgeDownloadRefused(nil), "no error is not a download refusal");
         session.status=429; session.body=@"";
         [client categoriesForGameID:1 completion:completion];
         CHECK([error.localizedDescription containsString:@"rate limiting"], "a rate limit says so");

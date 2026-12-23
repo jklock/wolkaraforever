@@ -1734,7 +1734,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
         // The archive transaction completes on the page's own queue, so the end of the action is
         // the end of the commit rather than the end of the download.
         [self installCandidate:candidate project:entry replacing:nil client:client name:name
-                    completion:^(BOOL ok, NSError *installError) {
+               allowBrowser:YES completion:^(BOOL ok, NSError *installError) {
             TKAddonHubActionFinish(action, ok?TKAddonHubOutcomeSucceeded:TKAddonHubOutcomeFailed,
                 ok?TKAddonHubFailureNone:TKAddonHubFailureClassForError(installError), nil);
         }];
@@ -1744,6 +1744,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
 // Download one file and either import it as a new package or replace an existing one.
 - (void)installCandidate:(TKCurseForgeFileCandidate *)candidate project:(NSDictionary *)project
                replacing:(TKAddonRecord *)record client:(TKCurseForgeClient *)client name:(NSString *)name
+               allowBrowser:(BOOL)allowBrowser
               completion:(void (^)(BOOL ok, NSError *error))completion {
     NSDictionary *file=candidate.file;
     NSNumber *modID=[project[@"id"] isKindOfClass:NSNumber.class]?project[@"id"]:nil;
@@ -1782,10 +1783,34 @@ static NSString *BrowseSortLabel(NSInteger field) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (modID) [self.installing removeObject:modID];
                 if (record) [self.downloadingPackages removeObject:record.uuid ?: record.identifier];
+                // A project or file whose author does not allow downloads through the API is
+                // not a failure: the same archive is on the project's own page, and the in-app
+                // browser downloads it through WebKit under the identity this action named.
+                // Record the answer so the row says "Needs browser confirmation · Open" from
+                // now on, and open that page here unless this run may not (Update All queues
+                // packages instead of interrupting itself with a page).
+                if (TKCurseForgeDownloadRefused(downloadError)) {
+                    NSString *key=record.uuid ?: record.identifier;
+                    if (key && record) {
+                        _updateAnswers[key]=@{ @"newer": @YES, @"api": @NO };
+                        _updateResults[key]=@([self updateResultForRecord:record]);
+                    }
+                    BOOL routed=allowBrowser &&
+                        [self openBrowserForDownloadRefusalInProject:project fileID:fileID
+                                                              name:name record:record];
+                    NSError *wait=nil;
+                    if (!routed) {
+                        wait=[NSError errorWithDomain:@"WolkaraForever.AddOns" code:2
+                            userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.update.needsBrowser")}];
+                        if (allowBrowser) [self providerFailed:downloadError];
+                    }
+                    finish(routed, wait);
+                    return;
+                }
                 [self.tableView reloadData];
                 [self updateToolbar];
+                [self providerFailed:downloadError];
             });
-            [self providerFailed:downloadError];
             return;
         }
         [self downloadArchiveAt:url forClient:client name:name provider:provider record:record compatibility:candidate.compatibility completion:finish];
@@ -2266,7 +2291,11 @@ static NSString *BrowseSortLabel(NSInteger field) {
     [self.tableView reloadData];
     [self updateToolbar];
     TKCurseForgeClient *client=[[TKCurseForgeClient alloc] initWithAPIKey:apiKey];
-    NSDictionary *project=@{ @"id": projectID, @"name": record.name ?: record.identifier };
+    // The update keeps the project's page alongside its identity: without the slug the record
+    // would lose the one thing a browser download needs when the API refuses this project.
+    NSMutableDictionary *project=[@{ @"id": projectID, @"name": record.name ?: record.identifier } mutableCopy];
+    NSString *projectSlug=record.provider[TKAddonProviderProjectSlug];
+    if ([projectSlug isKindOfClass:NSString.class] && projectSlug.length) project[@"slug"]=projectSlug;
     __weak TKWoWAddonManagerViewController *weakSelf=self;
     [client bestFileForModID:projectID gameVersion:TKForeverGameVersion completion:^(TKCurseForgeFileCandidate *candidate,NSError *error){
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -2302,7 +2331,8 @@ static NSString *BrowseSortLabel(NSInteger field) {
             // installCandidate: is the supported retrieval path; treating a missing field as a
             // browser-only package made the row appear to update and immediately return.
             [self installCandidate:candidate project:project replacing:record client:client
-                              name:record.name ?: record.identifier completion:completion];
+                              name:record.name ?: record.identifier allowBrowser:allowBrowser
+                              completion:completion];
         });
     }];
 }
@@ -2453,13 +2483,17 @@ static NSString *BrowseSortLabel(NSInteger field) {
     }
     __weak TKWoWAddonManagerViewController *weakSelf=self;
     [self updateRecord:record allowBrowser:NO completion:^(BOOL ok, NSError *error){
-        (void)error;
         TKWoWAddonManagerViewController *self=weakSelf;
         if (!self) return;
-        if (!ok) self->_bulkFailures+=1;
-        NSMutableDictionary *rowFields=[@{ TKAddonHubKeyOutcome: ok?@"updated":@"failed",
+        // A package whose API download was refused is queued for its project page rather than
+        // failed: the row now says "Needs browser confirmation · Open", and the run's summary
+        // counts it with the other browser-queued packages instead of inviting a retry.
+        BOOL queued=!ok && [self updateResultForRecord:record]==TKAddonUpdateResultNeedsBrowserConfirmation;
+        if (queued) self->_bulkNeedsBrowser+=1;
+        else if (!ok) self->_bulkFailures+=1;
+        NSMutableDictionary *rowFields=[@{ TKAddonHubKeyOutcome: ok?@"updated":(queued?@"queued":@"failed"),
             TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyAction: @"update-all" } mutableCopy];
-        if (!ok) rowFields[TKAddonHubKeyFailure]=TKAddonHubFailureName(TKAddonHubFailureClassForError(error));
+        if (!ok && !queued) rowFields[TKAddonHubKeyFailure]=TKAddonHubFailureName(TKAddonHubFailureClassForError(error));
         TKAddonHubLog(TKAddonHubEventRow, rowFields);
         [self runNextBulkUpdate];
     }];
@@ -3245,11 +3279,43 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
     }
     TKAddonBrowserHandoff *handoff=[TKAddonBrowserHandoff new];
     handoff.projectID=projectID;
-    handoff.fileID=[record.provider[TKAddonProviderFileID] isKindOfClass:NSNumber.class]?record.provider[TKAddonProviderFileID]:nil;
+    // Land on the release the last check named, not the installed one: the installed file's
+    // own download would hand back the version the record already holds.
+    NSDictionary *candidate=self.updateCandidates[record.uuid ?: record.identifier];
+    handoff.fileID=[candidate[@"id"] isKindOfClass:NSNumber.class]?candidate[@"id"]:nil;
     handoff.projectName=record.name;
     handoff.projectSlug=slug;
-    handoff.releaseName=record.provider[TKAddonProviderVersion];
+    handoff.releaseName=[candidate[@"displayName"] isKindOfClass:NSString.class]
+        ? candidate[@"displayName"] : record.provider[TKAddonProviderVersion];
     [self presentHandoff:handoff forRecord:record];
+}
+
+// A refusal from CurseForge's download endpoint (HTTP 403) is the author's choice not to hand
+// archives to third-party apps - the project's own page still serves the file. Opens the
+// in-app browser at that file's download URL so WebKit starts the download under the identity
+// the row named. Returns NO when there is no page this app can honestly call that project's
+// page, which leaves the caller to report the refusal.
+- (BOOL)openBrowserForDownloadRefusalInProject:(NSDictionary *)project
+                                        fileID:(NSNumber *)fileID name:(NSString *)name
+                                        record:(nullable TKAddonRecord *)record {
+    NSNumber *projectID=[project[@"id"] isKindOfClass:NSNumber.class]?project[@"id"]:nil;
+    if (!projectID && [record.provider[TKAddonProviderProjectID] isKindOfClass:NSNumber.class])
+        projectID=record.provider[TKAddonProviderProjectID];
+    if (![projectID isKindOfClass:NSNumber.class]) return NO;
+    NSString *slug=[self projectSlugForEntry:project];
+    if (!slug.length) {
+        NSString *stored=record.provider[TKAddonProviderProjectSlug];
+        if ([stored isKindOfClass:NSString.class]) slug=stored;
+    }
+    if (!slug.length) return NO;
+    TKAddonBrowserHandoff *handoff=[TKAddonBrowserHandoff new];
+    handoff.projectID=projectID;
+    handoff.fileID=[fileID isKindOfClass:NSNumber.class] && fileID.longLongValue > 0 ? fileID : nil;
+    handoff.projectName=name.length ? name : (record.name ?: @"");
+    handoff.projectSlug=slug;
+    if (![handoff landingURL]) return NO;
+    [self presentHandoff:handoff forRecord:record];
+    return YES;
 }
 
 // The browser is acquisition, so what it hands back is installed under the identity the action

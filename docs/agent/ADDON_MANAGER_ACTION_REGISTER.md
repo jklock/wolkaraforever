@@ -91,7 +91,7 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 | C07 | **Set up CurseForge access** / `wow.addons.setupAccess` | `didSelectRowAtIndexPath:` → `setupKey` | `_credentials` | Keychain | `addons` only | fixture (Discover empty state) | UI_REFERENCE; USING | — | PASS (identifier), GAP — hub contract |
 | C08 | Project row / `wow.addons.project.<id>` | `didSelectRowAtIndexPath:` → `presentProject:` | `_results[row]` | none | none | fixture 1118-1136 | UI_REFERENCE row state | `addon-hub-browse.png` | PASS |
 | C09 | Project **Install** / `wow.addons.project.<id>.install` | `installMod:` | `_installing`, `_results`, `_browseStatus` | API + CDN download, store import | `row` (installed/failed) | fixture 1152; live §7 | UI_REFERENCE | — | GAP — no start event, no failure class |
-| C10 | Project **Open** (no API distribution) | same button, `TKAddonInstallStateBrowser` | — | opens in-app browser | `handoff` | fixture state switch; live §7b | UI_REFERENCE "Row state" | — | GAP — contract |
+| C10 | Project **Open** (no API distribution, or the API's download endpoint refused the file) | same button, `TKAddonInstallStateBrowser`; `openBrowserForDownloadRefusalInProject:` | `_updateAnswers` (`api:NO`), handoff with the file's id | opens in-app browser at the file's download URL | `handoff`, `browser` | fixture state switch, §8 (`landingURL`); live §7b | UI_REFERENCE "Row state" | — | GAP — contract |
 | C11 | **Load more…** / **no identifier** | `didSelectRowAtIndexPath:` → `loadMore` | `_results`, `_totalCount`, `_loadingMore` | provider page request | none | none | UI_REFERENCE "Load more…" | — | FAIL — no identifier, no test |
 | C12 | Discover section row / project cell ids | `didSelectRowAtIndexPath:` → `presentProject:` | `_discoverSections` | none | none | live §7 | UI_REFERENCE | `addon-hub-discover.png` | GAP — fixture does not build Discover sections |
 
@@ -136,6 +136,7 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 | F08 | Relaunch restores row word | `restoreRecordedUpdateState:` | live §9 | PASS |
 | F09 | Empty list | `addons.count.none` | fixture | PASS |
 | F10 | Group with no members | `myAddOnSections` skips | fixture §6 (groups only) | GAP — no assertion |
+| F11 | Download refused by the project (HTTP 403) | `installCandidate:` → `openBrowserForDownloadRefusalInProject:`; answer recorded `api:NO`; Update All queues the row | `test_curseforge.m` (`TKCurseForgeDownloadRefused`); fixture §8 (`landingURL`) | PASS |
 
 ### Settings sheet (home gear) and diagnostics
 

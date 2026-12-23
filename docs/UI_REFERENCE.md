@@ -329,6 +329,9 @@ One page with four tabs, a search field and a toolbar that changes with the tab.
 
 A package with no recorded provider identity cannot be updated from the provider; **Link** tells the
 manager which project it is. **Remove from device** deletes that package's folder and nothing else.
+A project that refuses downloads through the CurseForge API is not an error: **Install** or
+**Update** opens that file's download page in the app's in-app browser, which fetches the archive
+and installs it.
 
 ## Key / Controller Button Configuration
 

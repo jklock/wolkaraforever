@@ -21,6 +21,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The page to open: the project's own file list, so the player chooses the release.
 - (nullable NSURL *)projectURL;
+// Where the browser should land. With a named release (`fileID`) this is that file's own
+// download URL, the page WebKit turns into the download, so an API-refused archive is
+// fetched without hunting for its Download control. Otherwise it is the project's page.
+- (nullable NSURL *)landingURL;
 @end
 
 // The in-app CurseForge page.
