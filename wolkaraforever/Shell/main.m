@@ -296,13 +296,10 @@ static NSString *TKModeUnavailableText(TKExecutionMode mode) {
     (void)scene;
     return UISceneWindowingControlStyle.minimalStyle;
 }
-// An enabler attaches only briefly: take its arena now.
-- (void)reserveExecutableMemory {
-    // External JIT only: any other debugger stops at the request.
-    if(self.executionMode!=TKExecutionModeExternalJIT || !TKExecutionModeAvailable(self.executionMode,NULL) ||
-       ng_arena_reserved() || !hd_debugger_attached() || !CanStartApps()) return;
-    // Keep the exchange with the enabler: the guest's log does not exist yet, so
-    // nothing else records what was asked for and what came back.
+// An enabler attaches only briefly. Reserve before UIKit creates the scene when
+// the launch mode is already known, and retry at scene connection if necessary.
+static void ReserveExternalJITArena(void) {
+    if (ng_arena_reserved() || !hd_debugger_attached() || !CanStartApps()) return;
     char *said=NULL; size_t length=0;
     FILE *exchange=open_memstream(&said,&length);
     bool reserved=ng_reserve_arena(exchange);
@@ -312,6 +309,10 @@ static NSString *TKModeUnavailableText(TKExecutionMode mode) {
         free(said);
     }
     WKLog("jit",@"an arena was %s at launch",reserved?"reserved":"not reserved");
+}
+- (void)reserveExecutableMemory {
+    if(self.executionMode==TKExecutionModeExternalJIT && TKExecutionModeAvailable(self.executionMode,NULL))
+        ReserveExternalJITArena();
 }
 // The touch adapter posts this when it has created the game's own text view. That view
 // is the only thing dictation will type into, so it is registered here - where both the
@@ -2020,6 +2021,18 @@ int main(int argc, char *argv[]) {
     // setting asks for a string.
     WKLocalizationSetLogger(WKLanguageLogSink);
     @autoreleasepool {
+        // UIKit and the launcher can map memory before scene connection. Ask
+        // while the process is still at main, using the same mode resolver as
+        // the scene. Save requests are handled by the normal scene path.
+        if (hd_debugger_attached()) {
+            NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
+            if (![arguments containsObject:TKExecutionModeSaveArgument]) {
+                TKExecutionMode mode=TKWolkaraForeverExecutionMode(arguments,NSUserDefaults.standardUserDefaults,
+                    [NSBundle.mainBundle objectForInfoDictionaryKey:TKExecutionModePreselectionKey],NULL);
+                if (mode==TKExecutionModeExternalJIT && TKExecutionModeAvailable(mode,NULL))
+                    ReserveExternalJITArena();
+            }
+        }
         [TKBattleNetSession beginProcess];
         // The saved game password, which belongs to the experimental Battle.net login: it answers
         // the keyboard's requests from here on and tells it whether the key may be offered.
