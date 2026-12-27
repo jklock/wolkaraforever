@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **External JIT requests its arena earlier.** When the launch mode is already
+  known, the launcher requests the enabler's region before UIKit creates the
+  scene. This may leave more low-address space available on devices whose
+  enabler cannot prepare high addresses. Startup still refuses an unusable arena.
+
 - **Small game updates no longer rescan all 51 GB.** Verification records now bind cached
   segments to each file's content identity, so a metadata-only change no longer makes unchanged
   data look new. A successful foreground readiness check is reused for 30 seconds while the app
