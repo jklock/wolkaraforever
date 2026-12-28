@@ -1,3 +1,6 @@
+@_silgen_name("TestRealReleaseImport")
+func testRealReleaseImport(_ assets: UnsafePointer<CChar>, _ expected: UnsafePointer<CChar>, _ temporary: UnsafePointer<CChar>) -> Int32
+
 import Foundation
 
 @_silgen_name("TestRealAddonImport")
@@ -33,6 +36,22 @@ struct ArchiveTests {
         func check(_ value: Bool, _ message: String) {
             checks += 1
             if !value { fputs("FAIL: \(message)\n", stderr); exit(1) }
+        }
+        if CommandLine.arguments.count > 3 {
+            let assets = CommandLine.arguments[3]
+            var error: NSError?
+            let expected = work.appendingPathComponent("real-reference")
+            guard TKAddonArchive.extract(archiveURL: URL(fileURLWithPath: assets).appendingPathComponent("AdiBags-v1.10.29.zip"), to: expected, error: &error) else {
+                fatalError("Reference extraction failed: \(String(describing: error))")
+            }
+            let result = assets.withCString { input in
+                expected.path.withCString { reference in
+                    work.appendingPathComponent("real-install").path.withCString { temporary in
+                        testRealReleaseImport(input, reference, temporary)
+                    }
+                }
+            }
+            check(result == 0, "real release import lifecycle")
         }
         let extracted = ["valid", "nested", "special-file"]
         let tocPath = ["valid": "Fixture/Fixture.toc", "nested": "Wrapper/Fixture/Fixture.toc", "special-file": "Fixture/Fixture.toc"]

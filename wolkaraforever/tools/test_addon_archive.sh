@@ -47,4 +47,8 @@ xcrun swiftc -warnings-as-errors -I "$build" -L "$build" -lZIPFoundation \
     tests/test_addon_archive.swift "$build/AddonStore.o" "$build/AddonHubLog.o" \
     "$build/AddonUpdateResolver.o" "$build/UpdateLock.o" "$build/import.o" \
     "$build/WKLocalization.o" "$build/WolkaraForeverLog.o" -o "$build/test_addon_archive"
-"$build/test_addon_archive" "$build/fixtures" "$build/package-fixtures"
+if [ -n "${WOLKARA_REAL_ADDON_QA:-}" ]; then
+    "$build/test_addon_archive" "$build/fixtures" "$build/package-fixtures" "$WOLKARA_REAL_ADDON_QA"
+else
+    "$build/test_addon_archive" "$build/fixtures" "$build/package-fixtures"
+fi

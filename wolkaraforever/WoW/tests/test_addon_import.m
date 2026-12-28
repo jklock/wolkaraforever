@@ -398,3 +398,56 @@ int TestLargeTOCImport(const char *fixtures, const char *temporary) {
     }
     return 0;
 }
+
+// Compare the installed tree to a separately extracted official release.
+static BOOL SameReleaseTree(NSString *source, NSString *destination) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSUInteger files=0;
+    for (NSString *relative in [fm enumeratorAtPath:source]) {
+        NSString *a=[source stringByAppendingPathComponent:relative];
+        NSString *b=[destination stringByAppendingPathComponent:relative];
+        BOOL directory=NO, other=NO;
+        if (![fm fileExistsAtPath:a isDirectory:&directory] ||
+            ![fm fileExistsAtPath:b isDirectory:&other] || directory!=other) return NO;
+        if (!directory) {
+            NSData *bytes=[NSData dataWithContentsOfFile:a options:NSDataReadingMappedIfSafe error:NULL];
+            if (!bytes || ![bytes isEqual:[NSData dataWithContentsOfFile:b options:NSDataReadingMappedIfSafe error:NULL]]) return NO;
+            files++;
+        }
+    }
+    return files>0 && [[fm subpathsAtPath:source] count]==[[fm subpathsAtPath:destination] count];
+}
+int TestRealReleaseImport(const char *assets, const char *expected, const char *temporary) {
+    @autoreleasepool {
+        NSString *input=@(assets), *reference=@(expected);
+        NSString *directory=[@(temporary) stringByAppendingPathComponent:@"Game/Interface/AddOns"];
+        NSFileManager *fm=NSFileManager.defaultManager;
+        NSError *error=nil;
+        CHECK([fm createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error],"create real release sandbox");
+        TKAddonStore *store=[[TKAddonStore alloc] initWithAddOnsDirectory:directory product:@"wowf" gameVersion:@"1.60.1"];
+        NSURL *old=[NSURL fileURLWithPath:[input stringByAppendingPathComponent:@"AdiBags-v1.10.28.zip"]];
+        NSURL *next=[NSURL fileURLWithPath:[input stringByAppendingPathComponent:@"AdiBags-v1.10.29.zip"]];
+        CHECK([store importZIPAtURL:old error:&error],"install official AdiBags 1.10.28");
+        CHECK(store.records.count==1 && store.records.firstObject.folders.count==2,"track both actual folders as one package");
+        NSData *before=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"AdiBags/AdiBags.toc"]];
+        NSArray *conflicts=[store replacementFoldersForZIPAtURL:next error:&error];
+        CHECK(conflicts.count==2,"detect both existing folders");
+        CHECK(![store importZIPAtURL:next replacingFolders:@[] error:&error],"refuse unconfirmed overwrite");
+        CHECK(before && [before isEqual:[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"AdiBags/AdiBags.toc"]]],"refusal preserves original bytes");
+        CHECK([store importZIPAtURL:next replacingFolders:conflicts error:&error],"replace with official AdiBags 1.10.29");
+        for (NSString *folder in @[@"AdiBags",@"AdiBags_Config"])
+            CHECK(SameReleaseTree([reference stringByAppendingPathComponent:folder],[directory stringByAppendingPathComponent:folder]),"installed files match release byte for byte");
+        CHECK(store.records.count==1 && store.records.firstObject.managed,"replacement remains managed");
+        CHECK([store setDisabled:YES record:store.records.firstObject error:&error],"disable actual package");
+        CHECK(![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"AdiBags"]] &&
+              ![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"AdiBags_Config"]],"both folders disabled");
+        CHECK([store setDisabled:NO record:store.records.firstObject error:&error],"restore actual package");
+        for (NSString *folder in @[@"AdiBags",@"AdiBags_Config"])
+            CHECK(SameReleaseTree([reference stringByAppendingPathComponent:folder],[directory stringByAppendingPathComponent:folder]),"restored files match release");
+        CHECK([store removeRecord:store.records.firstObject error:&error],"remove actual package");
+        CHECK(![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"AdiBags"]] &&
+              ![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"AdiBags_Config"]],"both folders removed");
+        puts("REAL RELEASE IMPORT PASS: AdiBags 1.10.28 -> 1.10.29, file contents, disable, restore, remove");
+        return 0;
+    }
+}
