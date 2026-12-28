@@ -2,6 +2,39 @@
 
 > Verified: 2026-11-21 · Source: `8375cbb` · Proof: project-owned tool scripts
 
+## CI and release preparation
+
+Complete product QA locally before pushing. Run the relevant focused checks and both
+`simulator-full` lanes for a product candidate. Record the exact PR head SHA,
+devices and modes, commands and results, and remaining risks in the PR's Verification
+section. Update it after changes to the head. Keep generated reports and captures local.
+Documentation-only changes can state why device QA does not apply.
+
+Automatic repository checks run on `xcode-27` for PRs and pushes to `main`.
+They check documentation, localization, layer and upstream integrity, tracked-file
+policy and PR summary completeness. They do not execute product tests or verify the
+truth of a QA summary. Reviewers verify the evidence. The separate
+`Validate (manual)` workflow and the opt-in native job remain available only on an
+explicit request to run them. The native job retains its existing check name for the
+main ruleset and is skipped during automatic checks.
+
+Before publishing a source release, fetch `origin/main` and tags, check out the clean
+merged candidate, and confirm its tree matches the locally tested PR tree. Prepare
+release notes in ignored `build/`, then run
+
+```sh
+python3 wolkaraforever/tools/check_ci_metadata.py release \
+  --version v1.3.3 --previous v1.3.2 \
+  --title 'v1.3.3 - Descriptive title' --notes build/release-notes.md
+```
+
+The preflight checks tag uniqueness locally and on `origin`, the changelog change,
+descriptive title, release sections, contributor credit and links for PRs in commit
+subjects. Review the notes for accuracy and any changes without PR numbers. Publish
+only the source tag and notes after CI passes.
+The published-release workflow checks the tag, source-only assets and notes again.
+Its result arrives after publication, so run the preflight before creating the tag.
+
 Run project-owned device and game operations only through `wolkaraforever/tools/`.
 
 That sentence is a prohibition, not a summary. No `xcrun simctl`, `simctl`, `xctrace`,
