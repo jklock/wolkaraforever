@@ -3569,6 +3569,8 @@ static NSTimeInterval gSelfTestStarted;
     [host layoutIfNeeded];
     [fixture.text setString:@""];
     NSLog(@"TOUCH_UI_SELF_TEST_PASS: the Composer card sends once, cancels without text, reports a refused open and keeps a backgrounded draft");
+    puts("TOUCH_UI_SELF_TEST_PASS: the Composer card sends once, cancels without text, reports a refused open and keeps a backgrounded draft");
+    fflush(stdout);
     exit(EXIT_SUCCESS);
 }
 #pragma mark - Live QA: the three states, held for a screenshot
@@ -4390,6 +4392,10 @@ static NSTimeInterval gSelfTestStarted;
                     NSLog(@"TOUCH_UI_SELF_TEST_TIME: %.1f s of %d s since the watchdog started", NSProcessInfo.processInfo.systemUptime - gSelfTestStarted, AKSelfTestWatchdogSeconds);
                     NSLog(@"TOUCH_UI_SELF_TEST_PASS: whole-field replacement, empty clearing, duplicate suppression, draft editing, dictation, cancellation and fixed toolbar%@",
                           touchPlayInterface ? @"; TouchPlay buttons: glow, chord keys on lift, Jump held, button plus world at once, no pinch on a button, a world gesture ends past a held button, reload and resize let go of Jump; the world: second tap right clicks, hold sends the world key, turn drags, drag off a spell aims and clicks or stops, an aim ends a look drag first, the edge posts nothing, no contract is 1.0.8; the walk stick: over the game below the toolbar, W through the host's key path and held through a spell's chord, no chord on a walk key, never in a pinch, none without a contract; leaving the app (resign active or background) with Jump held, the stick auto-running, a hold ring half full and a world right-drag lets go of every one (the host's mouse button too) and a waiting tap or hold never fires, a filling hold sends no hold key, an aimed spell is stopped with Interact's key, the other modes are unchanged; the toolbar handle, folded and open and for either hand, covers no button, takes its taps above the walk stick, folds after 6 s there, stays in the top-centre band folded and open in the world, with a window open, out of it, after a reload and with the keyboard up, and lets taps beside its buttons through; the in-world gate: a game start and a password box are plain 1.0.10 touches, one pulse enters the world, two leave it, three are a window open (plain touches: a drag is down at its start, moves, up at the lift, a hold right clicks; the chat strip opens no keyboard) that keeps an auto-run running through it and after it, four are two, a pulse never opens the password keyboard or touches the chat; the keyboard: the chat strip and the toolbar open the chat, the walk stops first, the password box brings a Passwords field whose text goes to the game and is gone; chips make slash lines, a gold Send, a world tap closes the chat, the keyboard passes without dropping, the game slides up for the password, the chat strip opens the password field while the box has focus" : mobileInterface ? @"; direct touch: hold right clicks, taps left click, drag looks" : @"; iPadOS direct touch: taps left click, drags left-drag, long holds do not right click, and two fingers are ignored");
+                    // The simulator's system log can arrive after the process exits.
+                    // The runner also reads stdout directly from the launched fixture.
+                    puts("TOUCH_UI_SELF_TEST_PASS: all keyboard and touch assertions completed");
+                    fflush(stdout);
                     exit(EXIT_SUCCESS);
                 }];
             }];
