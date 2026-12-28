@@ -13,10 +13,13 @@ case ${1:-} in
             echo 'Add-on Hub live provider requires WK_LIVE_API_KEY and no other arguments' >&2; exit 2;
         }
         mode=live ;;
+    --real-import)
+        [ $# = 1 ] || exit 2
+        mode=real-import ;;
     --probe-transport)
         [ $# = 1 ] || { echo 'Use --probe-transport alone' >&2; exit 2; }
         mode=transport ;;
-    *) echo "usage: $0 [--live-provider|--probe-transport]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--live-provider|--probe-transport|--real-import]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 . wolkaraforever/tools/env.sh
@@ -92,7 +95,7 @@ INCLUDES="-Ilauncher/App -Ilauncher/Voice -Ilauncher/Input -Ilauncher/Controller
 sources=(launcher/WoW/*.m launcher/App/LaunchProgressView.m launcher/App/WolkaraForeverTheme.m
          launcher/App/WolkaraForeverLog.m launcher/App/WKLocalization.m launcher/App/WolkaraForeverConfig.m
          launcher/Voice/*.m launcher/Input/*.m launcher/Controller/ControllerInspector.m
-         tests/addon_hub_live.m tests/addon_hub_live_main.m)
+         tests/addon_hub_live.m tests/addon_hub_live_main.m tests/test_real_addon_import.m)
 objects=()
 for source in "${sources[@]}"; do
     object="$OBJ/$(basename "${source%.*}").o"
@@ -161,6 +164,14 @@ for addon in APIInstalled HandMade BrowserInstalled CancelQueued; do
     printf '%s\n' '-- fixture archive' > "$OUT/staging/$addon/Core.lua"
     ( cd "$OUT/staging" && zip -qr "$OUT/$addon.zip" "$addon" )
 done
+if [ "$mode" = real-import ]; then
+    assets="$root/build/addon-real-qa"
+    mkdir -p "$assets"
+    for version in v1.10.28 v1.10.29; do
+        gh release download "$version" --repo AdiAddons/AdiBags --pattern "AdiBags-$version.zip" --dir "$assets" --clobber
+        cp "$assets/AdiBags-$version.zip" "$APP/"
+    done
+fi
 codesign --force --sign - "$APP" > /dev/null
 if [ "${ADDON_HUB_BUILD_ONLY:-0}" = 1 ]; then
     echo "Add-on Hub fixture build: PASS (no simulator touched)"
@@ -171,6 +182,14 @@ fixture_refuse_if_running "$bundle" || exit 1
 simctl uninstall "$SIM_ID" "$bundle" > /dev/null 2>&1 || true
 simctl install "$SIM_ID" "$APP"
 echo "add-on hub $mode: $(simulator_name "$SIM_ID")"
+
+if [ "$mode" = real-import ]; then
+    console="$OUT/real-import.log"
+    FIXTURE_STEP_LIMIT=180 fixture_launch "$console" "$bundle" --real-import
+    grep -E '^REAL IMPORT ' "$console" || true
+    grep -qx 'REAL IMPORT PASS' "$console"
+    exit
+fi
 
 if [ "$mode" = transport ]; then
     console="$OUT/console.log"

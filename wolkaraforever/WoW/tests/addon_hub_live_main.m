@@ -5,6 +5,8 @@
 #import "addon_hub_live.h"
 #import "../launcher/App/WolkaraForeverLog.h"
 
+BOOL TKRunRealAddonImportQA(UIWindow *window);
+
 // A web view draws in another process, so `drawViewHierarchyInRect` renders the ink behind it and
 // not the page. A capture of the browser is therefore the web view's own snapshot; everything else
 // is the window as drawn.
@@ -57,6 +59,10 @@ static UIImage *RenderWindow(UIWindow *window) {
     (void)session; (void)options;
     WKLogStart();
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    // The scene must have a visible window before UIKit delivers activation.
+    // The run replaces this placeholder with its own content.
+    self.window.rootViewController=[UIViewController new];
+    [self.window makeKeyAndVisible];
 }
 
 // The run starts once the scene is in front, not while it is still connecting: iOS brings a scene
@@ -68,6 +74,12 @@ static UIImage *RenderWindow(UIWindow *window) {
     static BOOL started = NO;
     if (started) return;
     started = YES;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--real-import"]) {
+        BOOL ok=TKRunRealAddonImportQA(self.window);
+        puts(ok ? "REAL IMPORT PASS" : "REAL IMPORT FAIL");
+        fflush(stdout);
+        _Exit(ok ? 0 : 1);
+    }
     if (!TKAddonHubLiveRequested()) {
         fputs("ADDON HUB FAIL: missing explicit fixture or live launch mode\n", stderr);
         _Exit(2);

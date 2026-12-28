@@ -845,8 +845,8 @@
 
 /* ---- L’import depuis Fichiers, expliqué avant l’ouverture du sélecteur ---- */
 "addons.import.explain.title" = "Importer un add-on depuis Fichiers";
-"addons.import.explain.message" = "Choisissez un fichier ZIP contenant un dossier d’add-on avec son fichier .toc. L’archive est vérifiée avant toute écriture — ses chemins, sa taille et chaque fichier — et une archive qui échoue est refusée sans toucher au jeu. Un add-on importé ainsi est enregistré : il peut être mis à jour, désactivé ou supprimé depuis cette page.";
-"addons.import.explain.choose" = "Choisir un ZIP…";
+"addons.import.explain.message" = "Choisissez un ou plusieurs fichiers ZIP contenant des dossiers d’addons avec leurs fichiers .toc. Chaque ZIP est installé comme un paquet géré. Le remplacement des dossiers existants demande confirmation.";
+"addons.import.explain.choose" = "Choisir des ZIP…";
 
 /* ---- Diagnostics : un interrupteur par aide au développement, avec ce qui est enregistré ---- */
 "addons.diagnostics.title" = "Diagnostics du gestionnaire d’add-ons";
@@ -948,3 +948,6 @@
 "home.launcher.interfaceMode.ipadtouch" = "iPad tactile";
 "touch.fallback.title" = "iPad tactile désactivé";
 "touch.fallback.message" = "Le jeu s’est fermé de façon inattendue deux fois de suite en mode iPad tactile, WolkaraForever est donc revenu à iPadOS. Vous pouvez de nouveau choisir iPad tactile sous Mode d’interface.";
+
+"addons.import.replace.title" = "Remplacer les dossiers existants ?";
+"addons.import.replace.action" = "Remplacer";

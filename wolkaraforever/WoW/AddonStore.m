@@ -488,11 +488,21 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
     _manifestFormat = current ? ManifestFormat : format;
     _manifestRevision = current ? [manifest[@"revision"] integerValue] : 0;
     NSMutableDictionary *owned=[NSMutableDictionary new];
-    for(id item in manifest[@"packages"])if([item isKindOfClass:NSDictionary.class]&&[item[@"identifier"] isKindOfClass:NSString.class])owned[item[@"identifier"]]=item;
+    for(id item in manifest[@"packages"]) if(Managed(item) && ![item[@"disabled"] boolValue])
+        for(NSString *folder in item[@"folders"]) if(SafeFolderName(folder)) owned[folder]=item;
+    NSMutableSet *shown=[NSMutableSet new];
     NSMutableArray *found=[NSMutableArray new];
     NSArray *names=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:_directory error:NULL] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
     for(NSString *folder in names) { if([folder hasPrefix:@"."])continue;NSString *path=[_directory stringByAppendingPathComponent:folder];BOOL isDirectory=NO;if(![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory]||!isDirectory)continue;NSString *toc=TOC(path);if(!toc)continue;
-        NSDictionary *item=owned[folder];TKAddonRecord *record=[TKAddonRecord new];record.identifier=folder;record.name=Value(toc,@"Title:")?:folder;record.version=Value(toc,@"Version:")?:WKLocalized(@"addons.version.unknown");record.author=Value(toc,@"Author:");record.source=item?@"WolkaraForever import":@"Existing";record.folders=item[@"folders"]?:@[folder];record.managed=item!=nil;record.disabled=NO;record.pinned=[item[@"pinned"] boolValue];
+        NSDictionary *item=owned[folder];
+        if(item && [shown containsObject:item[@"identifier"]]) continue;
+        NSString *identifier=item ? item[@"identifier"] : folder;
+        if(item) {
+            [shown addObject:identifier];
+            NSString *primary=TOC([_directory stringByAppendingPathComponent:identifier]);
+            if(primary) toc=primary;
+        }
+        TKAddonRecord *record=[TKAddonRecord new];record.identifier=identifier;record.name=Value(toc,@"Title:")?:folder;record.version=Value(toc,@"Version:")?:WKLocalized(@"addons.version.unknown");record.author=Value(toc,@"Author:");record.source=item?@"WolkaraForever import":@"Existing";record.folders=item[@"folders"]?:@[folder];record.managed=item!=nil;record.disabled=NO;record.pinned=[item[@"pinned"] boolValue];
         record.uuid=[item[@"uuid"] isKindOfClass:NSString.class]?item[@"uuid"]:folder;
         record.provider=CleanProvider(item[@"provider"]);
         // A package this store never imported has no acquisition route to claim: it was found.
@@ -625,52 +635,149 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
 - (BOOL)importZIPAtURL:(NSURL *)url provider:(NSDictionary *)provider error:(NSError **)error {
     return [self importZIPAtURL:url provider:provider provenance:TKAddonProvenanceFiles error:error];
 }
+// Reject spelling variants of an installed name. The device filesystem may treat
+// them as the same path while the manifest uses case-sensitive names.
+- (BOOL)checkFolderSpelling:(NSArray<NSString *> *)folders error:(NSError **)error {
+    NSArray *installed=[NSFileManager.defaultManager contentsOfDirectoryAtPath:_directory error:error];
+    if (!installed) return NO;
+    for (NSString *folder in folders) for (NSString *name in installed) {
+        NSString *a=[folder precomposedStringWithCanonicalMapping].lowercaseString;
+        NSString *b=[name precomposedStringWithCanonicalMapping].lowercaseString;
+        if ([a isEqual:b] && ![folder isEqual:name])
+            return Fail(error,[NSString stringWithFormat:@"The folder %@ conflicts with %@. Match the installed folder's spelling first.",folder,name]);
+    }
+    return YES;
+}
+
+// Inspect only the validated archive. Installation repeats this check under the lock.
+- (NSArray<NSString *> *)replacementFoldersForZIPAtURL:(NSURL *)url error:(NSError **)error {
+    NSString *job=[_support stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSString *extract=[job stringByAppendingPathComponent:@"extract"];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    if (![fm createDirectoryAtPath:job withIntermediateDirectories:YES attributes:nil error:error]) return nil;
+    @try {
+        if (![self extractArchiveAtURL:url into:extract error:error]) return nil;
+        NSString *root=extract;
+        NSArray *folders=[self foldersIn:extract root:&root error:error];
+        if (![self validatePackageFolders:folders from:root interfaces:NULL compatibility:NULL error:error]) return nil;
+        if (![self checkFolderSpelling:folders error:error]) return nil;
+        NSMutableArray *existing=[NSMutableArray new];
+        for (NSString *folder in folders) {
+            if ([fm fileExistsAtPath:[_directory stringByAppendingPathComponent:folder]]) [existing addObject:folder];
+        }
+        return existing;
+    } @finally { [fm removeItemAtPath:job error:NULL]; }
+}
+
+- (BOOL)importZIPAtURL:(NSURL *)url replacingFolders:(NSArray<NSString *> *)confirmed error:(NSError **)error {
+    return [self importZIPAtURL:url provider:nil provenance:TKAddonProvenanceFiles
+              replacingFolders:confirmed error:error];
+}
+
 - (BOOL)importZIPAtURL:(NSURL *)url provider:(NSDictionary *)provider
             provenance:(NSString *)provenance error:(NSError **)error {
-    // An unknown route is refused rather than stored: provenance is what the audit reads back,
-    // and a value this build cannot name is a value it must not claim on the record's behalf.
-    NSString *route = TKAddonProvenanceIsValid(provenance) ? provenance : nil;
-    if (!route) return Fail(error, @"That add-on's acquisition route is not one this app records.");
-    NSData *archive=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];if(!archive||archive.length>128*1024*1024)return Fail(error,@"The selected ZIP is missing or exceeds the 128 MiB limit.");
-    NSString *job=[_support stringByAppendingPathComponent:NSUUID.UUID.UUIDString],*extract=[job stringByAppendingPathComponent:@"extract"];
-    if(![NSFileManager.defaultManager createDirectoryAtPath:job withIntermediateDirectories:YES attributes:nil error:error])return NO;
+    return [self importZIPAtURL:url provider:provider provenance:provenance replacingFolders:@[] error:error];
+}
+
+- (BOOL)importZIPAtURL:(NSURL *)url provider:(NSDictionary *)provider provenance:(NSString *)provenance
+      replacingFolders:(NSArray<NSString *> *)confirmed error:(NSError **)error {
+    if (!TKAddonProvenanceIsValid(provenance)) return Fail(error, @"That add-on's acquisition route is not one this app records.");
+    NSData *archive=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
+    if (!archive || archive.length>128*1024*1024) return Fail(error, @"The selected ZIP is missing or exceeds the 128 MiB limit.");
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *job=[_support stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSString *extract=[job stringByAppendingPathComponent:@"extract"];
+    if (![fm createDirectoryAtPath:job withIntermediateDirectories:YES attributes:nil error:error]) return NO;
     @try {
-    if (![self extractArchiveAtURL:url into:extract error:error]) return NO;
-    NSString *root = extract;
-    NSMutableArray *folders=[[self foldersIn:extract root:&root error:error] mutableCopy];
-    if(!folders.count)return Fail(error,@"The ZIP contains no add-on folder with a .toc manifest.");
-    NSArray<NSString *> *interfaces = nil; NSString *compatibility = nil;
-    if(![self validatePackageFolders:folders from:root interfaces:&interfaces compatibility:&compatibility error:error])return NO;
-    int lock=[self lock:error];if(lock<0)return NO;BOOL success=NO;
-    // The folders this call actually created, so a failure cleans up after itself and
-    // nothing else. The cleanup used to remove every folder in the import on any failure,
-    // and the duplicate check returns through that path - so trying to install an add-on
-    // that was already there deleted the one that was already there. Found by the fixture
-    // in wolkaraforever/WoW/tests/test_wow_launcher_app.m, which is the coverage the audit asked
-    // for; the manifest kept saying the package was owned while its folder was gone.
-    NSMutableArray<NSString *> *created=[NSMutableArray new];
-    @try { for(NSString *name in folders)if([NSFileManager.defaultManager fileExistsAtPath:[_directory stringByAppendingPathComponent:name]])return Fail(error,[NSString stringWithFormat:@"%@ already exists; remove or disable the managed package first.",name]);
-        NSMutableArray *packages=[self mutablePackages];NSString *identifier=folders.firstObject;NSString *toc=TOC([root stringByAppendingPathComponent:identifier]);
-        NSString *uuid=NSUUID.UUID.UUIDString, *name=Value(toc,@"Title:")?:identifier;
-        NSMutableDictionary *item = [@{ @"identifier":identifier,@"uuid":uuid,@"name":name,@"version":Value(toc,@"Version:")?:@"Unknown version",@"source":@"zip",@"digest":Digest(archive),@"folders":folders,@"pinned":@NO,@"disabled":@NO,@"tocInterface":interfaces?:@[],@"compatibility":compatibility?:TKAddonCompatibilityUnverified,@"provenance":route,@"installedAt":CleanInstant([self now]),@"iconCacheKey":IconKey(uuid,name) } mutableCopy];
-        NSString *author=Value(toc,@"Author:"); if (author.length) item[@"author"]=author;
-        NSDictionary *clean = CleanProvider(provider);
-        if (clean) item[@"provider"] = clean;
-        [packages addObject:item];
-        // The destination is recorded *before* the copy, not after. `copyItemAtPath:` can
-        // fail with a half-written folder already in place, and the cleanup below only
-        // knows the names in this list - so recording it afterwards left a stray folder
-        // that the next reload would show as an add-on the user never installed. Nothing
-        // but the cleanup reads this list: the manifest carries `folders`, so a failed
-        // import still never claims a folder it did not install.
-        for(NSString *name in folders) { [created addObject:name]; if(![NSFileManager.defaultManager copyItemAtPath:[root stringByAppendingPathComponent:name] toPath:[_directory stringByAppendingPathComponent:name] error:error])return NO; }
-        if(![self writePackages:packages error:error])return NO;success=YES;[self reload];
-        TKAddonHubLog(TKAddonHubEventArchive, @{ TKAddonHubKeyOutcome: @"imported",
-            TKAddonHubKeyProvider: route, TKAddonHubKeyIdentifier: identifier,
-            TKAddonHubKeyDigest: Digest(archive) });
-        return YES;
-    } @finally {TKWoWReleaseUpdateLock(lock);if(!success)for(NSString *name in created)[NSFileManager.defaultManager removeItemAtPath:[_directory stringByAppendingPathComponent:name] error:NULL];}
-    } @finally { [NSFileManager.defaultManager removeItemAtPath:job error:NULL]; }
+        if (![self extractArchiveAtURL:url into:extract error:error]) return NO;
+        NSString *root=extract;
+        NSArray *folders=[self foldersIn:extract root:&root error:error];
+        NSArray *interfaces=nil; NSString *compatibility=nil;
+        if (![self validatePackageFolders:folders from:root interfaces:&interfaces compatibility:&compatibility error:error]) return NO;
+        int lock=[self lock:error]; if (lock<0) return NO;
+        BOOL committed=NO, journalWritten=NO;
+        NSString *journalPath=[_support stringByAppendingPathComponent:UpdateJournalName];
+        NSString *backupPath=[_support stringByAppendingPathComponent:UpdateBackupName];
+        @try {
+            if (![self checkFolderSpelling:folders error:error]) return NO;
+            NSMutableArray *existing=[NSMutableArray new];
+            for (NSString *folder in folders) {
+                NSString *path=[_directory stringByAppendingPathComponent:folder];
+                if ([fm fileExistsAtPath:path]) {
+                    NSDictionary *attributes=[fm attributesOfItemAtPath:path error:error];
+                    if (![attributes[NSFileType] isEqual:NSFileTypeDirectory])
+                        return Fail(error, [NSString stringWithFormat:@"%@ is not a replaceable directory.",folder]);
+                    [existing addObject:folder];
+                }
+            }
+            if (![[NSSet setWithArray:existing] isEqual:[NSSet setWithArray:confirmed]]) {
+                NSString *name=existing.firstObject ?: @"The installed folders";
+                return Fail(error,[NSString stringWithFormat:@"%@ already exists or changed; confirm replacement again.",name]);
+            }
+            NSMutableArray *packages=[self mutablePackages];
+            // A disabled package owns a separate copy. Require it to be restored or removed
+            // before replacing its folders, so two records cannot claim the same folder.
+            for (NSDictionary *item in packages) {
+                if (![item[@"disabled"] boolValue]) continue;
+                for (NSString *folder in item[@"folders"]) if ([folders containsObject:folder])
+                    return Fail(error,[NSString stringWithFormat:@"%@ belongs to a disabled package. Enable or remove that package first.",folder]);
+            }
+            // Preserve other folders in a partly replaced package. Its provider identity no
+            // longer describes the remaining files, so clear the update metadata.
+            for (NSInteger i=(NSInteger)packages.count-1;i>=0;i--) {
+                NSDictionary *original=packages[(NSUInteger)i];
+                if (![original isKindOfClass:NSDictionary.class]) continue;
+                NSArray *old=original[@"folders"];
+                if (![old isKindOfClass:NSArray.class]) continue;
+                NSMutableArray *remaining=[old mutableCopy];
+                [remaining removeObjectsInArray:folders];
+                if (remaining.count==old.count) continue;
+                if (!remaining.count) { [packages removeObjectAtIndex:(NSUInteger)i]; continue; }
+                NSMutableDictionary *item=[original mutableCopy];
+                item[@"folders"]=remaining;
+                if (![remaining containsObject:item[@"identifier"]]) item[@"identifier"]=remaining.firstObject;
+                for (NSString *key in @[@"provider",@"digest",@"archiveSHA256",@"lastUpdateState",@"lastCheckedAt",@"sourceURL"])
+                    [item removeObjectForKey:key];
+                packages[(NSUInteger)i]=item;
+            }
+            NSString *identifier=folders.firstObject, *toc=TOC([root stringByAppendingPathComponent:identifier]);
+            NSString *uuid=NSUUID.UUID.UUIDString, *name=Value(toc,@"Title:")?:identifier;
+            NSMutableDictionary *item=[@{@"identifier":identifier,@"uuid":uuid,@"name":name,
+                @"version":Value(toc,@"Version:")?:@"Unknown version",@"source":@"zip",
+                @"digest":Digest(archive),@"folders":folders,@"pinned":@NO,@"disabled":@NO,
+                @"tocInterface":interfaces?:@[],@"compatibility":compatibility?:TKAddonCompatibilityUnverified,
+                @"provenance":provenance,@"installedAt":CleanInstant([self now]),@"iconCacheKey":IconKey(uuid,name)} mutableCopy];
+            NSString *author=Value(toc,@"Author:"); if (author.length) item[@"author"]=author;
+            NSDictionary *clean=CleanProvider(provider); if (clean) item[@"provider"]=clean;
+            [packages addObject:item];
+            NSString *previous=[job stringByAppendingPathComponent:@"previous"];
+            if (![fm createDirectoryAtPath:previous withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+            NSData *backup=[self manifestData];
+            if (backup.length && ![backup writeToFile:backupPath options:NSDataWritingAtomic error:error]) return NO;
+            NSDictionary *journal=@{@"identifier":identifier,@"base":_directory,@"previous":previous,
+                @"newFolders":folders,@"oldFolders":existing,@"manifestAbsent":@(!backup.length)};
+            NSData *data=[NSJSONSerialization dataWithJSONObject:journal options:0 error:error];
+            if (!data || ![data writeToFile:journalPath options:NSDataWritingAtomic error:error]) return NO;
+            journalWritten=YES;
+            for (NSString *folder in existing)
+                if (![fm moveItemAtPath:[_directory stringByAppendingPathComponent:folder]
+                                 toPath:[previous stringByAppendingPathComponent:folder] error:error]) return NO;
+            for (NSString *folder in folders)
+                if (![fm copyItemAtPath:[root stringByAppendingPathComponent:folder]
+                                 toPath:[_directory stringByAppendingPathComponent:folder] error:error]) return NO;
+            if (![self writePackages:packages error:error]) return NO;
+            committed=YES;
+            [fm removeItemAtPath:journalPath error:NULL];
+            [fm removeItemAtPath:backupPath error:NULL];
+            [self reload];
+            TKAddonHubLog(TKAddonHubEventArchive, @{TKAddonHubKeyOutcome:@"imported",
+                TKAddonHubKeyProvider:provenance,TKAddonHubKeyIdentifier:identifier,TKAddonHubKeyDigest:Digest(archive)});
+            return YES;
+        } @finally {
+            if (!committed && journalWritten) { [self rollbackUpdateJournal:journalPath error:NULL]; [self reload]; }
+            TKWoWReleaseUpdateLock(lock);
+        }
+    } @finally { [fm removeItemAtPath:job error:NULL]; }
 }
 
 #pragma mark - Transactional package update
@@ -703,6 +810,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
         }
         NSData *manifestBytes = [NSData dataWithContentsOfFile:[_support stringByAppendingPathComponent:UpdateBackupName]];
         if (manifestBytes.length) [manifestBytes writeToFile:[self manifestPath] options:NSDataWritingAtomic error:NULL];
+        else if ([record[@"manifestAbsent"] boolValue]) [fm removeItemAtPath:[self manifestPath] error:NULL];
     }
     [fm removeItemAtPath:[_support stringByAppendingPathComponent:UpdateBackupName] error:NULL];
     [fm removeItemAtPath:journalPath error:NULL];

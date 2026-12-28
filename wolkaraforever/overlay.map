@@ -117,6 +117,7 @@ wolkaraforever/WoW/tests/test_curseforge.m tests/test_curseforge.m add
 wolkaraforever/WoW/tests/test_device_profile.m tests/test_device_profile.m add
 wolkaraforever/WoW/tests/test_forever_config.m tests/test_forever_config.m add
 wolkaraforever/WoW/tests/test_forever_ui_archive.swift tests/test_forever_ui_archive.swift add
+wolkaraforever/WoW/tests/test_real_addon_import.m tests/test_real_addon_import.m add
 wolkaraforever/WoW/tests/test_wow_client.m tests/test_wow_client.m add
 wolkaraforever/WoW/tests/test_wow_download_status.m tests/test_wow_download_status.m add
 wolkaraforever/WoW/tests/test_wow_installation.m tests/test_wow_installation.m add

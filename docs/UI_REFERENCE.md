@@ -316,7 +316,7 @@ One page with four tabs, a search field and a toolbar that changes with the tab.
 | **Discover** | Three provider lists — **Featured**, **Latest**, **Popular**. |
 | **Browse** | Provider search, with **Sort**, **Filters**, **Columns** and paging. |
 | Search field | Filters **My Add-ons**, or is the query on **Browse**. |
-| **+** (top right) | Imports a ZIP add-on from the Files picker. Before the picker opens, a sentence says what it accepts (one add-on folder with its `.toc`), that the archive is checked before anything is written, and that the import is recorded so the page can update, disable or remove it. |
+| **+** (top right) | Imports one or more ZIPs from the Files picker. Each ZIP can contain several add-on folders with `.toc` files and is recorded as one package. Existing folders require confirmation before replacement. The page can update, disable or remove each managed package. |
 | ⟳ (top right) | Re-reads the installed add-ons and asks the provider about every linked package. |
 | ⚙️ (top right) | **Change CurseForge key…** and **Remove key**. Removal asks first and deletes the key from this device's Keychain only. |
 | **Update All** | Asks the provider about every eligible package and updates the ones with a newer file. It finishes when each archive has been written, so the rows settle together. |

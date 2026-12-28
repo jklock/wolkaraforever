@@ -46,8 +46,14 @@ final class TKAddonArchive: NSObject {
             // the tree.
             guard entry.type == .file || entry.type == .directory else { return failure("The ZIP archive contains an unsafe entry.", output) }
             guard safePath(entry.path), entry.uncompressedSize <= fileLimit else { return failure("The ZIP archive contains an unsafe entry.", output) }
+            // Header sizes are untrusted, including ZIP64 values. Check before adding
+            // so a malformed size cannot overflow and terminate the importer.
+            guard entry.compressedSize <= compressedLimit - compressed,
+                  entry.uncompressedSize <= expandedLimit - expanded else {
+                return failure("The ZIP archive exceeds limits or contains colliding paths.", output)
+            }
             compressed += entry.compressedSize; expanded += entry.uncompressedSize
-            guard compressed <= compressedLimit, expanded <= expandedLimit, paths.insert(entry.path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { return failure("The ZIP archive exceeds limits or contains colliding paths.", output) }
+            guard paths.insert(entry.path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { return failure("The ZIP archive exceeds limits or contains colliding paths.", output) }
             entries.append(entry)
         }
         var expandedForReal: UInt64 = 0

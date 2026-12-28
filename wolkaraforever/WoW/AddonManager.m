@@ -2497,34 +2497,72 @@ static NSString *BrowseSortLabel(NSInteger field) {
 - (void)presentImportPicker {
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeZIP] asCopy:YES];
-    picker.allowsMultipleSelection=NO; picker.delegate=self;
+    picker.allowsMultipleSelection=YES; picker.delegate=self;
     [self presentViewController:picker animated:YES completion:nil];
 }
 - (void)importAddon {
     [self presentAlert:[self importExplanationSheet]];
 }
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    (void)controller;
-    TKAddonHubActionToken *action=TKAddonHubActionBegin(TKAddonHubActionImport,
-        @{ TKAddonHubKeyProvider: TKAddonProvenanceFiles });
-    NSError *failure=nil; NSURL *url=urls.firstObject; BOOL accessed=[url startAccessingSecurityScopedResource];
-    if (!url || ![_store importZIPAtURL:url provider:nil provenance:TKAddonProvenanceFiles error:&failure]) { }
-    if (accessed) [url stopAccessingSecurityScopedResource];
-    TKAddonHubLog(TKAddonHubEventArchive, @{ TKAddonHubKeyOutcome: failure?@"failed":@"imported",
-        TKAddonHubKeyProvider: TKAddonProvenanceFiles, TKAddonHubKeyAction: @"files" });
-    TKAddonHubActionFinish(action, failure?TKAddonHubOutcomeFailed:TKAddonHubOutcomeSucceeded,
-        failure?TKAddonHubFailureClassForError(failure):TKAddonHubFailureNone, nil);
-    [self reloadAddons];
-    [self checkForUpdates];
-    if (failure) {
-        // The document picker is still dismissing on this callback. Queue the
-        // alert so an import failure is never hidden behind that transition.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"addons.error.importTitle") message:failure.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+// Process one ZIP at a time so each replacement has its own confirmation.
+- (void)importFiles:(NSArray<NSURL *> *)urls index:(NSUInteger)index failures:(NSMutableArray<NSString *> *)failures {
+    if (index >= urls.count) {
+        self.view.userInteractionEnabled=YES;
+        [self reloadAddons]; [self checkForUpdates];
+        if (failures.count) {
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"addons.error.importTitle")
+                message:[failures componentsJoinedByString:@"\n"] preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.ok") style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:alert animated:YES completion:nil];
-        });
+        }
+        return;
     }
+    NSURL *url=urls[index];
+    BOOL accessed=[url startAccessingSecurityScopedResource];
+    self.view.userInteractionEnabled=NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSError *error=nil;
+        NSArray<NSString *> *conflicts=[self.store replacementFoldersForZIPAtURL:url error:&error];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.view.userInteractionEnabled=YES;
+            if (!conflicts) {
+                [failures addObject:[NSString stringWithFormat:@"%@: %@",url.lastPathComponent,error.localizedDescription ?: @"Invalid ZIP"]];
+                if (accessed) [url stopAccessingSecurityScopedResource];
+                [self importFiles:urls index:index+1 failures:failures];
+                return;
+            }
+            void (^install)(void)=^{
+                self.view.userInteractionEnabled=NO;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                    NSError *problem=nil;
+                    BOOL ok=[self.store importZIPAtURL:url replacingFolders:conflicts error:&problem];
+                    if (accessed) [url stopAccessingSecurityScopedResource];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!ok) [failures addObject:[NSString stringWithFormat:@"%@: %@",url.lastPathComponent,problem.localizedDescription ?: @"Import failed"]];
+                        [self importFiles:urls index:index+1 failures:failures];
+                    });
+                });
+            };
+            if (!conflicts.count) { install(); return; }
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"addons.import.replace.title")
+                message:[NSString stringWithFormat:@"%@\n%@",url.lastPathComponent,[conflicts componentsJoinedByString:@"\n"]]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+                (void)action;
+                if (accessed) [url stopAccessingSecurityScopedResource];
+                [self importFiles:urls index:index+1 failures:failures];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"addons.import.replace.action") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                (void)action; install();
+            }]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self importFiles:urls index:0 failures:[NSMutableArray new]];
+    });
 }
 // MARK: - My Add-ons: what the list draws
 
