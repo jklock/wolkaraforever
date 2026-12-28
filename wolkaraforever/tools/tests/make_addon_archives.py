@@ -75,3 +75,8 @@ pad = (256 * 1024 - 1 - len(utf8_head)) % 2
 utf8_toc = utf8_head + b'x' * pad + '\u00e9'.encode() * 200_000 + b'\n'
 assert utf8_toc[256 * 1024 - 1] == 0xC3, 'the head must end on the first byte of a two-byte character'
 archive('big-toc-utf8', [('Utf8Data/Utf8Data.toc', utf8_toc)])
+
+archive('multi', [('Guide/Guide.toc', toc), ('Guide/old.lua', b'old'),
+                  ('GuideData/GuideData.toc', toc), ('GuideData/data.lua', b'data')])
+archive('multi-next', [('Guide/Guide.toc', toc), ('Guide/new.lua', b'new'),
+                       ('GuideExtra/GuideExtra.toc', toc)])

@@ -142,6 +142,12 @@ FOUNDATION_EXPORT BOOL TKAddonProviderIsCurseForge(NSDictionary *_Nullable provi
 - (BOOL)importZIPAtURL:(NSURL *)url provider:(nullable NSDictionary *)provider
             provenance:(NSString *)provenance error:(NSError **)error;
 
+// Inspect a ZIP without changing installed files. The returned names are the existing
+// folders that would be replaced. An error returns nil.
+- (nullable NSArray<NSString *> *)replacementFoldersForZIPAtURL:(NSURL *)url error:(NSError **)error;
+// Only the exact set of folders the user confirmed may be replaced.
+- (BOOL)importZIPAtURL:(NSURL *)url replacingFolders:(NSArray<NSString *> *)confirmed error:(NSError **)error;
+
 // Replace one managed package's contents from an archive, transactionally.
 //
 // Download and extraction happen before anything is mutated. Under the shared update lock the

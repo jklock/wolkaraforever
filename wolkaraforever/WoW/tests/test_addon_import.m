@@ -373,6 +373,25 @@ int TestLargeTOCImport(const char *fixtures, const char *temporary) {
         CHECK([pack.compatibility isEqual:@"verified"], "the head's interface line is read");
         CHECK([store removeRecord:pack error:&error], "remove it");
         CHECK(![fm fileExistsAtPath:dbTOC], "and removal takes the big-TOC folder too");
+        NSURL *multi = [NSURL fileURLWithPath:[fixtureRoot stringByAppendingPathComponent:@"multi.zip"]];
+        NSURL *next = [NSURL fileURLWithPath:[fixtureRoot stringByAppendingPathComponent:@"multi-next.zip"]];
+        CHECK([store importZIPAtURL:multi error:&error], "import a multi-folder ZIP");
+        CHECK(store.records.count == 1 && store.records.firstObject.folders.count == 2 &&
+              store.records.firstObject.managed, "both folders belong to one managed record");
+        CHECK([store setDisabled:YES record:store.records.firstObject error:&error], "disable both folders");
+        CHECK(![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"GuideData"]], "both folders are disabled");
+        CHECK([store setDisabled:NO record:store.records.firstObject error:&error], "restore both folders");
+        NSArray *conflicts = [store replacementFoldersForZIPAtURL:next error:&error];
+        CHECK([conflicts isEqual:@[@"Guide"]], "preview identifies the exact replacement");
+        CHECK(![store importZIPAtURL:next replacingFolders:@[] error:&error], "unconfirmed replacement refused");
+        CHECK([fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"Guide/old.lua"]], "refusal preserves old files");
+        CHECK([store importZIPAtURL:next replacingFolders:conflicts error:&error], "confirmed replacement succeeds");
+        CHECK([fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"Guide/new.lua"]] &&
+              ![fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"Guide/old.lua"]], "replacement replaces the folder");
+        CHECK([fm fileExistsAtPath:[directory stringByAppendingPathComponent:@"GuideData/data.lua"]], "unrelated folder survives");
+        CHECK(store.records.count == 2, "remaining and new packages are independently managed");
+        for (TKAddonRecord *record in store.records) CHECK(record.managed, "no orphaned unmanaged folder");
+        while (store.records.count) CHECK([store removeRecord:store.records.firstObject error:&error], "remove each package");
         NSURL *utf8 = [NSURL fileURLWithPath:[fixtureRoot stringByAppendingPathComponent:@"big-toc-utf8.zip"]];
         CHECK([store importZIPAtURL:utf8 error:&error], "a big TOC whose head ends inside a UTF-8 character imports");
         CHECK([ManagedRecord(store).name isEqual:@"Caf\u00e9 Data"], "its title is read as UTF-8, not Latin-1");

@@ -844,8 +844,8 @@
 
 /* ---- The Files import, explained before the picker opens ---- */
 "addons.import.explain.title" = "Import an add-on from Files";
-"addons.import.explain.message" = "Choose a ZIP that contains one add-on folder with its .toc file. The archive is checked before anything is written - its paths, its size and each file - and an archive that fails is refused without touching the game. An add-on imported this way is recorded, so it can be updated, disabled or removed from this page.";
-"addons.import.explain.choose" = "Choose a ZIP…";
+"addons.import.explain.message" = "Choose one or more ZIPs containing add-on folders with .toc files. Each ZIP is installed as one managed package. Existing folders require confirmation before replacement.";
+"addons.import.explain.choose" = "Choose ZIPs…";
 
 /* ---- Diagnostics: one switch per development aid, each with what it records ---- */
 "addons.diagnostics.title" = "Add-On Manager diagnostics";
@@ -947,3 +947,6 @@
 "home.launcher.interfaceMode.ipadtouch" = "iPad touch";
 "touch.fallback.title" = "iPad touch turned off";
 "touch.fallback.message" = "The game closed unexpectedly twice in a row in iPad touch mode, so WolkaraForever went back to iPadOS. You can choose iPad touch again under Interface Mode.";
+
+"addons.import.replace.title" = "Replace existing add-on folders?";
+"addons.import.replace.action" = "Replace";

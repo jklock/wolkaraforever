@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **Import multiple add-on folders and ZIPs.** Files import records each ZIP as one package, asks before replacing existing folders, and preserves unrelated folders.
+
 - **External JIT requests its arena earlier.** When the launch mode is already
   known, the launcher requests the enabler's region before UIKit creates the
   scene. This may leave more low-address space available on devices whose

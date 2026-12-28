@@ -841,8 +841,8 @@
 
 /* ---- Der Import aus „Dateien“, erklärt bevor die Auswahl öffnet ---- */
 "addons.import.explain.title" = "Ein Add-on aus „Dateien“ importieren";
-"addons.import.explain.message" = "Wählen Sie eine ZIP-Datei, die einen Add-on-Ordner mit seiner .toc-Datei enthält. Das Archiv wird geprüft, bevor etwas geschrieben wird – seine Pfade, seine Größe und jede Datei – und ein Archiv, das die Prüfung nicht besteht, wird abgelehnt, ohne das Spiel zu berühren. Ein so importiertes Add-on wird erfasst und kann auf dieser Seite aktualisiert, deaktiviert oder entfernt werden.";
-"addons.import.explain.choose" = "ZIP-Datei wählen…";
+"addons.import.explain.message" = "Wählen Sie eine oder mehrere ZIP-Dateien mit Add-on-Ordnern und .toc-Dateien. Jede ZIP-Datei wird als ein verwaltetes Paket installiert. Vor dem Ersetzen vorhandener Ordner wird eine Bestätigung verlangt.";
+"addons.import.explain.choose" = "ZIP-Dateien wählen…";
 
 /* ---- Diagnose: ein Schalter pro Entwicklungshilfe, jeweils mit der Angabe, was aufgezeichnet wird ---- */
 "addons.diagnostics.title" = "Diagnose für den Add-on-Manager";
@@ -944,3 +944,6 @@
 "home.launcher.interfaceMode.ipadtouch" = "iPad-Touch";
 "touch.fallback.title" = "iPad-Touch ausgeschaltet";
 "touch.fallback.message" = "Das Spiel wurde im iPad-Touch-Modus zweimal hintereinander unerwartet beendet, daher ist WolkaraForever zu iPadOS zurückgekehrt. Unter Oberflächenmodus kannst du iPad-Touch wieder auswählen.";
+
+"addons.import.replace.title" = "Vorhandene Add-on-Ordner ersetzen?";
+"addons.import.replace.action" = "Ersetzen";
