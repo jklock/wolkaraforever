@@ -1,0 +1,121 @@
+# External JIT: request preparation of a low mapping instead of accepting an arbitrary allocation.
+# StikDebug universal.js supports a caller-provided address in x0.
+
+--- a/runtime/DebuggerArena.c
++++ b/runtime/DebuggerArena.c
+@@ -78,6 +78,37 @@
+     return !attached;
+ }
+
++// A caller-owned anonymous mapping starts zeroed. StikDebug writes 0x69
++// at the start of each page when preparing it through the universal protocol.
++bool da_requested_region_prepared(const void *region, size_t size) {
++    size_t page=(size_t)getpagesize();
++    uintptr_t start=(uintptr_t)region, ceiling=(uintptr_t)1<<36;
++    if (!start || start%page || !size || size%page || start>=ceiling || size>ceiling-start)
++        return false;
++    if (!(hd_protection(region)&VM_PROT_READ) ||
++        !(hd_protection((const char *)region+size-page)&VM_PROT_READ)) return false;
++    const unsigned char *bytes=region;
++    for (size_t offset=0; offset<size; offset+=page)
++        if (bytes[offset]!=0x69) return false;
++    return true;
++}
++
++#if DA_PROTOCOL
++static NCPreparation prepare_requested_region(void *address, size_t size, void *context) {
++    FILE *log=context;
++    if (log) {
++        fprintf(log,"[debugger] preparing requested low region %p of %zu bytes\n",address,size);
++        fflush(log);
++    }
++    void *answer=jit26_prepare_region(address,size);
++    if (answer!=address || !da_requested_region_prepared(address,size)) {
++        if (log) fprintf(log,"[debugger] requested region %p was not fully prepared (answer %p)\n",address,answer);
++        return NC_REJECTED;
++    }
++    return NC_PREPARED;
++}
++#endif
++
+ bool da_request_arena(NativeCodeMemory *memory, size_t size, FILE *log) {
+ #if !DA_PROTOCOL
+     (void)memory; (void)size;
+@@ -88,21 +119,13 @@
+         if (log) fprintf(log, "[debugger] nothing has prepared this process; not trapping\n");
+         return false;
+     }
+-    void *executable = NULL;
+-    for (unsigned attempt = 0; attempt < 3 && !executable; attempt++) {
+-        if (attempt) usleep(50 * 1000);   // the script can be busy for a moment
+-        if (log) { fprintf(log, "[debugger] requesting %zu bytes, attempt %u\n", size, attempt + 1); fflush(log); }
+-        // Null selects the debugger's own allocation; ours stays unexecutable.
+-        void *candidate = jit26_prepare_region(NULL, size);
+-        if (da_plausible_region(candidate)) executable = candidate;
+-        else if (log) fprintf(log, "[debugger] attempt %u answered %p\n", attempt + 1, candidate);
+-    }
+-    if (!executable) {
+-        if (log) fprintf(log, "[debugger] no executable region was provided\n");
++    // Allocate below the script's address limit ourselves. A null request can
++    // repeatedly return a high, unpreparable mapping.
++    NativeCodeMemory quarantine={0};
++    if (!nc_create_managed_below(memory,size,DA_NINE_DIGITS,prepare_requested_region,log,&quarantine)) {
++        if (log) fprintf(log,"[debugger] could not prepare a low region of %zu bytes (errno=%d)\n",size,errno);
+         return false;
+     }
+-    // What comes back is execute-only; the writable view is ours.
+-    if (!da_adopt_region(memory, executable, size, log)) return false;
+     // Before the detach, because afterwards nothing may be able to change it.
+     if (!da_make_executable(memory, log)) { nc_destroy(memory); return false; }
+     if (log) fprintf(log, "[debugger] arena rx=%p rw=%p size=%zu protection=%#x\n",
+--- a/runtime/DebuggerArena.h
++++ b/runtime/DebuggerArena.h
+@@ -13,7 +13,9 @@
+ // A region the enabler granted but cannot have prepared: it reaches 2^36 and
+ // the first byte of its first or last page is still zero.
+ bool da_region_unprepared(const void *region, size_t size);
+-// Request one arena and adopt it, with its writable alias.
++// Verify every page in a newly allocated low region was prepared by the enabler.
++bool da_requested_region_prepared(const void *region, size_t size);
++// Allocate a low arena, ask the debugger to prepare it, and create its writable alias.
+ bool da_request_arena(NativeCodeMemory *memory, size_t size, FILE *log);
+ // Adopt a region the enabler granted, or give it back.
+ bool da_adopt_region(NativeCodeMemory *memory, void *region, size_t size, FILE *log);
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -2223,11 +2223,8 @@
+     }
+     else if(external) {
+         nc_release_unused_low_ranges();
+-        // Only the enabler's arena. iOS runs code in memory this process's own signature
+-        // does not cover only when that memory came from the enabler, so an arena mapped here
+-        // is killed at the first guest instruction (CODESIGNING / Invalid Page, measured on
+-        // the test iPad - R-013). An enabler that is not there is therefore a refusal with
+-        // its own sentence, not a second arena to die in.
++        // The enabler must prepare the requested low mapping. A locally mapped
++        // region without that preparation cannot be entered.
+         arena_ready=enabler_arena=da_request_arena(&guest.arena,total,guest.log);
+         if(!arena_ready) {
+             LOG("[native] no enabler prepared an arena for External JIT: guest entry blocked"
+--- a/tests/test_debugger_arena.c
++++ b/tests/test_debugger_arena.c
+@@ -94,6 +94,19 @@
+     assert(!fflush(record) && strstr(text, ", not given back"));
+     assert(munmap(kept, page) == 0);
+
++    // A requested low mapping must be prepared on every page.
++    void *requested=mmap(NULL,3*page,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
++    assert(requested!=MAP_FAILED && (uintptr_t)requested+3*page<=((uintptr_t)1<<36));
++    assert(!da_requested_region_prepared(requested,3*page));
++    ((unsigned char *)requested)[0]=0x69;
++    ((unsigned char *)requested)[2*page]=0x69;
++    assert(!da_requested_region_prepared(requested,3*page));
++    ((unsigned char *)requested)[page]=0x69;
++    assert(da_requested_region_prepared(requested,3*page));
++    assert(!da_requested_region_prepared(requested,3*page-1));
++    assert(!da_requested_region_prepared(NULL,page));
++    assert(munmap(requested,3*page)==0);
++
+     // Granted is not prepared. An enabler's page writes carry nine hex digits of
+     // address: they reach every region that ends by 2^36, and none above it.
+     uintptr_t reach = (uintptr_t)1 << 36;

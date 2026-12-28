@@ -6,10 +6,12 @@
 
 - **Import multiple add-on folders and ZIPs.** Files import records each ZIP as one package, asks before replacing existing folders, and preserves unrelated folders.
 
-- **External JIT requests its arena earlier.** When the launch mode is already
-  known, the launcher requests the enabler's region before UIKit creates the
-  scene. This may leave more low-address space available on devices whose
-  enabler cannot prepare high addresses. Startup still refuses an unusable arena.
+- **External JIT startup restores scene-time reservation.** The launcher no longer
+  requests an arena before UIKit starts. Preparation runs after the window appears,
+  and game startup waits for it to finish. Low-address placeholders are reserved only
+  for locally mapped execution modes. External JIT now requests preparation of a
+  low-address mapping and checks every page. The reported iPad and enabler combination
+  still needs device verification. Startup continues to refuse an unusable arena.
 
 - **Small game updates no longer rescan all 51 GB.** Verification records now bind cached
   segments to each file's content identity, so a metadata-only change no longer makes unchanged

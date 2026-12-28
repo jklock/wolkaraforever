@@ -1,0 +1,130 @@
+# WolkaraForever: defer low-address placeholders until a locally mapped route is selected.
+# External JIT must not reserve those ranges during runtime initialization.
+
+--- a/runtime/NativeCodeMemory.c
++++ b/runtime/NativeCodeMemory.c
+@@ -51,11 +51,15 @@
+ // (nc_low_room tells the caller what there is).
+ static void *early_low, *early_low_end, *early_second, *early_second_end;
+ static _Thread_local bool preserve_low_tail;
++static bool low_reservation_attempted;
+ static void release_low_tail(void) {
+     if (early_low) munmap(early_low, (size_t)((char *)early_low_end - (char *)early_low));
+     if (early_second) munmap(early_second, (size_t)((char *)early_second_end - (char *)early_second));
+     early_low = early_low_end = early_second = early_second_end = NULL;
+ }
++// External JIT uses memory supplied by the enabler. Return unused local-signing
++// placeholders before asking the enabler for its own mapping.
++void nc_release_unused_low_ranges(void) { release_low_tail(); low_reservation_attempted=false; }
+ void nc_low_room(size_t room[2]) {
+     room[0] = early_low ? (size_t)((char *)early_low_end - (char *)early_low) : 0;
+     room[1] = early_second ? (size_t)((char *)early_second_end - (char *)early_second) : 0;
+@@ -116,7 +120,10 @@
+     for (size_t i=0;i<4 && largest[i].size;i++)
+         fprintf(stderr,"[native-memory] free below 64 GiB: %#llx, %llu MiB\n",(unsigned long long)largest[i].start,(unsigned long long)(largest[i].size>>20));
+ }
+-__attribute__((constructor)) static void reserve_low_arena(void) {
++// Reserve only for locally mapped code, never as a load-time side effect.
++void nc_reserve_low_ranges(void) {
++    if (low_reservation_attempted) return;
++    low_reservation_attempted=true;
+     // Keep the largest low gap available at startup, even when the ceiling
+     // itself does not fit between the host's initial mappings. A coarse
+     // 256 MiB decrement can discard enough space to miss a 1338 MiB arena.
+--- a/runtime/NativeCodeMemory.h
++++ b/runtime/NativeCodeMemory.h
+@@ -51,10 +51,13 @@
+ // Unmaps both views, adopted ones too; quarantine is kept.
+ void nc_destroy(NativeCodeMemory *memory);
+
+-// The two largest free ranges held below 64 GiB since the runtime loaded
++// Reserve low ranges for locally mapped code before UIKit fragments them.
++void nc_reserve_low_ranges(void);
++// The two largest free ranges held below 64 GiB after reservation
+ // (0 when none): what a pair's regions can be sized to. They are released
+ // with the first arena made.
+ void nc_low_room(size_t room[2]);
++void nc_release_unused_low_ranges(void);
+ // Allocate both views before one preparation transaction. Uncertainty retains
+ // both owners; neither executable view is published unless the pair succeeds.
+ typedef NCPreparation (*NCPreparePair)(void *, size_t, void *, size_t, void *);
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -171,6 +171,7 @@
+ bool ng_reserve_arena(FILE *log) {
+     if (reserved_arena.published) return true;
+     if (atomic_load(&initialization_attempted) || !da_debugger_present()) return false;
++    nc_release_unused_low_ranges();
+     // A script may refuse the largest; take what it gives, down to 64 MiB.
+     size_t page=(size_t)getpagesize(), smallest=64u*1024u*1024u;
+     for (size_t size=nc_arena_limit(); size; ) {
+@@ -2221,6 +2222,7 @@
+         LOG("[native] using the arena reserved earlier: %zu bytes\n",guest.arena.size);
+     }
+     else if(external) {
++        nc_release_unused_low_ranges();
+         // Only the enabler's arena. iOS runs code in memory this process's own signature
+         // does not cover only when that memory came from the enabler, so an arena mapped here
+         // is killed at the first guest instruction (CODESIGNING / Invalid Page, measured on
+--- a/tests/test_native_memory.c
++++ b/tests/test_native_memory.c
+@@ -47,6 +47,19 @@
+     assert(accept_zeroed_pages(address,size,context)); return NC_UNCERTAIN;
+ }
+ int main(void) {
++    // Loading the runtime must not claim address space for External JIT.
++    size_t initial[2]={1,1}, first[2]={0}, again[2]={0};
++    nc_low_room(initial);
++    assert(!initial[0] && !initial[1]);
++    nc_reserve_low_ranges();
++    nc_low_room(first);
++    nc_reserve_low_ranges();
++    nc_low_room(again);
++    assert(first[0]==again[0] && first[1]==again[1]);
++    nc_release_unused_low_ranges();
++    nc_low_room(again);
++    assert(!again[0] && !again[1]);
++    nc_reserve_low_ranges();
+     NativeCodeMemory memory = {0};
+     size_t page = (size_t)getpagesize(); unsigned calls = 0;
+     assert(!nc_create(&memory, 0, accept_zeroed_pages, &calls) && errno == EINVAL);
+--- a/tests/test_native_pair_reservation.c
++++ b/tests/test_native_pair_reservation.c
+@@ -17,6 +17,7 @@
+     return NC_REJECTED;
+ }
+ int main(void) {
++    nc_reserve_low_ranges();
+     size_t page = (size_t)getpagesize();
+     assert(early_low && (char *)early_low_end - (char *)early_low >= (ptrdiff_t)(4 * page));
+     void *base = early_low;
+@@ -34,7 +35,8 @@
+
+     // Rejecting the transaction releases the unused reservation as well as
+     // both staged regions; no published or quarantined ownership remains.
+-    reserve_low_arena();
++    nc_release_unused_low_ranges();
++    nc_reserve_low_ranges();
+     NativeCodeMemory a={0}, b={0}, qa={0}, qb={0};
+     assert(!nc_create_pair(&a,page,UINTPTR_MAX,&b,page,reject_pair,NULL,&qa,&qb));
+     assert(!early_low && !early_low_end && !preserve_low_tail);
+@@ -42,7 +44,8 @@
+
+     // The second region has the first one's ceiling. With room for the first
+     // only, the pair is refused for lack of room and nothing is prepared.
+-    reserve_low_arena();
++    nc_release_unused_low_ranges();
++    nc_reserve_low_ranges();
+     assert(early_low);
+     uintptr_t ceiling=(uintptr_t)early_low+page;
+     assert(!nc_create_pair(&a,page,ceiling,&b,page,never_pair,NULL,&qa,&qb) && errno==ENOSPC);
+@@ -50,7 +53,8 @@
+     assert(!a.executable && !b.executable && !qa.executable && !qb.executable);
+     // A second gap is held beside the first: what the first cannot hold
+     // comes from the second, and nc_low_room reports both.
+-    reserve_low_arena();
++    nc_release_unused_low_ranges();
++    nc_reserve_low_ranges();
+     size_t room[2]; nc_low_room(room);
+     assert(room[0] && room[0] == (size_t)((char *)early_low_end - (char *)early_low));
+     if (room[1]) {
