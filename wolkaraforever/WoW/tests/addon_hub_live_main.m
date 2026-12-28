@@ -59,10 +59,10 @@ static UIImage *RenderWindow(UIWindow *window) {
     (void)session; (void)options;
     WKLogStart();
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--real-import"]) {
-        self.window.rootViewController=[UIViewController new];
-        [self.window makeKeyAndVisible];
-    }
+    // The scene must have a visible window before UIKit delivers activation.
+    // The run replaces this placeholder with its own content.
+    self.window.rootViewController=[UIViewController new];
+    [self.window makeKeyAndVisible];
 }
 
 // The run starts once the scene is in front, not while it is still connecting: iOS brings a scene
