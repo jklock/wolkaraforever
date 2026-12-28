@@ -558,7 +558,7 @@ static void TestSettings(void) {
         if ([key hasPrefix:@"AKInputTrigger."] || [key hasPrefix:@"AKVoice"]) [defaults removeObjectForKey:key];
 }
 
-static void TestLearning(void) {
+static void TestLearning(void (^completion)(void)) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     for (NSString *key in defaults.dictionaryRepresentation.allKeys)
         if ([key hasPrefix:@"AKInputTrigger."]) [defaults removeObjectForKey:key];
@@ -591,34 +591,38 @@ static void TestLearning(void) {
                                                           usingBlock:^(NSNotification *note) { (void)note; expired = YES; }];
     router.learningTimeout = 0.15;
     [router beginLearning];
-    Pump(0.5);
-    CHECK((expired), @"an armed mapping that hears nothing says so");
-    CHECK((!router.learning), @"and disarms itself");
-    [router reportElement:@"controller.button.b" value:1 pressed:YES device:@"pad" source:AKInputSourceController];
-    CHECK(([[[settings triggerForDevice:@"pad"] element] isEqualToString:before]),
-          @"a press after the timeout must not rewrite the mapping");
-    [NSNotificationCenter.defaultCenter removeObserver:token];
+    // Return to UIKit so the router's main-queue deadline can actually run.
+    // Pumping a nested run loop does not drain a main-queue callback reliably.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        CHECK((expired), @"an armed mapping that hears nothing says so");
+        CHECK((!router.learning), @"and disarms itself");
+        [router reportElement:@"controller.button.b" value:1 pressed:YES device:@"pad" source:AKInputSourceController];
+        CHECK(([[[settings triggerForDevice:@"pad"] element] isEqualToString:before]),
+              @"a press after the timeout must not rewrite the mapping");
+        [NSNotificationCenter.defaultCenter removeObserver:token];
 
-    // Backgrounding clears it too.
-    router.learningTimeout = 20.0;
-    [router beginLearning];
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    CHECK((!router.learning), @"going to the background disarms the mapper");
+        // Backgrounding clears it too.
+        router.learningTimeout = 20.0;
+        [router beginLearning];
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        CHECK((!router.learning), @"going to the background disarms the mapper");
 
-    // And so does the pad going away: the element being learned no longer exists.
-    [router beginLearning];
-    [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidDisconnectNotification object:nil];
-    CHECK((!router.learning), @"a controller leaving disarms the mapper");
-    // But a pad arriving must not. It connects a moment after launch on real hardware,
-    // and cancelling then would make mapping impossible - measured in this fixture.
-    [router beginLearning];
-    [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidConnectNotification object:nil];
-    CHECK((router.learning), @"a controller arriving leaves the mapper armed");
-    [router cancelLearning];
+        // And so does the pad going away: the element being learned no longer exists.
+        [router beginLearning];
+        [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidDisconnectNotification object:nil];
+        CHECK((!router.learning), @"a controller leaving disarms the mapper");
+        // But a pad arriving must not. It connects a moment after launch on real hardware,
+        // and cancelling then would make mapping impossible - measured in this fixture.
+        [router beginLearning];
+        [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidConnectNotification object:nil];
+        CHECK((router.learning), @"a controller arriving leaves the mapper armed");
+        [router cancelLearning];
 
-    router.onLearned = nil;
-    for (NSString *key in defaults.dictionaryRepresentation.allKeys)
-        if ([key hasPrefix:@"AKInputTrigger."]) [defaults removeObjectForKey:key];
+        router.onLearned = nil;
+        for (NSString *key in defaults.dictionaryRepresentation.allKeys)
+            if ([key hasPrefix:@"AKInputTrigger."]) [defaults removeObjectForKey:key];
+        completion();
+    });
 }
 
 // Unsupported legacy patterns fail closed; the two supported modes still fire once
@@ -2088,7 +2092,10 @@ static void TestConfigWriteFailure(void) {
     TestInputInterest();
     TestTriggers();
     TestSettings();
-    TestLearning();
+    TestLearning(^{ [self performSelector:@selector(runRemainingTests) withObject:nil afterDelay:0]; });
+}
+
+- (void)runRemainingTests {
     TestTriggerPatterns();
     TestAudioSessionCoordinator();
     TestTheAdapterCannotTakeTheSessionFromPushToTalk();
