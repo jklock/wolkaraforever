@@ -14,6 +14,12 @@
 - A change carries its narrowest relevant test and documentation when behavior changes. Report
   the command, source SHA, device/mode (when applicable), and result in the PR; generated
   validation output is local-only and never committed.
+- Complete product QA locally before pushing. Fill in the PR Verification section with the
+  current head SHA, devices/modes, commands/results and risks. Update it when the head changes.
+  Automatic CI checks repository integrity on `xcode-27`; product tests remain opt-in
+  manual workflows. Reviewers verify the accuracy of the QA summary.
+- Before a source release, run the `check_ci_metadata.py release` preflight on the clean
+  merged candidate. Follow the title, PR links and contributor format in the operations guide.
 - `platform/`, execution/security code, device tools, release automation, and repository
   policy require maintainer review. See `.github/CODEOWNERS`.
 

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
+  structure, documentation, PR QA summaries and source-release metadata. Product QA stays
+  local before push. Contributors can check proposed release notes and tags before publishing.
+
 - **Import multiple add-on folders and ZIPs.** Files import records each ZIP as one package, asks before replacing existing folders, and preserves unrelated folders.
 
 - **External JIT requests its arena earlier.** When the launch mode is already

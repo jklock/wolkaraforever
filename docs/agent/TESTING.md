@@ -4,6 +4,12 @@
 
 Run the narrowest owning test first. `check_layers.sh` validates layer assembly; `check_docs.sh` validates documentation; source tests validate source behavior; simulator tests validate the project's UIKit fixtures. None substitutes for physical-device behavior.
 
+Run product QA locally before pushing. Record the tested head SHA, devices and modes,
+commands, results and risks in the PR's Verification section. Automatic CI checks
+repository integrity and summary completeness on `xcode-27`. It does not execute product
+tests or independently establish that the reported QA ran. Manual validation requires
+an explicit request.
+
 `validate.sh --group simulator-full` is the complete deterministic simulator sweep for **one** matrix device. Run both commands serially on the same clean candidate, without changing the reviewed screenshots:
 
 ```sh
