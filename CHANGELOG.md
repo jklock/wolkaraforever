@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
+  structure, documentation, PR QA summaries and source-release metadata. Product QA stays
+  local before push. Contributors can check proposed release notes and tags before publishing.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.

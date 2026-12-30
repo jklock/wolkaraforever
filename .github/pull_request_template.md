@@ -21,13 +21,13 @@ Describe the user-visible or technical behavior changed.
 
 ## Verification
 
-Commands run and results:
+Source SHA: <full PR head SHA>
+Devices/modes: <simulators or physical device, OS and execution mode, or why not applicable>
+Checks/results: <local commands and results>
+Risks: <unverified behavior or none>
 
-```text
-```
-
-Device evidence, if applicable: source SHA, device, iPadOS, client build, execution mode, and
-what a person observed.
+Complete QA before pushing. Update this summary when the PR head changes.
+Include the client build and observations for physical QA. Keep generated reports local.
 
 ## Documentation and risk
 

@@ -301,9 +301,12 @@ captures do not replace assertion or reviewed-baseline tests.
 
 Never run or rerun a manual GitHub Actions workflow or job unless the user directly requests
 that run. A local validation, install, merge or release request does not authorize a manual run.
-Normal pull-request automation checks layers and documentation. The native job is conditional
-on manual dispatch; a skipped job is not evidence that native tests ran. Local native results
-and GitHub check conclusions must be reported separately. Physical iPad rows are local only.
+Normal pull-request and main automation checks repository integrity on `xcode-27`.
+Complete product QA locally before pushing and record the candidate SHA, devices, commands,
+results and risks in the PR. The separate validation workflow remains manual. Physical iPad
+rows are local only. Before publishing a source tag, check the clean merged candidate and
+prepared notes with `python3 wolkaraforever/tools/check_ci_metadata.py release`.
+Supply `--version`, `--previous`, `--title` and `--notes` with the proposed values.
 
 ## Troubleshooting
 

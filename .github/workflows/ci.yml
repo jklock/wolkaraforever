@@ -1,15 +1,16 @@
-# Never run or rerun a manual workflow or job unless the user directly requests that run.
 name: Repository checks
 
-# The automatic PR gate checks layers and documentation; native regression is manual.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       run_native:
-        description: "Run the Xcode-27 native suite as well as the required gates"
+        description: "Run the Xcode-27 native suite as well as repository gates"
         required: false
         default: false
         type: boolean
@@ -24,21 +25,15 @@ permissions:
 jobs:
   gates:
     name: Layer and documentation gates
-    # The gates run prepare.sh, so they need macOS. They do not need Apple
-    # silicon: the Intel image is the one with capacity. On macos-26 the job
-    # was never handed to a runner - "not acquired by Runner of type hosted
-    # even after multiple attempts" - and every run ended cancelled after
-    # queueing, which is why this was red for every commit since #121.
-    runs-on: macos-15-intel
+    if: github.event_name != 'release'
+    # Repository integrity only. Product builds and device QA run locally before push.
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
       - name: Fetch the pinned upstream tree
         run: |
           pin=$(git log --grep='^git-subtree-dir: platform$' -n 1 --format=%B | sed -n 's/^git-subtree-split: //p')
@@ -47,39 +42,50 @@ jobs:
           git fetch --quiet upstream "$pin"
           git update-ref refs/remotes/upstream/main "$pin"
 
-      # check_docs.sh ends by running check_agent_docs.sh, so one command runs
-      # both documentation gates and neither can be forgotten.
+      # check_docs also runs check_agent_docs.
       - run: wolkaraforever/tools/check_docs.sh
       - run: python3 wolkaraforever/tools/check_localization.py
       - run: wolkaraforever/tools/check_layers.sh
+      - name: Check tracked repository files
+        run: python3 wolkaraforever/tools/check_ci_metadata.py files
 
+      - name: Check PR QA summary
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 wolkaraforever/tools/check_ci_metadata.py pr "$GITHUB_EVENT_PATH" "$PR_HEAD_SHA"
+
+  release-metadata:
+    name: Published source release integrity
+    if: github.event_name == 'release'
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Verify published tag and notes
+        run: python3 wolkaraforever/tools/check_ci_metadata.py published "$GITHUB_EVENT_PATH"
+
+  # Preserve the existing required check name until the main ruleset is updated.
+  # Product tests run locally. This job runs only on an explicitly requested dispatch.
   native-regression:
     name: Native regression suite
-    # Runner-backed native validation is deliberately manual and opt-in. PRs
-    # are gated by the portable layer/documentation checks above; a manual
-    # dispatch can re-run those gates without requiring Xcode 27.
     if: github.event_name == 'workflow_dispatch' && inputs.run_native == true
-    # validate.sh --group mac exercises the prepared native runtime and every
-    # non-simulator layer/tool suite. Do not add simulator setup or boot here.
     runs-on: xcode-27
     timeout-minutes: 45
     env:
-      # GitHub's hosted Macs run with System Integrity Protection off, so the
-      # signing-enforcement tests are not meaningful there (patch 0075 skips them).
       TOLKARA_SKIP_SIGNING_ENFORCEMENT: "1"
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
       - name: Use Xcode 27
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
-
       - name: Install XcodeGen and LuaJIT
         run: brew install xcodegen luajit
-
       - name: Fetch the pinned upstream tree
         run: |
           pin=$(git log --grep='^git-subtree-dir: platform$' -n 1 --format=%B | sed -n 's/^git-subtree-split: //p')
@@ -87,10 +93,8 @@ jobs:
           git remote add upstream https://github.com/tolkara/tolkara.git
           git fetch --quiet upstream "$pin"
           git update-ref refs/remotes/upstream/main "$pin"
-
       - name: Run native regression suite
         run: wolkaraforever/tools/validate.sh --group mac --out "$RUNNER_TEMP/validation.md"
-
       - name: Report
         if: ${{ !cancelled() }}
         run: |
@@ -99,4 +103,3 @@ jobs:
           else
             echo "validate.sh wrote no report" >> "$GITHUB_STEP_SUMMARY"
           fi
-
