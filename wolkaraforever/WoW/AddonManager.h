@@ -10,7 +10,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, copy) NSString *folder;
 @property(nonatomic, readonly, copy) NSString *title;
 @property(nonatomic, readonly, copy, nullable) NSString *version;
-@property(nonatomic, readonly) NSUInteger fileCount;
 @end
 
 // Lists direct child folders of Interface/AddOns. Invalid or unreadable
