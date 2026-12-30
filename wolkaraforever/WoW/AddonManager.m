@@ -31,7 +31,6 @@ static NSString *TKAddonSourceName(NSString *source) {
 @property(nonatomic, readwrite, copy) NSString *folder;
 @property(nonatomic, readwrite, copy) NSString *title;
 @property(nonatomic, readwrite, copy, nullable) NSString *version;
-@property(nonatomic, readwrite) NSUInteger fileCount;
 @end
 
 @implementation TKWoWAddon
@@ -782,11 +781,9 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
         if (![url getResourceValue:&directoryValue forKey:NSURLIsDirectoryKey error:NULL] || !directoryValue.boolValue) continue;
         NSString *toc=ReadTOC(path,name);
         if (!toc) continue;
-        NSDirectoryEnumerator *files=[manager enumeratorAtURL:[NSURL fileURLWithPath:path] includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles|NSDirectoryEnumerationSkipsPackageDescendants errorHandler:nil];
-        NSUInteger count=0; while ([files nextObject]) count++;
         TKWoWAddon *addon=[TKWoWAddon new]; addon.folder=name;
         addon.title=TOCValue(toc,@"Title:")?:name;
-        addon.version=TOCValue(toc,@"Version:"); addon.fileCount=count;
+        addon.version=TOCValue(toc,@"Version:");
         [addons addObject:addon];
     }
     return addons;
