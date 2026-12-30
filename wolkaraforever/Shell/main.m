@@ -33,6 +33,7 @@
 #import "../WoW/BatterySaverPolicy.h"
 #import "LaunchProgressView.h"
 #import "NativeGuest.h"
+#import "NativeCodeMemory.h"
 #import "SignedFileProbe.h"
 #import "StartupActivity.h"
 #import "WolkaraForeverConfig.h"
@@ -107,6 +108,10 @@ static NSString *const AKChatComposerEnabledDefaultsKey = @"AKChatComposerEnable
 @property(nonatomic) NSUInteger chatComposerGeneration;
 // iPadOS allows one guest startup per process; some checks also end it.
 @property(nonatomic) BOOL sessionUsed;
+// The debugger can take time to prepare each page. Do not start a guest while
+// the background reservation owns the debugger exchange.
+@property(nonatomic) BOOL externalJITReservationInProgress;
+@property(nonatomic) BOOL startGuestAfterJITReservation;
 // A plain launch (library shown, no development arguments): a game that
 // closes cleanly ends the process so the next tap starts another app.
 @property(nonatomic) BOOL uiSession;
@@ -176,7 +181,6 @@ static void PrepareLocalSigningFolder(void) {
         withIntermediateDirectories:YES attributes:nil error:NULL];
 }
 // JIT enabled from outside, or an arena its enabler left.
-static BOOL PreparedFromOutside(void) { return hd_may_run_unsigned_code() || ng_arena_reserved(); }
 
 // The execution modes as the chooser shows them. The identifiers, the saved setting and
 // every log line keep the platform's own English names (TKExecutionModeName), because they
@@ -296,8 +300,7 @@ static NSString *TKModeUnavailableText(TKExecutionMode mode) {
     (void)scene;
     return UISceneWindowingControlStyle.minimalStyle;
 }
-// An enabler attaches only briefly. Reserve before UIKit creates the scene when
-// the launch mode is already known, and retry at scene connection if necessary.
+// Called on a background queue after UIKit has started.
 static void ReserveExternalJITArena(void) {
     if (ng_arena_reserved() || !hd_debugger_attached() || !CanStartApps()) return;
     char *said=NULL; size_t length=0;
@@ -311,8 +314,24 @@ static void ReserveExternalJITArena(void) {
     WKLog("jit",@"an arena was %s at launch",reserved?"reserved":"not reserved");
 }
 - (void)reserveExecutableMemory {
-    if(self.executionMode==TKExecutionModeExternalJIT && TKExecutionModeAvailable(self.executionMode,NULL))
+    if (self.externalJITReservationInProgress || self.sessionUsed ||
+        self.executionMode!=TKExecutionModeExternalJIT ||
+        !TKExecutionModeAvailable(self.executionMode,NULL) ||
+        ng_arena_reserved() || !hd_debugger_attached() || !CanStartApps()) return;
+    self.externalJITReservationInProgress=YES;
+    WKLog("jit", @"preparing the External JIT arena in the background");
+    // Allow the scene to display its window before the debugger exchange.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         ReserveExternalJITArena();
+        dispatch_async(dispatch_get_main_queue(),^{
+            self.externalJITReservationInProgress=NO;
+            if (self.startGuestAfterJITReservation) {
+                self.startGuestAfterJITReservation=NO;
+                [self performSelector:@selector(startGuest) withObject:nil afterDelay:0];
+            }
+        });
+    });
 }
 // The touch adapter posts this when it has created the game's own text view. That view
 // is the only thing dictation will type into, so it is registered here - where both the
@@ -720,6 +739,9 @@ static NSString *AKAudioStateDescription(void) {
             [NSBundle.mainBundle objectForInfoDictionaryKey:TKExecutionModePreselectionKey],&source);
     else { self.executionMode=TKExecutionModeNone;source=saveProblem; }
     self.executionModeSource=source;
+    // A mode selected after main (or while debugging) still needs the local ranges.
+    if (self.executionMode==TKExecutionModeLocalSigning || self.executionMode==TKExecutionModeDeveloperService)
+        nc_reserve_low_ranges();
     WKLog("host", @"execution mode=%s source=%@", ModeIdentifier(self.executionMode), source ?: @"none");
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(receivedMemoryWarning:)
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
@@ -736,7 +758,6 @@ static NSString *AKAudioStateDescription(void) {
         return;
     }
 #endif
-    [self reserveExecutableMemory];
     self.library = OpenLibrary();
 #if TOLKARA_INTEGRATED_AUTH
     (void)[TKEnrollmentImport prepare];
@@ -791,6 +812,7 @@ static NSString *AKAudioStateDescription(void) {
         self.navigation=[[UINavigationController alloc] initWithRootViewController:self.wowController];
         self.window.rootViewController=self.navigation;
         [self.window makeKeyAndVisible];
+        [self reserveExecutableMemory];
         if (previewAddons) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6*NSEC_PER_SEC)),
                                           dispatch_get_main_queue(), ^{ [weakSelf.wowController previewAddonBrowser]; });
         WKLog("ui", @"home: the launcher is up (mode=%s source=%@)",
@@ -805,6 +827,7 @@ static NSString *AKAudioStateDescription(void) {
     UIApplication.sharedApplication.idleTimerDisabled=YES;
     self.status.text = @"Preparing original guest executable…";
     [self.window makeKeyAndVisible];
+    [self reserveExecutableMemory];
     // Timer callout, not dispatch_async: the guest never returns from main(), and a
     // main-queue block that never returns would wedge the main dispatch queue.
     [self performSelector:@selector(startGuest) withObject:nil afterDelay:0];
@@ -937,6 +960,10 @@ static NSString *AKAudioStateDescription(void) {
 }
 - (void)libraryViewController:(TKLibraryViewController *)controller startApp:(TKApp *)app {
     (void)controller;
+    if (self.externalJITReservationInProgress) {
+        [self alert:WKLocalized(@"shell.jit.title") message:WKLocalized(@"shell.preparingToRun")];
+        return;
+    }
     if (!CanStartApps()) {
         // A build with no compatibility libraries at all checks the loader only.
         [self libraryViewController:controller checkApp:app];
@@ -1212,8 +1239,9 @@ static NSString *AKAudioStateDescription(void) {
         [self alert:WKLocalized(@"shell.cannotStart.title") message:error.localizedDescription];
         return;
     }
-    // Opened without JIT: say so; the session stays usable.
-    if(!PreparedFromOutside()) {
+    // Never enter the guest while the debugger exchange is still pending.
+    if(self.externalJITReservationInProgress || !ng_arena_reserved()) {
+        [self reserveExecutableMemory];
         [self alert:WKLocalized(@"shell.jit.title") message:WKLocalized(@"shell.jit.message")];
         return;
     }
@@ -1529,6 +1557,11 @@ static void EndClosingProcess(void) {
 - (void)runNativeGame:(BOOL)fullStartup app:(TKApp *)app container:(NSString *)container {
     NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
     BOOL externalJIT = !container && self.executionMode==TKExecutionModeExternalJIT;
+    if (externalJIT && (self.externalJITReservationInProgress || !ng_arena_reserved())) {
+        [self refuseNativeGame:WKLocalized(@"shell.jit.message")];
+        [self showStartStopped];
+        return;
+    }
     WKHostLifetimeDiagnosticsBegin(self.executionModeSource);
     WKHostLifetimeDiagnosticsCheckpoint(@"native-startup-entered");
     WKHostLifetimeDiagnosticsMemory(@"native-startup-entered");
@@ -1722,6 +1755,10 @@ static void EndClosingProcess(void) {
 #pragma mark Development runs (launch arguments)
 
 - (void)startGuest {
+    if (self.externalJITReservationInProgress) {
+        self.startGuestAfterJITReservation=YES;
+        return;
+    }
     NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
     if([arguments containsObject:@"--local-shader-probe"]) {
         self.status.text=@"Testing the local shader compiler…";
@@ -2021,16 +2058,15 @@ int main(int argc, char *argv[]) {
     // setting asks for a string.
     WKLocalizationSetLogger(WKLanguageLogSink);
     @autoreleasepool {
-        // UIKit and the launcher can map memory before scene connection. Ask
-        // while the process is still at main, using the same mode resolver as
-        // the scene. Save requests are handled by the normal scene path.
-        if (hd_debugger_attached()) {
+        // Preserve early low ranges for locally mapped routes only. An attached
+        // enabler must see the untouched address map and must not be queried here.
+        if (!hd_debugger_attached()) {
             NSArray<NSString *> *arguments=NSProcessInfo.processInfo.arguments;
             if (![arguments containsObject:TKExecutionModeSaveArgument]) {
                 TKExecutionMode mode=TKWolkaraForeverExecutionMode(arguments,NSUserDefaults.standardUserDefaults,
                     [NSBundle.mainBundle objectForInfoDictionaryKey:TKExecutionModePreselectionKey],NULL);
-                if (mode==TKExecutionModeExternalJIT && TKExecutionModeAvailable(mode,NULL))
-                    ReserveExternalJITArena();
+                if (mode==TKExecutionModeLocalSigning || mode==TKExecutionModeDeveloperService)
+                    nc_reserve_low_ranges();
             }
         }
         [TKBattleNetSession beginProcess];
