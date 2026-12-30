@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
+  add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
+  freeze the page. The unused count is gone.
+
 - **Import multiple add-on folders and ZIPs.** Files import records each ZIP as one package, asks before replacing existing folders, and preserves unrelated folders.
 
 - **External JIT startup restores scene-time reservation.** The launcher no longer

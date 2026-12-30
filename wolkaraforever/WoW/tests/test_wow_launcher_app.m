@@ -380,7 +380,6 @@ static void TestAddons(void) {
     assert(found.count == 1);
     assert([found[0].title isEqualToString:@"My Addon"]);
     assert([found[0].version isEqualToString:@"1.2.3"]);
-    assert(found[0].fileCount == 2);   // the .toc and the .lua, and not the directory itself
 
     // --- the store: import, keep a manifest, refuse a duplicate
     // The version AddonManager.m builds the store with. It is a constant inside that file,
