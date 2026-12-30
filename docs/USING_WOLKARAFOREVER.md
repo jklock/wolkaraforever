@@ -100,8 +100,11 @@ beside the message and Close button so the action stays reachable in landscape.
 During startup, the launcher brings its status and elapsed progress into view. If startup
 fails, it brings the message and diagnostics action into view, including at large text sizes.
 
-With **External JIT**, the launcher requests its execution memory as early as
-possible during startup. Launch WolkaraForever with your JIT enabler attached.
+With **External JIT**, the launcher displays its window, then requests execution
+memory in the background. Game startup waits for preparation to finish. Local address reservations are deferred for External JIT
+so they do not occupy space before the enabler allocates. The launcher requests
+preparation of a low-address region and checks each page. Launch WolkaraForever
+with your JIT enabler attached.
 If the enabler cannot prepare a usable region, startup stops. Keep the logs from
 that launch when reporting the failure.
 
