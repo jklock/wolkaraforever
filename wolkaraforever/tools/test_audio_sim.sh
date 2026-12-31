@@ -7,7 +7,8 @@
 #     unit -> the AudioToolbox adapter's RemoteIO -> a render callback), both switch states: RemoteIO pulls about a
 #     second of tone, and with the switch on neither adapter hands a call to iOS's HAL;
 #   - the duplex session model's shared identity and fallback; legacy and modern C API
-#     autorelease lifetime; render callback retirement with tracing disabled and enabled.
+#     autorelease lifetime; render callback retirement with tracing disabled and enabled;
+#   - the sound coming back after something else took the audio session (patch 0105).
 # A simulator, not the iPad: the simulator never loads HAL plug-ins into a process, so whether BTAudioHALPlugin is
 # gone can only be seen in the game's process on an iPad.
 #
@@ -70,4 +71,9 @@ xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_callback_lifetime" 2>&1 | tee
 grep -q '^AUDIO_CALLBACK_LIFETIME_PASS:.*(trace off)$' "$OUT/callback-off.log"
 xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_audio_callback_lifetime" --trace-audio-render 2>&1 | tee "$OUT/callback-on.log"
 grep -q '^AUDIO_CALLBACK_LIFETIME_PASS:.*(trace on)$' "$OUT/callback-on.log"
-echo "AUDIO_SIM_PASS: HAL model, RemoteIO tone, session policy and callback lifetime"
+
+"${CC[@]}" translation/AKSupport/AKSupport.m translation/AudioToolbox/Output.m tests/test_sound_comes_back.m \
+    -Wl,-export_dynamic -framework Foundation -framework AudioToolbox -framework AVFAudio -o "$OUT/test_sound_comes_back"
+xcrun simctl spawn "$SIM_ID" "$PWD/$OUT/test_sound_comes_back" 2>&1 | tee "$OUT/comes-back.log"
+grep -q '^AUDIO_COMES_BACK_PASS:' "$OUT/comes-back.log"
+echo "AUDIO_SIM_PASS: HAL model, RemoteIO tone, session policy, callback lifetime and sound after an interruption"

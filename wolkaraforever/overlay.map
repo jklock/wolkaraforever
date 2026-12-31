@@ -337,6 +337,7 @@ wolkaraforever/CoreAudio/AKAudioModel.h translation/AKSupport/AKAudioModel.h add
 wolkaraforever/CoreAudio/AKAudioModel.h launcher/WoW/AKAudioModel.h add
 wolkaraforever/CoreAudio/tests/test_audio_hardware.m tests/test_audio_hardware.m replace
 wolkaraforever/CoreAudio/tests/test_audio_tone.m tests/test_audio_tone.m add
+wolkaraforever/CoreAudio/tests/test_sound_comes_back.m tests/test_sound_comes_back.m add
 #
 # Addons: the bundled Interface mobile add-on package - one versioned ZIP of the
 # reviewed Lua in addons/WolkaraRoue, and the manifest that binds it to its release

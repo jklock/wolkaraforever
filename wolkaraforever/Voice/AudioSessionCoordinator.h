@@ -55,6 +55,8 @@ extern NSNotificationName const AKAudioPushToTalkLeaseDidChangeNotification;
 
 /// The game runtime declares that it needs active playback. Idempotent.
 - (BOOL)requestGamePlayback:(NSString *)why;
+/// Activates the session again for a game that already holds the lease. NO while push to talk has it.
+- (BOOL)restoreGamePlayback;
 /// The game runtime is gone; the lease is dropped.
 - (void)releaseGamePlayback;
 /// Updates whether dictation is available. When the game owns playback, this establishes or
