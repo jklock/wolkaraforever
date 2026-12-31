@@ -80,6 +80,11 @@ struct ArchiveTests {
         check(!TKAddonArchive.extract(archiveURL: root.appendingPathComponent("lying-size.zip"), to: lyingDestination, error: &lying), "a lying size header is refused")
         check(lying?.localizedDescription.contains("expands past") == true, "because it expands past what it declares, got: \(String(describing: lying))")
         check(!FileManager.default.fileExists(atPath: lyingDestination.path), "and nothing of it was written")
+        // A voice pack holds more files than an ordinary add-on.
+        var voiceError: NSError?
+        let voice = work.appendingPathComponent("voice-pack")
+        check(TKAddonArchive.extract(archiveURL: root.appendingPathComponent("voice-pack.zip"), to: voice, error: &voiceError), "a 25,000-file pack extracts, got: \(String(describing: voiceError))")
+        check(try FileManager.default.contentsOfDirectory(atPath: voice.appendingPathComponent("Voice/audio").path).count == 25_000, "with every file")
         // A caller's existing directory must never be removed on extraction failure.
         let existing = work.appendingPathComponent("existing")
         try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)

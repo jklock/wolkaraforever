@@ -120,6 +120,23 @@ static NSString *CompatibilityForInterfaces(NSArray<NSString *> *interfaces) {
     return [interfaces containsObject:ForeverInterface] ? TKAddonCompatibilityVerified : TKAddonCompatibilityUnverified;
 }
 static NSString *Digest(NSData *data) { unsigned char hash[CC_SHA256_DIGEST_LENGTH];CC_SHA256(data.bytes,(CC_LONG)data.length,hash);NSMutableString *s=[NSMutableString new];for(NSUInteger i=0;i<sizeof(hash);i++)[s appendFormat:@"%02x",hash[i]];return s; }
+// The same digest for an archive on disk, read in pieces: an add-on ZIP can be larger than the
+// memory this app should spend on it.
+static NSString *FileDigest(NSURL *url) {
+    NSInputStream *stream=[NSInputStream inputStreamWithURL:url];
+    [stream open];
+    CC_SHA256_CTX context; CC_SHA256_Init(&context);
+    NSMutableData *buffer=[NSMutableData dataWithLength:1<<20];
+    NSInteger count;
+    while ((count=[stream read:buffer.mutableBytes maxLength:buffer.length])>0)
+        CC_SHA256_Update(&context,buffer.bytes,(CC_LONG)count);
+    [stream close];
+    if (!stream || count<0) return nil;
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_Final(hash,&context);
+    NSMutableString *s=[NSMutableString new];
+    for (NSUInteger i=0;i<sizeof(hash);i++) [s appendFormat:@"%02x",hash[i]];
+    return s;
+}
 static BOOL Managed(NSDictionary *item) { return [item[@"folders"] isKindOfClass:NSArray.class] && [item[@"identifier"] isKindOfClass:NSString.class]; }
 static BOOL SafeFolderName(NSString *name) {
     return [name isKindOfClass:NSString.class] && name.length && ![name containsString:@"/"] &&
@@ -682,8 +699,8 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
 - (BOOL)importZIPAtURL:(NSURL *)url provider:(NSDictionary *)provider provenance:(NSString *)provenance
       replacingFolders:(NSArray<NSString *> *)confirmed error:(NSError **)error {
     if (!TKAddonProvenanceIsValid(provenance)) return Fail(error, @"That add-on's acquisition route is not one this app records.");
-    NSData *archive=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
-    if (!archive || archive.length>128*1024*1024) return Fail(error, @"The selected ZIP is missing or exceeds the 128 MiB limit.");
+    NSString *digest=FileDigest(url);
+    if (!digest) return Fail(error, @"The selected ZIP is missing or could not be read.");
     NSFileManager *fm=NSFileManager.defaultManager;
     NSString *job=[_support stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString *extract=[job stringByAppendingPathComponent:@"extract"];
@@ -744,7 +761,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             NSString *uuid=NSUUID.UUID.UUIDString, *name=Value(toc,@"Title:")?:identifier;
             NSMutableDictionary *item=[@{@"identifier":identifier,@"uuid":uuid,@"name":name,
                 @"version":Value(toc,@"Version:")?:@"Unknown version",@"source":@"zip",
-                @"digest":Digest(archive),@"folders":folders,@"pinned":@NO,@"disabled":@NO,
+                @"digest":digest,@"folders":folders,@"pinned":@NO,@"disabled":@NO,
                 @"tocInterface":interfaces?:@[],@"compatibility":compatibility?:TKAddonCompatibilityUnverified,
                 @"provenance":provenance,@"installedAt":CleanInstant([self now]),@"iconCacheKey":IconKey(uuid,name)} mutableCopy];
             NSString *author=Value(toc,@"Author:"); if (author.length) item[@"author"]=author;
@@ -763,7 +780,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
                 if (![fm moveItemAtPath:[_directory stringByAppendingPathComponent:folder]
                                  toPath:[previous stringByAppendingPathComponent:folder] error:error]) return NO;
             for (NSString *folder in folders)
-                if (![fm copyItemAtPath:[root stringByAppendingPathComponent:folder]
+                if (![fm moveItemAtPath:[root stringByAppendingPathComponent:folder]
                                  toPath:[_directory stringByAppendingPathComponent:folder] error:error]) return NO;
             if (![self writePackages:packages error:error]) return NO;
             committed=YES;
@@ -771,7 +788,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             [fm removeItemAtPath:backupPath error:NULL];
             [self reload];
             TKAddonHubLog(TKAddonHubEventArchive, @{TKAddonHubKeyOutcome:@"imported",
-                TKAddonHubKeyProvider:provenance,TKAddonHubKeyIdentifier:identifier,TKAddonHubKeyDigest:Digest(archive)});
+                TKAddonHubKeyProvider:provenance,TKAddonHubKeyIdentifier:identifier,TKAddonHubKeyDigest:digest});
             return YES;
         } @finally {
             if (!committed && journalWritten) { [self rollbackUpdateJournal:journalPath error:NULL]; [self reload]; }
@@ -836,9 +853,8 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
     // An update records the route it arrived by unless the caller names one, and never invents
     // one: an unmanaged or unknown value leaves the record's own route in place.
     NSString *route = TKAddonProvenanceIsValid(provenance) ? provenance : nil;
-    NSData *archive = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
-    if (!archive || archive.length > 128*1024*1024)
-        return Fail(error, @"The downloaded archive is missing or exceeds the 128 MiB limit.");
+    NSString *digest = FileDigest(url);
+    if (!digest) return Fail(error, @"The downloaded archive is missing or could not be read.");
     // Everything that can be checked is checked before a single folder changes.
     NSString *job = [_support stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString *extract = [job stringByAppendingPathComponent:@"extract"];
@@ -891,7 +907,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             }
             // 2. Move the validated new folders in.
             for (NSString *folder in newFolders) {
-                if (![NSFileManager.defaultManager copyItemAtPath:[scanRoot stringByAppendingPathComponent:folder]
+                if (![NSFileManager.defaultManager moveItemAtPath:[scanRoot stringByAppendingPathComponent:folder]
                                                            toPath:[base stringByAppendingPathComponent:folder] error:error]) return NO;
             }
             // 3. Commit the manifest. Until this line the old record is still the truth, which
@@ -916,7 +932,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             if (Value(toc, @"Title:")) item[@"name"] = Value(toc, @"Title:");
             if (Value(toc, @"Version:")) item[@"version"] = Value(toc, @"Version:");
             if (Value(toc, @"Author:")) item[@"author"] = Value(toc, @"Author:");
-            item[@"digest"] = Digest(archive);
+            item[@"digest"] = digest;
             [item removeObjectForKey:@"archiveSHA256"];
             item[@"tocInterface"] = interfaces ?: @[];
             item[@"compatibility"] = compatibility ?: TKAddonCompatibilityUnverified;
@@ -945,7 +961,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             [self reload];
             TKAddonHubLog(TKAddonHubEventArchive, @{ TKAddonHubKeyOutcome: @"updated",
                 TKAddonHubKeyProvider: item[@"provenance"] ?: record.provenance,
-                TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyDigest: Digest(archive) });
+                TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyDigest: digest });
             return YES;
         } @finally {
             TKWoWReleaseUpdateLock(lock);

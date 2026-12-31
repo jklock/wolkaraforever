@@ -17,8 +17,6 @@ final class TKAddonBackupArchive: NSObject {
     private static let prefix = "AddOns-"
     /// The store's own manifest, which lives inside the add-on folder and is part of a backup.
     private static let manifestName = ".wolkaraforever-addons.json"
-    private static let fileLimit: UInt64 = 64 * 1024 * 1024
-    private static let entryLimit = 20_000
 
     private static func fail(_ message: String, _ output: NSErrorPointer) {
         output?.pointee = NSError(domain: "WolkaraForever.AddOns", code: 2,
@@ -108,6 +106,7 @@ final class TKAddonBackupArchive: NSObject {
         }
         let base = addOns.path.hasSuffix("/") ? addOns.path : addOns.path + "/"
         var entries: [Entry] = []
+        var total: UInt64 = 0
         for case let url as URL in enumerator {
             if url.lastPathComponent == ".DS_Store" { continue }
             guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
@@ -126,14 +125,19 @@ final class TKAddonBackupArchive: NSObject {
             let isDirectory = values.isDirectory == true
             if !isDirectory && values.isRegularFile != true { continue }
             let size = UInt64(values.fileSize ?? 0)
-            guard isDirectory || size <= fileLimit else {
+            guard isDirectory || size <= TKAddonArchive.fileLimit else {
                 fail("An add-on file is too large to back up.", output)
                 return nil
             }
             entries.append(Entry(path: isDirectory ? relative + "/" : relative, url: url,
                                  isDirectory: isDirectory, size: isDirectory ? 0 : size))
-            guard entries.count <= entryLimit else {
+            guard entries.count <= TKAddonArchive.entryLimit else {
                 fail("The add-on folder has too many entries to back up.", output)
+                return nil
+            }
+            total += isDirectory ? 0 : size
+            guard total <= TKAddonArchive.expandedLimit else {
+                fail("The add-on folder is over the 4 GiB a backup can hold.", output)
                 return nil
             }
         }
@@ -163,13 +167,17 @@ final class TKAddonBackupArchive: NSObject {
                                          compressionMethod: .none) { _, _ in Data() }
                     continue
                 }
-                let handle = try FileHandle(forReadingFrom: entry.url)
-                defer { try? handle.close() }
-                try archive.addEntry(with: entry.path, type: .file, uncompressedSize: Int64(entry.size),
-                                     modificationDate: date, permissions: 0o644,
-                                     compressionMethod: .deflate) { position, count in
-                    try handle.seek(toOffset: UInt64(position))
-                    return try handle.read(upToCount: count) ?? Data()
+                // What a file handle reads is autoreleased: without a pool for each file, the
+                // whole add-on folder would be in memory by the end.
+                try autoreleasepool {
+                    let handle = try FileHandle(forReadingFrom: entry.url)
+                    defer { try? handle.close() }
+                    try archive.addEntry(with: entry.path, type: .file, uncompressedSize: Int64(entry.size),
+                                         modificationDate: date, permissions: 0o644,
+                                         compressionMethod: .deflate) { position, count in
+                        try handle.seek(toOffset: UInt64(position))
+                        return try handle.read(upToCount: count) ?? Data()
+                    }
                 }
             }
         } catch {
