@@ -308,6 +308,11 @@ wolkaraforever/LargeBlocks/LargeBlocks.c runtime/LargeBlocks.c add
 wolkaraforever/LargeBlocks/LargeBlocks.h runtime/LargeBlocks.h add
 wolkaraforever/LargeBlocks/tests/test_large_blocks.c tests/test_large_blocks.c add
 #
+# BackgroundLocks: the game's file locks, let go in the background
+wolkaraforever/BackgroundLocks/BackgroundLocks.c runtime/BackgroundLocks.c add
+wolkaraforever/BackgroundLocks/BackgroundLocks.h runtime/BackgroundLocks.h add
+wolkaraforever/BackgroundLocks/tests/test_background_locks.c tests/test_background_locks.c add
+#
 # Input: any button, on any controller, in one stream (diagnostic)
 wolkaraforever/Input/ControllerCommandIngress.h launcher/Input/ControllerCommandIngress.h add
 wolkaraforever/Input/ControllerCommandIngress.m launcher/Input/ControllerCommandIngress.m add

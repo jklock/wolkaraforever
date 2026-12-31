@@ -27,6 +27,9 @@
   two seconds, and iOS then closes the app without a message. Blocks of 256 KiB and more now live
   in memory backed by a temporary file, which iOS does not count. The file takes up to 4 GB of
   storage while the game runs; with too little free storage the game runs as before.
+- **The game stays open in the background.** iOS closes an app that is suspended with a file still
+  locked, which happened 25 seconds after switching away when the game's folder is outside the app's
+  own container. The game's locks are now released in the background and taken again on return.
 
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
