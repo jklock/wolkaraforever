@@ -8,6 +8,10 @@
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **The game's sound comes back after something else takes it.** When another app took the audio
+  session and iOS never announced it free, the game stayed silent until a restart. Its sound now
+  returns on its own, unless another app is playing or push to talk is in use.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.

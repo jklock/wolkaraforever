@@ -1,0 +1,94 @@
+# Bring the game's sound back after something else took the audio session.
+#
+# iOS stops the output unit then, and neither starts it again nor always says when the session is
+# free. The game never learns of it, so the unit it left running is started here once more.
+
+--- a/translation/AudioToolbox/Output.m
++++ b/translation/AudioToolbox/Output.m
+@@ -82,6 +82,63 @@
+ // route, and iOS's HAL is never asked; TKAudioToolboxHALForwards counts the calls that do go to it (for the tests).
+ static _Atomic unsigned halForwards;
+ unsigned TKAudioToolboxHALForwards(void) { return halForwards; }
++
++// Output units the game started and has not stopped. Everything below runs on the main queue
++// except the set itself, which the game's own calls change.
++static NSMutableSet<NSValue *> *playingUnits(void) {
++    static NSMutableSet *units;static dispatch_once_t once;
++    dispatch_once(&once,^{units=[NSMutableSet new];});
++    return units;
++}
++static void setPlaying(AudioUnit unit,BOOL playing) {
++    NSMutableSet *units=playingUnits();NSValue *key=[NSValue valueWithPointer:unit];
++    @synchronized(units) { if(playing)[units addObject:key];else [units removeObject:key]; }
++}
++static BOOL soundWasTaken,inFront=YES;
++static void bringSoundBack(NSString *why) {
++    AVAudioSession *session=AVAudioSession.sharedInstance;
++    NSMutableSet *units=playingUnits();
++    @synchronized(units) {
++        if(!units.count)return;
++        BOOL stopped=NO;
++        for(NSValue *unit in units) {
++            UInt32 running=0,size=sizeof running;
++            if(AudioUnitGetProperty(unit.pointerValue,kAudioOutputUnitProperty_IsRunning,kAudioUnitScope_Global,0,&running,&size) || !running)stopped=YES;
++        }
++        if(!soundWasTaken && !stopped)return;
++        // Something the player is listening to keeps the sound; an idle session does not.
++        if(session.isOtherAudioPlaying) { AKLog(@"audio: not brought back (%@): another app is playing",why);return; }
++        BOOL (*restore)(void)=(BOOL (*)(void))dlsym(RTLD_DEFAULT,"TKWolkaraForeverRestoreGamePlayback");
++        if(!restore || !restore()) { AKLog(@"audio: not brought back (%@): the session is in use",why);return; }
++        OSStatus (*stop)(AudioUnit)=native("AudioOutputUnitStop"),(*start)(AudioUnit)=native("AudioOutputUnitStart");
++        OSStatus status=0;
++        for(NSValue *unit in units) { if(stop)stop(unit.pointerValue);OSStatus s=start?start(unit.pointerValue):-4;if(s)status=s; }
++        if(!status)soundWasTaken=NO;
++        AKLog(@"audio: brought back (%@) status=%d",why,(int)status);
++    }
++}
++static void watchForLostSound(void) {
++    static dispatch_once_t once;
++    dispatch_once(&once,^{
++        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;NSOperationQueue *main=NSOperationQueue.mainQueue;
++        [center addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:main usingBlock:^(NSNotification *note) {
++            BOOL began=[note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeBegan;
++            if(!began) { bringSoundBack(@"interruption ended");return; }
++            soundWasTaken=YES;
++            // A session taken by an app that then stays silent is never announced as free.
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)NSEC_PER_SEC),dispatch_get_main_queue(),^{
++                if(soundWasTaken && inFront)bringSoundBack(@"still in front");
++            });
++        }];
++        // By name: this adapter does not link UIKit.
++        [center addObserverForName:@"UIApplicationWillResignActiveNotification" object:nil queue:main usingBlock:^(NSNotification *note) {
++            (void)note;inFront=NO;
++        }];
++        [center addObserverForName:@"UIApplicationDidBecomeActiveNotification" object:nil queue:main usingBlock:^(NSNotification *note) {
++            (void)note;inFront=YES;bringSoundBack(@"back in front");
++        }];
++    });
++}
+ static OSStatus defaultOutput(UInt32 *device) {
+     if(AKAudioAvoidHAL()) {
+         if(!AVAudioSession.sharedInstance.currentRoute.outputs.count)return kAudioUnitErr_InvalidPropertyValue;
+@@ -197,16 +254,22 @@
+ }
+ OSStatus AudioOutputUnitStop(AudioUnit unit) {
+     if(AKNoAudioOutput()) return 0;
++    setPlaying(unit,NO);
+     OSStatus (*f)(AudioUnit)=native(__func__);return f?f(unit):-4;
+ }
+ OSStatus AudioOutputUnitStart(AudioUnit unit) {
+     if(AKNoAudioOutput()) { AKLogC("audio start skipped (TOLKARA_NO_AUDIO_OUTPUT)"); return 0; }
+     OSStatus (*f)(AudioUnit)=native(__func__);OSStatus s=f?f(unit):-4;AKLogC("audio start status=%d",(int)s);
++    if(!s && remoteOutput(unit)) {
++        watchForLostSound();
++        setPlaying(unit,YES);
++    }
+     AVAudioSession *session=AVAudioSession.sharedInstance;
+     AKLog(@"audio route types=%@ volume=%.2f sample_rate=%.0f channels=%lu",[session.currentRoute.outputs valueForKey:@"portType"],session.outputVolume,session.sampleRate,(unsigned long)session.outputNumberOfChannels);
+     return s;
+ }
+ OSStatus AudioComponentInstanceDispose(AudioComponentInstance instance) {
++    setPlaying(instance,NO);
+     OSStatus (*f)(AudioComponentInstance)=native(__func__);OSStatus s=f?f(instance):-4;
+     if(!s) {
+         NSMutableDictionary *probes=registeredProbes();
