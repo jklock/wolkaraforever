@@ -56,6 +56,10 @@ A provider tab without a key shows one **Set up CurseForge access** row; opening
 
 ![Add-On Manager](screenshots/ui-addons-myaddons.jpg)
 
+You can start several installs and updates at once. **In Progress** in **My Add-ons** lists them: two download at a time, one installs, and the rest wait their turn. Tap a ring to stop that add-on, or **Stop All**. They continue when you close the page, but keep WolkaraForever open until they finish.
+
+![Add-ons in progress](screenshots/ui-addons-progress.jpg)
+
 ## Back up or recover your interface
 
 Use **UI Manager** before large interface changes. **Gamepad UI** is first; the launcher keeps its state and re-applies `GamePadEnable` to the active Forever `Config.wtf` before every start, so the game rewriting that file on exit cannot lose the choice. The game's own gamepad settings are left exactly as it wrote them. Create a backup before restoring a selected backup if the interface becomes unusable. **Reset to Default Wow UI Configuration** resets only graphics and display settings. Recovery does not replace the game installation.

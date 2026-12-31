@@ -44,6 +44,7 @@ The following descriptions identify the state shown and the action that opens it
 | [Bundled](screenshots/ui-addons-bundled.jpg) | WolkaraRoue's version, archive digest and Install action. Opening this tab installs nothing. |
 | [Discover](screenshots/ui-addons-discover.jpg) | Provider discovery with the setup action when no CurseForge key is configured. |
 | [Browse](screenshots/ui-addons-browse.jpg) | Provider search and its setup state before a CurseForge key is configured. |
+| [In Progress](screenshots/ui-addons-progress.jpg) | Example add-ons in **My Add-ons**: two downloading, one installing and one waiting, each with the ring that stops it. |
 | [Settings](screenshots/ui-settings.jpg) | The launcher settings menu, including repair, diagnostics and About. |
 | [Add-on diagnostics](screenshots/ui-addon-diagnostics.jpg) | The event and input diagnostic switches and the log location. Both switches start off. |
 | [Settings after failure](screenshots/ui-settings-failed.jpg) | The same menu with Technical details available after a startup failure. |
@@ -102,8 +103,8 @@ button that starts, installs or repairs the game.
 | --- | --- | --- |
 | **Install Addons (Curse & Direct)** | Opens the [Add-On Manager](#add-on-manager) on **My Add-ons**. | Tap. Until a game is installed the row says "install game first" and is disabled. |
 | **Open Add-on Directory** | Opens the game's own `Interface/AddOns` folder in the Files picker, so you can drop a ZIP or a folder in. | Tap, then use **On My iPad** in the picker. |
-| **Backup Add-ons** | Writes the whole add-on folder into one ZIP under the game's `WTF/Backups`. | Tap; nothing is replaced and nothing is deleted. |
-| **Restore Add-ons** | Puts one of those backups back, replacing the add-on folder. | Tap, pick the backup, confirm **Replace**. |
+| **Backup Add-ons** | Writes the whole add-on folder into one ZIP under the game's `WTF/Backups`. The row shows how far it is. | Tap; nothing is replaced and nothing is deleted. |
+| **Restore Add-ons** | Puts one of those backups back, replacing the add-on folder. The row shows how far it is. | Tap, pick the backup, confirm **Replace**. |
 
 ### Input Manager card
 
@@ -315,12 +316,15 @@ One page with four tabs, a search field and a toolbar that changes with the tab.
 | **My Add-ons** | Everything installed, with its update state and one action per row. |
 | **Bundled** | Verified add-ons shipped with this WolkaraForever build. Each row offers its own explicit **Install** or **Update**; opening the tab changes nothing. |
 | **Discover** | Three provider lists — **Featured**, **Latest**, **Popular**. |
-| **Browse** | Provider search, with **Sort**, **Filters**, **Columns** and paging. |
+| **Browse** | Provider search, with **Sort**, **Filters**, **Columns** and paging. **Size** is the download size CurseForge gives, or a dash. |
 | Search field | Filters **My Add-ons**, or is the query on **Browse**. |
 | **+** (top right) | Imports one or more ZIPs from the Files picker. Each ZIP can contain several add-on folders with `.toc` files and is recorded as one package. Existing folders require confirmation before replacement. The page can update, disable or remove each managed package. |
 | ⟳ (top right) | Re-reads the installed add-ons and asks the provider about every linked package. |
 | ⚙️ (top right) | **Change CurseForge key…** and **Remove key**. Removal asks first and deletes the key from this device's Keychain only. |
-| **Update All** | Asks the provider about every eligible package and updates the ones with a newer file. It finishes when each archive has been written, so the rows settle together. |
+| **Update All** | Asks the provider about every eligible package and updates the ones with a newer file. It finishes when each archive has been written. |
+| **In Progress** | Every add-on being downloaded or installed, however it was started, with **Stop All**. Two download at a time and one installs; the rest wait their turn. They continue when the page is closed. |
+| The ring on a row | How far that add-on is: solid gold for the download, lighter gold for the install. Tapping it stops that add-on. It cannot be stopped for the moment in which files are moved into place. |
+| **Retry** | Starts a failed add-on again. Tapping the row of a failed install also offers **Remove from List**. |
 | **Select**, **Select All**, **Clear**, **Update Selected** | Appear once a row is ticked, for updating a few packages at once. |
 | **Group** | Puts add-ons into a named group in this list. |
 | Row state and action | One word about the update and the action that goes with it: **Update available · Update**, **Not checked yet · Update**, **Up to date**, **Checking… · Updating…**, **Downloading…**, **Check failed — retry · Retry**, **Check failed · Manage**, **Needs browser confirmation · Open**, **No linked project · Link**, **Update unavailable · Unavailable**, **Held back · Manage**. |

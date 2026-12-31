@@ -4,6 +4,7 @@
 #import "BattleNetSavedPassword.h"
 #import "BattleNetSession.h"
 #import "AddonManager.h"
+#import "AddonInstallQueue.h"
 #import "../Voice/VoiceViewController.h"
 #import "../Voice/VoiceTestViewController.h"
 #import "../Voice/ControllerTouchpadViewController.h"
@@ -254,6 +255,12 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // A Forever UI file operation is running (backup, reset, restore, gamepad).
     // The rows are disabled while it runs and every handler rechecks it.
     BOOL _uiOperation, _gamepadChangePending;
+    // A backup or restore of the add-ons, and the row that started it.
+    NSProgress *_addonProgress;
+    UIButton *_addonProgressButton;
+    NSTimer *_addonProgressTimer;
+    // The player chose to play once the add-ons being installed are done.
+    TKApp *_launchAfterAddons;
     BOOL _gamepadEnabled;
     // The game files are read once, when the launcher first appears. Not on every
     // appearance: leaving a popup used to send us straight back to the network.
@@ -592,6 +599,8 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         [_columns.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-24],
         [_columns.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48]
     ]];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(addonJobsChanged)
+        name:TKAddonInstallQueueDidChangeNotification object:TKAddonInstallQueue.shared];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground:)
         name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inactive:)
@@ -887,7 +896,8 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     });
 }
 - (void)launchReadyApp:(TKApp *)app {
-    if (_busy || _starting || _running || _sessionUsed || _browserSignInPresented || ![self inFront]) return;
+    if (_busy || _starting || _running || _sessionUsed || _browserSignInPresented || _addonProgress || ![self inFront]) return;
+    if (TKAddonInstallQueue.shared.activeCount) { [self askAboutAddonsBeforeStarting:app]; return; }
     // The login sheet asked for the saved password: that start goes straight to the game, which
     // asks for a password itself, and the keyboard's key types the one kept on this device.
     BOOL savedPassword=_useSavedPassword && [app.profile isEqual:@"wow-forever"];
@@ -1060,7 +1070,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _languageButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
     [self configureButton:_addonsButton title:_installation.app?WKLocalized(@"home.addons.install"):WKLocalized(@"home.addons.install.needsgame") filled:NO];
     _addonsButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
-    _addonsButton.enabled=_installation.app && !_busy && !_starting && !_running && !_sessionUsed;
+    _addonsButton.enabled=_installation.app && !_busy && !_starting && !_running && !_sessionUsed && !_addonProgress;
     // The recommendation row keeps its identifier and changes only its words and its
     // destination. It opens the Add-On Manager, which is where installing is explicit:
     // pressing this row never installs, disables, removes or updates anything by itself.
@@ -1078,14 +1088,14 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     _macEverButton.userInteractionEnabled=NO;
     [self configureButton:_addonsDirectoryButton title:_installation.app?WKLocalized(@"home.addons.directory"):WKLocalized(@"home.addons.directory.needsgame") filled:NO];
     _addonsDirectoryButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
-    _addonsDirectoryButton.enabled=_addonsButton.enabled;
+    _addonsDirectoryButton.enabled=_installation.app && !_busy && !_starting && !_running && !_sessionUsed;
     // Backup and Restore hold the whole add-on folder, so they need the same idle page the
     // rows above do - and Restore additionally waits for any other game-file operation, because
     // it replaces the folder.
     [self configureButton:_addonsBackupButton
         title:_installation.app?WKLocalized(@"home.addons.backup"):WKLocalized(@"home.addons.backup.needsgame") filled:NO];
     _addonsBackupButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
-    _addonsBackupButton.enabled=_addonsButton.enabled && !_uiOperation;
+    _addonsBackupButton.enabled=[self addonFileActionAllowed];
     [self configureButton:_addonsRestoreButton
         title:_installation.app?WKLocalized(@"home.addons.restore"):WKLocalized(@"home.addons.restore.needsgame") filled:NO];
     _addonsRestoreButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
@@ -1302,7 +1312,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
         }
     }
     _stateLabel.text=title; _detailLabel.text=detail;
-    [self configureButton:_primaryButton title:action filled:YES]; _primaryButton.enabled=enabled;
+    [self configureButton:_primaryButton title:action filled:YES]; _primaryButton.enabled=enabled && !_addonProgress;
     _refreshItem.enabled=!_busy && !_sessionUsed && !_starting && !_running;
     for (UIButton *button in @[_editionButton,_preferencesButton,_addonsButton,_macEverButton,_addonsDirectoryButton,
                                 _addonsBackupButton,_addonsRestoreButton,
@@ -1311,6 +1321,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
                                 _batterySaverButton,
                                 _layoutCreateButton,_interfaceSetupButton,_layoutRestoreButton,_layoutBackupButton])
         [self stylePlainButton:button];
+    [self showAddonProgress];
     [self stylePrimaryButton];
     _diagnosticsButton.tintColor=_diagnosticsButton.enabled?Gold():RowGrey();
     if (_busy) [_activity startAnimating]; else [_activity stopAnimating];
@@ -2633,7 +2644,93 @@ static NSString *ElementLabel(NSString *element) {
 // The add-on rows' one rule, written once: the game must be there, nothing may be starting or
 // running, and no other file operation may be in flight.
 - (BOOL)addonFileActionAllowed {
-    return _installation.app && !_busy && !_starting && !_running && !_sessionUsed && !_uiOperation;
+    return _installation.app && !_busy && !_starting && !_running && !_sessionUsed && !_uiOperation &&
+        !TKAddonInstallQueue.shared.activeCount;
+}
+
+- (NSProgress *)beginAddonProgressOn:(UIButton *)button {
+    _uiOperation=YES; _addonProgressButton=button;
+    _addonProgress=[NSProgress discreteProgressWithTotalUnitCount:1];
+    __weak TKWoWViewController *weakSelf=self;
+    _addonProgressTimer=[NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+        if (weakSelf) [weakSelf showAddonProgress]; else [timer invalidate];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_addonProgressTimer forMode:NSRunLoopCommonModes];
+    [self render];
+    return _addonProgress;
+}
+- (void)endAddonProgress {
+    [_addonProgressTimer invalidate]; _addonProgressTimer=nil;
+    _addonProgress=nil; _addonProgressButton=nil; _uiOperation=NO;
+    [self render];
+}
+// The add-on rows say how far their own work is: a line that fills along the bottom, and a
+// percentage at the end.
+- (void)showAddonProgress {
+    TKAddonInstallQueue *queue=TKAddonInstallQueue.shared;
+    NSString *(^percent)(double)=^(double fraction) {
+        return [NSNumberFormatter localizedStringFromNumber:@(fraction) numberStyle:NSNumberFormatterPercentStyle];
+    };
+    NSUInteger jobs=queue.activeCount;
+    [self showProgress:jobs?queue.fraction:-1
+        text:jobs?percent(queue.fraction):nil title:jobs?WKLocalizedFormat(@"home.addons.inProgress",(unsigned long)jobs):nil on:_addonsButton];
+    for (UIButton *button in @[_addonsBackupButton,_addonsRestoreButton]) {
+        BOOL working=button==_addonProgressButton;
+        double done=working?_addonProgress.fractionCompleted:-1;
+        [self showProgress:done text:working?percent(done):nil
+            title:working?WKLocalized(button==_addonsBackupButton?@"home.addons.backup.working":@"home.addons.restore.working"):nil on:button];
+    }
+}
+- (void)showProgress:(double)fraction text:(NSString *)text title:(NSString *)title on:(UIButton *)button {
+    static const NSInteger LineTag=7101, TextTag=7102;
+    UIProgressView *line=[button viewWithTag:LineTag];
+    UILabel *label=[button viewWithTag:TextTag];
+    if (fraction<0) { [line removeFromSuperview]; [label removeFromSuperview]; button.accessibilityValue=nil; return; }
+    if (!line) {
+        line=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault]; line.tag=LineTag;
+        line.progressTintColor=Gold(); line.trackTintColor=UIColor.clearColor; line.isAccessibilityElement=NO;
+        label=Label(13,UIFontWeightRegular,Muted()); label.tag=TextTag; label.isAccessibilityElement=NO;
+        for (UIView *view in @[line,label]) { view.translatesAutoresizingMaskIntoConstraints=NO; view.userInteractionEnabled=NO; [button addSubview:view]; }
+        [NSLayoutConstraint activateConstraints:@[
+            [line.leadingAnchor constraintEqualToAnchor:button.leadingAnchor constant:12],
+            [line.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-12],
+            [line.bottomAnchor constraintEqualToAnchor:button.bottomAnchor],
+            [label.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-12],
+            [label.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+        ]];
+    }
+    line.progress=(float)fraction; label.text=text; button.accessibilityValue=text;
+    if (title && ![button.configuration.title isEqual:title]) {
+        UIButtonConfiguration *configuration=button.configuration;
+        configuration.title=title; configuration.baseForegroundColor=Gold();
+        button.configuration=configuration;
+    }
+}
+- (void)addonJobsChanged {
+    BOOL active=TKAddonInstallQueue.shared.activeCount>0;
+    // The rows that wait for the add-ons change only when the last one ends or the first begins.
+    if (active==_addonsBackupButton.enabled || !active) [self render]; else [self showAddonProgress];
+    if (active || !_launchAfterAddons) return;
+    TKApp *app=_launchAfterAddons; _launchAfterAddons=nil;
+    if (!self.presentedViewController && self.view.window && self.navigationController.topViewController==self) [self launchReadyApp:app];
+}
+// The game reads its add-on folder as it starts, so it does not start while that is changing.
+- (void)askAboutAddonsBeforeStarting:(TKApp *)app {
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"home.addons.busy.title")
+        message:WKLocalized(@"home.addons.busy.message") preferredStyle:UIAlertControllerStyleAlert];
+    __weak TKWoWViewController *weakSelf=self;
+    void (^playAfter)(BOOL)=^(BOOL stop) {
+        TKWoWViewController *self=weakSelf; if(!self) return;
+        self->_launchAfterAddons=app;
+        if (stop) [TKAddonInstallQueue.shared stopAll];
+        [self addonJobsChanged];
+    };
+    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"home.addons.busy.wait") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) { playAfter(NO); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"home.addons.busy.stop") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) { playAfter(YES); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.cancel") style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *a) {
+        TKWoWViewController *self=weakSelf; if (self) self->_launchAfterAddons=nil;
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 // The whole add-on folder as one ZIP. This is the only thing in the app that archives add-ons,
@@ -2645,14 +2742,16 @@ static NSString *ElementLabel(NSString *element) {
     NSString *addons=[self addOnsDirectoryWithError:&error];
     if (!addons) { [self presentAddonsUnavailable:error]; return; }
     WKLog("ui", @"addons backup: starting");
-    _uiOperation=YES; [self render];
+    NSProgress *progress=[self beginAddonProgressOn:_addonsBackupButton];
     __weak TKWoWViewController *weakSelf=self;
     dispatch_async(TKForeverUIQueue(), ^{
         NSError *failure=nil;
+        [progress becomeCurrentWithPendingUnitCount:1];
         NSString *name=TKAddonBackupCreate(addons,&failure);
+        [progress resignCurrent];
         dispatch_async(dispatch_get_main_queue(), ^{
             TKWoWViewController *self=weakSelf; if(!self) return;
-            self->_uiOperation=NO; [self render];
+            [self endAddonProgress];
             if (name) {
                 WKLog("ui", @"addons backup: wrote a snapshot");
                 [self presentMessage:WKLocalized(@"home.addons.backup.done.title")
@@ -2706,16 +2805,18 @@ static NSString *ElementLabel(NSString *element) {
     [self presentSheet:confirm anchor:_addonsRestoreButton];
 }
 - (void)performAddonRestoreNamed:(NSString *)name addons:(NSString *)addons {
-    if (_busy || _starting || _running || _sessionUsed || _uiOperation) return;
+    if (![self addonFileActionAllowed]) return;
     WKLog("ui", @"addons restore: starting");
-    _uiOperation=YES; [self render];
+    NSProgress *progress=[self beginAddonProgressOn:_addonsRestoreButton];
     __weak TKWoWViewController *weakSelf=self;
     dispatch_async(TKForeverUIQueue(), ^{
         NSError *failure=nil;
+        [progress becomeCurrentWithPendingUnitCount:1];
         BOOL restored=TKAddonBackupRestore(name,addons,&failure);
+        [progress resignCurrent];
         dispatch_async(dispatch_get_main_queue(), ^{
             TKWoWViewController *self=weakSelf; if(!self) return;
-            self->_uiOperation=NO; [self render];
+            [self endAddonProgress];
             if (restored) {
                 WKLog("ui", @"addons restore: completed from the selected snapshot");
                 [self presentMessage:WKLocalized(@"home.addons.restore.done.title")

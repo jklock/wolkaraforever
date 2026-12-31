@@ -505,8 +505,12 @@ static void LiveCancelWithOlderRelease(NSDictionary *project, NSString *document
     [bulk cancelBulkUpdate];
     LiveCheck([[bulk valueForKey:@"bulkCancelled"] boolValue], @"live Update All recorded the cancellation");
     BOOL settled = LiveWait(45.0, ^BOOL { return ![[bulk valueForKey:@"bulkUpdating"] boolValue]; });
-    LiveCheck(settled && [LiveRecord(bulkStore, row.identifier).provider[TKAddonProviderFileID] isEqual:newID],
-              @"the in-flight live update settled and committed the current release");
+    LiveCheck(settled && [LiveRecord(bulkStore, row.identifier).provider[TKAddonProviderFileID] isEqual:oldID],
+              @"the stopped live update left the installed release alone");
+    [bulk runBulkUpdate:@[LiveRecord(bulkStore, row.identifier)]];
+    LiveCheck(LiveWait(45.0, ^BOOL { return ![[bulk valueForKey:@"bulkUpdating"] boolValue]; }) &&
+              [LiveRecord(bulkStore, row.identifier).provider[TKAddonProviderFileID] isEqual:newID],
+              @"and a subsequent Update All commits the current release");
 }
 
 BOOL TKAddonHubLiveRequested(void) {
@@ -967,22 +971,22 @@ BOOL TKAddonHubLiveRun(UIWindow *window, void (^capture)(NSString *name)) {
                     return [page updateResultForRecord:LiveRecord(store, @"APIInstalled")] == TKAddonUpdateResultUpdateAvailable;
                 }), @"a managed package sees the newly available release during Check for Updates");
                 capture(@"fixture-hub-update-available");
-                NSUInteger queuedRequests = FixtureRequestsForPath(@"/v1/mods/903/files");
                 [page runBulkUpdate:@[first, second]];
                 LiveCheck([[page valueForKey:@"bulkUpdating"] boolValue], @"Update All enters the active state with two rows");
+                capture(@"fixture-hub-updating");
                 [page cancelBulkUpdate];
                 LiveCheck(LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }),
                           @"Update All settles after cancellation");
-                LiveCheck([LiveRecord(store, @"APIInstalled").provider[TKAddonProviderFileID] isEqual:@1002],
-                          @"the already in-flight transaction is allowed to finish");
-                LiveCheck(FixtureRequestsForPath(@"/v1/mods/903/files") == queuedRequests &&
-                          !LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID],
-                          @"cancellation prevents the queued row from starting or mutating");
+                LiveCheck([LiveRecord(store, @"APIInstalled").provider[TKAddonProviderFileID] isEqual:@1001],
+                          @"the update that was in flight changed nothing");
+                LiveCheck(LiveRecord(store, @"CancelQueued") && !LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID],
+                          @"and neither did the one beside it");
                 TKAddonRecord *remaining = LiveRecord(store, @"CancelQueued");
-                if (remaining) [page runBulkUpdate:@[remaining]];
+                if (remaining) [page runBulkUpdate:@[LiveRecord(store, @"APIInstalled"), remaining]];
                 LiveCheck(remaining != nil && LiveWait(15.0, ^BOOL { return ![[page valueForKey:@"bulkUpdating"] boolValue]; }) &&
+                          [LiveRecord(store, @"APIInstalled").provider[TKAddonProviderFileID] isEqual:@1002] &&
                           [LiveRecord(store, @"CancelQueued").provider[TKAddonProviderFileID] isEqual:@1303],
-                          @"a subsequent Update All can complete and commit its queued row");
+                          @"a subsequent Update All completes and commits both rows");
             }
         } else {
             LiveCancelWithOlderRelease(installProject, documents);

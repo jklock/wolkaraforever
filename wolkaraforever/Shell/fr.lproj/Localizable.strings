@@ -100,6 +100,13 @@
 "home.addons.restore.confirm.title" = "Remplacer le dossier des addons ?";
 "home.addons.restore.confirm.message" = "Tout le contenu de Interface/AddOns sera remplacé par %@.";
 "home.addons.restore.action" = "Remplacer";
+"home.addons.inProgress" = "Addons · %lu en cours";
+"home.addons.backup.working" = "Sauvegarde des addons…";
+"home.addons.restore.working" = "Restauration des addons…";
+"home.addons.busy.title" = "Des addons sont en cours d’installation";
+"home.addons.busy.message" = "Le jeu peut se lancer tout seul une fois qu’ils sont installés.";
+"home.addons.busy.wait" = "Attendre, puis jouer";
+"home.addons.busy.stop" = "Les arrêter et jouer";
 "home.addons.restore.done.title" = "Addons restaurés";
 "home.addons.restore.done.message" = "Interface/AddOns contient maintenant le contenu de %@.";
 "home.addons.restore.failed.title" = "Impossible de restaurer les addons";
@@ -573,7 +580,6 @@
 "addons.installLatest" = "Installer le dernier fichier compatible";
 "addons.noDistribution" = "%@\n\nCe projet n’autorise pas les téléchargements par l’API CurseForge. Ouvrez sa page pour l’installer à la main, ou importez le ZIP.";
 "addons.openProject" = "Ouvrir la page du projet";
-"addons.downloading" = "Téléchargement de %@…";
 "addons.error.incompleteFile" = "CurseForge a renvoyé une fiche de fichier incomplète.";
 "addons.error.noArchive" = "CurseForge n’a renvoyé aucune archive.";
 "addons.error.providerTitle" = "Échec de la requête CurseForge";
@@ -639,7 +645,6 @@
 • %@";
 "addons.update.none" = "Aucune mise à jour disponible.";
 "addons.update.partialFailure" = "%lu paquet(s) n’ont pas pu être mis à jour. Les autres ont été mis à jour.";
-"addons.update.working" = "Mise à jour de %@…";
 "addons.update.workingMany" = "Mise à jour…";
 "addons.update.noProvider" = "Ce paquet n’a pas d’identité CurseForge : il ne peut pas être mis à jour depuis le fournisseur.";
 "addons.installedUnverified" = "%@ installé. Son TOC ne déclare pas la version d’interface de Forever : il est marqué non vérifié. Il est installé et utilisable.";
@@ -788,6 +793,15 @@
 /* Add-on Hub : actions. */
 "addons.action.open" = "Ouvrir";
 "addons.action.link" = "Lier";
+"addons.column.size" = "Taille";
+"addons.size" = "Taille du téléchargement : %@";
+"addons.job.waiting" = "En attente…";
+"addons.job.downloading" = "%@ sur %@";
+"addons.job.inProgress" = "En cours";
+"addons.job.stop" = "Arrêter %@";
+"addons.job.stopAll" = "Tout arrêter";
+"addons.job.dismiss" = "Retirer de la liste";
+"addons.job.gone" = "Cet addon n’est plus installé.";
 "addons.action.cancel" = "Annuler";
 
 /* Add-on Hub : commandes de Mes add-ons. */

@@ -160,7 +160,10 @@ final class TKAddonBackupArchive: NSObject {
         do {
             let archive = try Archive(url: temporary, accessMode: .create)
             let date = Date()
+            // Joins the caller's current progress, if there is one.
+            let progress = Progress(totalUnitCount: entries.reduce(0) { $0 + Int64($1.size) + TKAddonArchive.entryCost })
             for entry in entries {
+                defer { progress.completedUnitCount += Int64(entry.size) + TKAddonArchive.entryCost }
                 if entry.isDirectory {
                     try archive.addEntry(with: entry.path, type: .directory, uncompressedSize: Int64(0),
                                          modificationDate: date, permissions: 0o755,

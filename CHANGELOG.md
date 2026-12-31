@@ -33,6 +33,14 @@
 - **The game's sound comes back after something else takes it.** When another app took the audio
   session and iOS never announced it free, the game stayed silent until a restart. Its sound now
   returns on its own, unless another app is playing or push to talk is in use.
+- **Add-ons install through a queue, with progress on each row.** Any number of add-ons can be
+  started: two download at a time and one installs, and closing the Add-On Manager no longer loses
+  track of them. Each row shows a ring that fills as the add-on downloads and installs, stops it
+  when tapped, and offers **Retry** if it fails. **My Add-ons** lists everything in progress, with
+  **Stop All**. Stopping **Update All** now also stops the update in flight. **Browse** and
+  available updates show the download size CurseForge gives. **Backup Add-ons** and **Restore
+  Add-ons** show how far they are, and **Play** asks first while add-ons are still installing.
+
 - **Large add-ons can be installed.** A ZIP may now be 2 GiB, 4 GiB unpacked, with 100,000 files,
   instead of 128 MiB, 512 MiB and 20,000, which voice packs exceeded. Installing first checks that
   there is enough free storage. **Backup Add-ons** has the same limits, so every backup it writes

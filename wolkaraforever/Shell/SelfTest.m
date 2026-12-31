@@ -1394,7 +1394,7 @@ static UIView *AKSelfTestFind(UIView *view, NSString *identifier) {
 - (void)fetchDiscover;
 - (void)beginBrowse;
 - (void)installMod:(NSDictionary *)projectEntry;
-- (UIAlertController *)providerErrorAlert:(NSError *)error;
+- (UIAlertController *)failedJobSheet:(TKAddonInstallJob *)job;
 @end
 
 static void AKSelfTestRunAddonsPage(AKSelfTestRecorder *recorder) {
@@ -1691,12 +1691,13 @@ static void AKSelfTestRunAddonsPage(AKSelfTestRecorder *recorder) {
                     _:@"Load more is a named row of the page"];
     [page setValue:@[] forKey:@"_results"]; [page setValue:@(0) forKey:@"_totalCount"];
     [page setValue:@(TKAddonHubTabMyAddOns) forKey:@"_tab"];
-    NSMutableSet<NSString *> *inFlight = [page valueForKey:@"_downloadingPackages"];
-    [inFlight addObject:fixture.uuid];
+    NSString *jobKey = [NSString stringWithFormat:@"project:%@", fixture.provider[TKAddonProviderProjectID]];
+    [TKAddonInstallQueue.shared addKey:jobKey name:@"Fixture" size:0 details:nil
+        prepare:^(TKAddonJobRequest found) { (void)found; } install:^BOOL(NSURL *archive, NSError **error) { (void)archive; (void)error; return NO; } completion:nil];
     [recorder check:[page updateResultForRecord:fixture] == TKAddonUpdateResultDownloading
                     _:@"a package whose archive is in flight reads as downloading"];
     [page startRowActionForRecord:fixture];
-    [recorder check:![(NSSet *)[page valueForKey:@"_downloadingPackages"] containsObject:fixture.uuid]
+    [recorder check:![TKAddonInstallQueue.shared jobForKey:jobKey]
                     _:@"and cancelling it clears that state instead of leaving it stuck"];
 
     // --- the provider tabs draw a named state, and a result draws as its own project row
@@ -1764,12 +1765,16 @@ static void AKSelfTestRunAddonsPage(AKSelfTestRecorder *recorder) {
                                                                verb:WKLocalized(@"addons.updateAll")];
     [recorder check:[bulkSheet.message containsString:(owned.name ?: owned.identifier)]
                     _:@"a multi-package update names the packages it will replace"];
-    // A provider failure is one sentence and one acknowledgement, from a builder the page uses.
-    UIAlertController *providerAlert = [page providerErrorAlert:[NSError errorWithDomain:NSURLErrorDomain
-        code:NSURLErrorNotConnectedToInternet userInfo:@{NSLocalizedDescriptionKey:@"offline"}]];
-    [recorder check:[providerAlert.title isEqual:WKLocalized(@"addons.error.providerTitle")] &&
-                   [providerAlert.message isEqual:@"offline"] && providerAlert.actions.count == 1
-                    _:@"a provider failure shows its reason with one acknowledgement"];
+    // A failed install says why, and can be tried again or taken off the list.
+    TKAddonInstallJob *failedJob = [TKAddonInstallJob new];
+    [failedJob setValue:@"Fixture" forKey:@"name"];
+    [failedJob setValue:@(TKAddonJobFailed) forKey:@"state"];
+    [failedJob setValue:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet
+        userInfo:@{NSLocalizedDescriptionKey:@"offline"}] forKey:@"error"];
+    UIAlertController *failedSheet = [page failedJobSheet:failedJob];
+    [recorder check:[failedSheet.title isEqual:@"Fixture"] && [failedSheet.message isEqual:@"offline"] &&
+                   failedSheet.actions.count == 3
+                    _:@"a failed install shows its reason, Retry and a way off the list"];
 
     // --- selection, and the bulk control's own state. Nothing here touches a file.
     [page selectAll];

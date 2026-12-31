@@ -67,6 +67,8 @@ wolkaraforever/WoW/AddonDiagnosticsViewController.h launcher/WoW/AddonDiagnostic
 wolkaraforever/WoW/AddonDiagnosticsViewController.m launcher/WoW/AddonDiagnosticsViewController.m add
 wolkaraforever/WoW/AddonHubLog.h launcher/WoW/AddonHubLog.h add
 wolkaraforever/WoW/AddonHubLog.m launcher/WoW/AddonHubLog.m add
+wolkaraforever/WoW/AddonInstallQueue.h launcher/WoW/AddonInstallQueue.h add
+wolkaraforever/WoW/AddonInstallQueue.m launcher/WoW/AddonInstallQueue.m add
 wolkaraforever/WoW/AddonManager.h launcher/WoW/AddonManager.h add
 wolkaraforever/WoW/AddonManager.m launcher/WoW/AddonManager.m add
 wolkaraforever/WoW/AddonPackage.swift launcher/WoW/AddonPackage.swift add
@@ -110,6 +112,7 @@ wolkaraforever/WoW/tests/addon_hub_live.m tests/addon_hub_live.m add
 wolkaraforever/WoW/tests/addon_hub_live_main.m tests/addon_hub_live_main.m add
 wolkaraforever/WoW/tests/test_addon_archive.swift tests/test_addon_archive.swift add
 wolkaraforever/WoW/tests/test_addon_import.m tests/test_addon_import.m add
+wolkaraforever/WoW/tests/test_addon_install_queue.m tests/test_addon_install_queue.m add
 wolkaraforever/WoW/tests/test_addon_package.swift tests/test_addon_package.swift add
 wolkaraforever/WoW/tests/test_addon_resolver.m tests/test_addon_resolver.m add
 wolkaraforever/WoW/tests/test_battlenet_saved_password.m tests/test_battlenet_saved_password.m add
