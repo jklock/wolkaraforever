@@ -37,7 +37,9 @@ path.write_bytes(data)
 archive('file-directory', [('Fixture/a', b'file'), ('Fixture/a/b', b'child')])
 
 archive('oversized-file', [('Fixture/large', b'0' * (64 * 1024 * 1024 + 1))])
-archive('too-many', [(f'Fixture/{i}', b'') for i in range(20_001)])
+archive('too-many', [(f'Fixture/{i}', b'') for i in range(100_001)])
+# The shape of a voice pack: more files than the old 20,000 limit, small and already compressed.
+archive('voice-pack', [('Voice/Voice.toc', toc)] + [(f'Voice/audio/{i}.ogg', b'x') for i in range(25_000)], zipfile.ZIP_STORED)
 
 # An entry whose mode says FIFO. ZIPFoundation cannot see it as anything but an ordinary
 # file, so what must land on disk is a regular file with the entry's bytes in it - never a

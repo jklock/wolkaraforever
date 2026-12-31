@@ -8,6 +8,11 @@
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **Large add-ons can be installed.** A ZIP may now be 2 GiB, 4 GiB unpacked, with 100,000 files,
+  instead of 128 MiB, 512 MiB and 20,000, which voice packs exceeded. Installing first checks that
+  there is enough free storage. **Backup Add-ons** has the same limits, so every backup it writes
+  can be restored, and no longer holds the whole add-on folder in memory.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.

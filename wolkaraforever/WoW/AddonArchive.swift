@@ -3,10 +3,14 @@ import ZIPFoundation
 
 @objc(TKAddonArchive)
 final class TKAddonArchive: NSObject {
-    private static let compressedLimit: UInt64 = 128 * 1024 * 1024
-    private static let expandedLimit: UInt64 = 512 * 1024 * 1024
-    private static let fileLimit: UInt64 = 64 * 1024 * 1024
-    private static let entryLimit = 20_000
+    // Sized for voice packs, which hold tens of thousands of small, already compressed audio
+    // files: one of Spoken's is 24,521 files and 729 MiB. Everything is streamed, so these
+    // bound storage rather than memory. A backup keeps to the same limits, so that this can
+    // always unpack it again.
+    private static let compressedLimit: UInt64 = 2 * 1024 * 1024 * 1024
+    static let expandedLimit: UInt64 = 4 * 1024 * 1024 * 1024
+    static let fileLimit: UInt64 = 64 * 1024 * 1024
+    static let entryLimit = 100_000
 
     private static func failure(_ message: String, _ output: NSErrorPointer) -> Bool {
         output?.pointee = NSError(domain: "WolkaraForever.AddOns", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -50,11 +54,17 @@ final class TKAddonArchive: NSObject {
             // so a malformed size cannot overflow and terminate the importer.
             guard entry.compressedSize <= compressedLimit - compressed,
                   entry.uncompressedSize <= expandedLimit - expanded else {
-                return failure("The ZIP archive exceeds limits or contains colliding paths.", output)
+                return failure("The ZIP archive is over the limit of 2 GiB, or 4 GiB unpacked.", output)
             }
             compressed += entry.compressedSize; expanded += entry.uncompressedSize
-            guard paths.insert(entry.path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { return failure("The ZIP archive exceeds limits or contains colliding paths.", output) }
+            guard paths.insert(entry.path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { return failure("The ZIP archive contains colliding paths.", output) }
             entries.append(entry)
+        }
+        // Storage is given out in 4 KiB pieces, which adds up over many small files.
+        let needed = expanded + UInt64(entries.count) * 4096
+        let volume = try? directoryURL.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        if let free = volume?.volumeAvailableCapacity, UInt64(max(free, 0)) < needed {
+            return failure("There is not enough free storage to unpack this add-on.", output)
         }
         var expandedForReal: UInt64 = 0
         do {
