@@ -1,0 +1,23 @@
+# Give the guest the presented game folder from getcwd too.
+#
+# The host may give a deep game folder a shorter name; see ShortGamePath.h. The hook is
+# installed only then, so an ordinary install keeps the system getcwd.
+
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -13,6 +13,7 @@
+ #include "GuestProcesses.h"
+ #include "GuestRemote.h"
+ #include "GuestPaths.h"
++#include "ShortGamePath.h"
+ #include "GuestVMBudget.h"
+ #include "GuestSoftwareVM.h"
+ #include "NativeGuestPolicy.h"
+@@ -1103,6 +1104,7 @@
+     HOOK("dladdr",guest_dladdr); HOOK("dlsym",guest_dlsym);
+     HOOK("dlopen",guest_dlopen); HOOK("dlclose",guest_dlclose); HOOK("dlerror",guest_dlerror);
+     HOOK("system",guest_system); HOOK("popen",guest_popen); HOOK("posix_spawn",guest_posix_spawn);
++    if (tk_game_folder_presented()) HOOK("getcwd",tk_presented_getcwd);
+     HOOK("exit",guest_exit); HOOK("_exit",guest_quick_exit); HOOK("_Exit",guest_quick_exit); HOOK("abort",guest_abort);
+     if (trace_guest || case_insensitive_files || gsv_enabled()) {
+         HOOK("open",guest_open); HOOK("openat",guest_openat); HOOK("stat",guest_stat); HOOK("lstat",guest_lstat);

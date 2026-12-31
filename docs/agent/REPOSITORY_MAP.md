@@ -42,6 +42,7 @@ repository root.
 | `Chat/` | The chat composer, overlaid into `translation/AppKit/`. |
 | `NetworkHealth/` | The opt-in anonymous TCP health counter, overlaid into `runtime/`. |
 | `AddonIndex/` | The add-on folder read once in bulk, answering the guest's walks while it starts; overlaid into `runtime/`. |
+| `GamePath/` | A shorter path to a game folder that lies too deep, as inside LiveContainer; overlaid into `runtime/`. |
 | `AppKit/` | Its test only; the AppKit adapter sources live in `Touch/` and `Chat/`. |
 | `Addons/` | The packaged add-on artifact the launcher installs. |
 | `patches/` | The maintained patches against the pinned engine — the only way `platform/` behaviour changes. |

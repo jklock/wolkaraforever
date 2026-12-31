@@ -297,6 +297,11 @@ wolkaraforever/AddonIndex/AddonIndex.c runtime/AddonIndex.c add
 wolkaraforever/AddonIndex/AddonIndex.h runtime/AddonIndex.h add
 wolkaraforever/AddonIndex/tests/test_addon_index.c tests/test_addon_index.c add
 #
+# GamePath: a shorter name for a game folder that lies too deep
+wolkaraforever/GamePath/ShortGamePath.h runtime/ShortGamePath.h add
+wolkaraforever/GamePath/ShortGamePath.m runtime/ShortGamePath.m add
+wolkaraforever/GamePath/tests/test_short_game_path.m tests/test_short_game_path.m add
+#
 # Input: any button, on any controller, in one stream (diagnostic)
 wolkaraforever/Input/ControllerCommandIngress.h launcher/Input/ControllerCommandIngress.h add
 wolkaraforever/Input/ControllerCommandIngress.m launcher/Input/ControllerCommandIngress.m add
