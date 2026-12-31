@@ -95,6 +95,9 @@ FOUNDATION_EXPORT NSSet<NSString *> *TKForeverUIGraphicsCVars(void);
 
 // The Forever installation's WTF directory. Creates it only when asked, and
 // only inside the working directory. Nil when the path cannot be resolved.
+// The WoW accounts of the last Battle.net login, as the game lists them in accountList
+// ("WoW1|!WoW2|", the mark is the one used last). Empty before a first login.
++ (NSArray<NSString *> *)gameAccountsInWorkingDirectory:(NSString *)directory;
 + (nullable NSString *)wtfDirectoryInWorkingDirectory:(NSString *)directory
                                                create:(BOOL)create
                                                 error:(NSError **)error;

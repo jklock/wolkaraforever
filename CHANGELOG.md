@@ -8,6 +8,9 @@
   code, and all of it counted against the app's memory limit. The reservation is now twice the code
   size of the largest installed game, 192 MiB for the current Forever client. It stays as it was
   when the size is unknown or an application brings libraries or a code pool of its own.
+- **Choose one WoW account and skip the game's account list.** With more than one WoW account on a
+  Battle.net login, the **Battle.net Login (Experimental)** sheet offers **WoW account**. The choice
+  goes to the game with the sign-in, as the Battle.net app does. **Ask every time** stays the default.
 
 - **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
