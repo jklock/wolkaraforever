@@ -371,6 +371,21 @@ inWorkingDirectory:(NSString *)directory
     return assignments == 1 && enabled;
 }
 
++ (NSArray<NSString *> *)gameAccountsInWorkingDirectory:(NSString *)directory {
+    NSString *wtf = [self wtfDirectoryInWorkingDirectory:directory create:NO error:nil];
+    NSString *text = wtf ? TKReadConfig([wtf stringByAppendingPathComponent:@"Config.wtf"], NULL) : nil;
+    NSMutableOrderedSet<NSString *> *accounts = [NSMutableOrderedSet new];
+    // Every kind of line ending: a file copied from Windows has a return before each newline.
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if (!TKNameIs(TKCVarName(line), @"accountList")) continue;
+        for (NSString *entry in [TKCVarValue(line) componentsSeparatedByString:@"|"]) {
+            NSString *name = [entry hasPrefix:@"!"] ? [entry substringFromIndex:1] : entry;
+            if (name.length && name.length <= 32) [accounts addObject:name];
+        }
+    }
+    return accounts.array;
+}
+
 + (BOOL)resetGraphicsInWorkingDirectory:(NSString *)directory error:(NSError **)error {
     NSString *wtf = [self wtfDirectoryInWorkingDirectory:directory create:NO error:error];
     if (!wtf) return NO;

@@ -1429,6 +1429,7 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     // Everything this feature kept goes: the browser session, any pending launch ticket, and the
     // saved password - it is part of the same feature, not a general keyboard setting.
     [TKBattleNetSavedPassword forget];
+    [TKBattleNetSession setGameAccount:nil];
     [TKBattleNetBrowser clearSavedSignInWithCompletion:^{
         self->_browserSignInPresented=NO;
         [self render];
@@ -1499,6 +1500,12 @@ static dispatch_queue_t TKForeverUIQueue(void) {
             style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             if (stay) [self turnOffStaySignedIn]; else [self confirmStaySignedIn];
         }]];
+        NSString *account=[TKBattleNetSession gameAccount];
+        if (account || [self gameAccounts].count>1)
+            [sheet addAction:[UIAlertAction actionWithTitle:WKLocalizedFormat(@"login.account.row", account ?: WKLocalized(@"login.account.ask"))
+                style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                [self chooseGameAccount];
+            }]];
     }
     if (saved) {
         [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"login.savedPassword.forget")
@@ -1509,6 +1516,27 @@ static dispatch_queue_t TKForeverUIQueue(void) {
     [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"login.clear") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         [self clearBrowserLoginDataWithMessage:YES];
     }]];
+    [self presentSheet:sheet anchor:_browserLoginButton];
+}
+- (NSArray<NSString *> *)gameAccounts {
+    TKApp *app=_installation.app;
+    NSString *directory=app ? [_library workingDirectoryForApp:app error:nil] : nil;
+    return directory ? [TKForeverUI gameAccountsInWorkingDirectory:directory] : @[];
+}
+- (void)chooseGameAccount {
+    NSString *current=[TKBattleNetSession gameAccount];
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:WKLocalized(@"login.account.title")
+        message:WKLocalized(@"login.account.message") preferredStyle:UIAlertControllerStyleActionSheet];
+    void (^add)(NSString *, NSString *)=^(NSString *title, NSString *account) {
+        BOOL selected=account ? [account isEqual:current] : !current;
+        [sheet addAction:[UIAlertAction actionWithTitle:selected ? [@"✓ " stringByAppendingString:title] : title
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [TKBattleNetSession setGameAccount:account];
+        }]];
+    };
+    add(WKLocalized(@"login.account.ask"), nil);
+    for (NSString *account in [self gameAccounts]) add(account, account);
+    [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentSheet:sheet anchor:_browserLoginButton];
 }
 - (void)confirmStaySignedIn {

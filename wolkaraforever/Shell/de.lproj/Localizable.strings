@@ -932,6 +932,10 @@
 "login.savedPassword.forget.confirm" = "Löschen";
 "login.savedPassword.failed.title" = "Das Passwort wurde nicht gesichert";
 "login.savedPassword.failed" = "Dieses Gerät hat das Passwort nicht behalten: Es braucht einen Code, und der Schlüssel braucht den Schlüsselbund-Zugriff dieses Builds. Die Anmeldung ist trotzdem erfolgt, das Passwort wird aber erneut abgefragt.";
+"login.account.row" = "WoW-Account: %@";
+"login.account.ask" = "Jedes Mal fragen";
+"login.account.title" = "WoW-Account";
+"login.account.message" = "Mit welchem Account das Spiel nach der Anmeldung weitermacht. Gilt, wenn du über Angemeldet bleiben oder die Battle.net-Seite angemeldet wirst.";
 "login.stay.turnOn" = "Angemeldet bleiben";
 "login.stay.turnOff" = "Nicht mehr angemeldet bleiben";
 "login.stay.title" = "Angemeldet bleiben?";

@@ -1,0 +1,47 @@
+# Let go of the game's file locks while the app is in the background.
+#
+# iOS ends an app suspended with such a lock (0xdead10cc); see BackgroundLocks.h.
+
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -1,5 +1,6 @@
+ #import <Foundation/Foundation.h>
+ #include "NativeGuest.h"
++#include "BackgroundLocks.h"
+ #include "LargeBlocks.h"
+ #include "AddonIndex.h"
+ #include "DebuggerArena.h"
+@@ -1096,6 +1097,20 @@
+     for (NSString *place in places) folders[count++]=place.fileSystemRepresentation;
+     tk_large_blocks_start(folders,(size_t)4<<30,guest.log);
+ }
++static void watch_locks(void) {
++    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
++    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
++        (void)note;
++        int released=tk_locks_let_go();
++        if (released) LOG("[locks] in the background: %d released\n",released);
++    }];
++    for (NSNotificationName name in @[UIApplicationWillEnterForegroundNotification,UIApplicationDidBecomeActiveNotification])
++        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
++            (void)note;
++            int taken=tk_locks_take_back();
++            if (taken) LOG("[locks] back: %d taken again\n",taken);
++        }];
++}
+ static void *hook(const char *name) {
+ #define HOOK(n,f) if (!strcmp(name,n)) return (void *)&f
+     void *notification=user_notification_hook(name);
+@@ -1148,6 +1163,12 @@
+         HOOK("sendto",guest_sendto); HOOK("recvfrom",guest_recvfrom);
+         HOOK("uname",guest_uname); HOOK("gethostname",guest_gethostname); }
+     HOOK("mmap",guest_mmap); HOOK("mprotect",guest_mprotect); HOOK("munmap",guest_munmap);
++    // The software VM's pointers are not this process's.
++    if (!gsv_enabled()) {
++        static dispatch_once_t locks;
++        dispatch_once(&locks,^{ watch_locks(); });
++        HOOK("flock",tk_held_flock); HOOK("fcntl",tk_held_fcntl);
++    }
+     // The software VM keeps its own account of the guest's memory.
+     if (!gsv_enabled()) {
+         static dispatch_once_t large;
