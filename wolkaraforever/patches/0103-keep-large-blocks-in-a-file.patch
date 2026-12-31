@@ -9,10 +9,10 @@
  #import <Foundation/Foundation.h>
  #include "NativeGuest.h"
 +#include "LargeBlocks.h"
+ #include "AddonIndex.h"
  #include "DebuggerArena.h"
  #include "HostDiagnostics.h"
- #include "NativeCodeMemory.h"
-@@ -1075,6 +1076,20 @@
+@@ -1081,6 +1082,20 @@
      LOG("[native] %s -> %s %s\n",name,adapter,function?"(AppKit adapter)":"is not loaded; the system's is used");
      return function;
  }
@@ -33,7 +33,7 @@
  static void *hook(const char *name) {
  #define HOOK(n,f) if (!strcmp(name,n)) return (void *)&f
      void *notification=user_notification_hook(name);
-@@ -1121,6 +1136,13 @@
+@@ -1133,6 +1148,13 @@
          HOOK("sendto",guest_sendto); HOOK("recvfrom",guest_recvfrom);
          HOOK("uname",guest_uname); HOOK("gethostname",guest_gethostname); }
      HOOK("mmap",guest_mmap); HOOK("mprotect",guest_mprotect); HOOK("munmap",guest_munmap);

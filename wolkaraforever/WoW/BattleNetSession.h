@@ -32,6 +32,10 @@ extern const NSTimeInterval TKBattleNetTicketLifetime;
 // Validates and keeps the ticket in memory only. Nothing is written to storage.
 + (BOOL)acceptTicket:(NSString *)ticket region:(NSString *)region locale:(NSString *)locale;
 + (BOOL)isReady;
+// The WoW account the game goes on with after the sign-in, by the name it lists it under
+// ("WoW1"). Nil, the default, lets the game ask when there are several.
++ (nullable NSString *)gameAccount;
++ (void)setGameAccount:(nullable NSString *)account;
 // Drops the in-memory ticket and clears every launch preference.
 + (void)clear;
 // Arguments the next start would add. Does not consume the ticket.
