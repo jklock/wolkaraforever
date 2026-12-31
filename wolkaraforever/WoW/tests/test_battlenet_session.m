@@ -112,6 +112,22 @@ int main(void) { @autoreleasepool {
     [TKBattleNetSession gameEnded];
     assert(Empty(domain));
 
+    // A chosen WoW account goes with the ticket, and only then; it is removed like the rest.
+    assert(![TKBattleNetSession gameAccount]);
+    [TKBattleNetSession setGameAccount:@"WoW2"];
+    assert([TKBattleNetSession acceptTicket:ticket region:@"us" locale:@"enUS"]);
+    domain=Domain();
+    assert([TKBattleNetSession handOffForProfile:@"wow-forever" domain:domain clearAfter:30].count==3);
+    assert([Value(domain,@"GAME_ACCOUNT") isEqual:@"WoW2"] && [Value(domain,@"ACCOUNT_TS") longLongValue]>0);
+    [TKBattleNetSession gameEnded];
+    assert(Empty(domain) && [[TKBattleNetSession gameAccount] isEqual:@"WoW2"]);
+    [TKBattleNetSession setGameAccount:nil];
+    assert(![TKBattleNetSession gameAccount] && [TKBattleNetSession acceptTicket:ticket region:@"us" locale:@"enUS"]);
+    domain=Domain();
+    assert([TKBattleNetSession handOffForProfile:@"wow-forever" domain:domain clearAfter:30].count==3);
+    assert(!Value(domain,@"GAME_ACCOUNT"));
+    [TKBattleNetSession gameEnded];
+
     // Deadline: prefs are removed even if the game never takes them.
     assert([TKBattleNetSession acceptTicket:ticket region:@"us" locale:@"enUS"]);
     domain=Domain();
