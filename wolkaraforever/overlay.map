@@ -14,6 +14,7 @@ wolkaraforever/Shell/Assets.xcassets/WolkaraForever.appiconset/WolkaraForever-de
 wolkaraforever/Shell/Assets.xcassets/WolkaraForever.appiconset/WolkaraForever-tinted.png launcher/Assets.xcassets/WolkaraForever.appiconset/WolkaraForever-tinted.png add
 wolkaraforever/Shell/Assets.xcassets/WolkaraForeverLogo.imageset/Contents.json launcher/Assets.xcassets/WolkaraForeverLogo.imageset/Contents.json add
 wolkaraforever/Shell/Assets.xcassets/WolkaraForeverLogo.imageset/WolkaraForeverLogo.png launcher/Assets.xcassets/WolkaraForeverLogo.imageset/WolkaraForeverLogo.png add
+wolkaraforever/Shell/CodeSize.h launcher/App/CodeSize.h add
 wolkaraforever/Shell/ExecutionMode.h launcher/App/ExecutionMode.h replace
 wolkaraforever/Shell/ExecutionMode.m launcher/App/ExecutionMode.m replace
 wolkaraforever/Shell/ExternalJITDiagnostics.h launcher/App/ExternalJITDiagnostics.h add
@@ -292,6 +293,26 @@ wolkaraforever/NetworkHealth/NetworkHealth.h runtime/NetworkHealth.h add
 wolkaraforever/NetworkHealth/NetworkHealth.m runtime/NetworkHealth.m add
 wolkaraforever/NetworkHealth/tests/test_network_health.m tests/test_network_health.m add
 #
+# AddonIndex: the add-on folder, read once for the game's start
+wolkaraforever/AddonIndex/AddonIndex.c runtime/AddonIndex.c add
+wolkaraforever/AddonIndex/AddonIndex.h runtime/AddonIndex.h add
+wolkaraforever/AddonIndex/tests/test_addon_index.c tests/test_addon_index.c add
+#
+# GamePath: a shorter name for a game folder that lies too deep
+wolkaraforever/GamePath/ShortGamePath.h runtime/ShortGamePath.h add
+wolkaraforever/GamePath/ShortGamePath.m runtime/ShortGamePath.m add
+wolkaraforever/GamePath/tests/test_short_game_path.m tests/test_short_game_path.m add
+#
+# LargeBlocks: the game's large blocks, in memory backed by a file
+wolkaraforever/LargeBlocks/LargeBlocks.c runtime/LargeBlocks.c add
+wolkaraforever/LargeBlocks/LargeBlocks.h runtime/LargeBlocks.h add
+wolkaraforever/LargeBlocks/tests/test_large_blocks.c tests/test_large_blocks.c add
+#
+# BackgroundLocks: the game's file locks, let go in the background
+wolkaraforever/BackgroundLocks/BackgroundLocks.c runtime/BackgroundLocks.c add
+wolkaraforever/BackgroundLocks/BackgroundLocks.h runtime/BackgroundLocks.h add
+wolkaraforever/BackgroundLocks/tests/test_background_locks.c tests/test_background_locks.c add
+#
 # Input: any button, on any controller, in one stream (diagnostic)
 wolkaraforever/Input/ControllerCommandIngress.h launcher/Input/ControllerCommandIngress.h add
 wolkaraforever/Input/ControllerCommandIngress.m launcher/Input/ControllerCommandIngress.m add
@@ -316,6 +337,7 @@ wolkaraforever/CoreAudio/AKAudioModel.h translation/AKSupport/AKAudioModel.h add
 wolkaraforever/CoreAudio/AKAudioModel.h launcher/WoW/AKAudioModel.h add
 wolkaraforever/CoreAudio/tests/test_audio_hardware.m tests/test_audio_hardware.m replace
 wolkaraforever/CoreAudio/tests/test_audio_tone.m tests/test_audio_tone.m add
+wolkaraforever/CoreAudio/tests/test_sound_comes_back.m tests/test_sound_comes_back.m add
 #
 # Addons: the bundled Interface mobile add-on package - one versioned ZIP of the
 # reviewed Lua in addons/WolkaraRoue, and the manifest that binds it to its release

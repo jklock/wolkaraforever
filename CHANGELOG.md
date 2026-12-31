@@ -4,10 +4,35 @@
 
 ## Unreleased
 
+- **External JIT leaves the game more memory.** The launcher reserved up to 1 GiB for the game's
+  code, and all of it counted against the app's memory limit. The reservation is now twice the code
+  size of the largest installed game, 192 MiB for the current Forever client. It stays as it was
+  when the size is unknown or an application brings libraries or a code pool of its own.
+- **Choose one WoW account and skip the game's account list.** With more than one WoW account on a
+  Battle.net login, the **Battle.net Login (Experimental)** sheet offers **WoW account**. The choice
+  goes to the game with the sign-in, as the Battle.net app does. **Ask every time** stays the default.
+
 - **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **The game starts faster with large add-ons.** The client walks every add-on file twice while
+  it starts, one call per file. The runtime now reads the add-on folder once, in bulk, and answers
+  those calls from memory until the start is over.
+- **Deep add-ons no longer stop the game from starting inside LiveContainer.** The path to the game
+  folder is much longer there, and the client cuts paths at 260 characters, so it could reopen one
+  add-on folder for ever. The game is now given a shorter path to the same folder. Ordinary
+  installs keep their path.
+- **The game uses far less of the memory iOS limits.** Entering a city could pass the limit within
+  two seconds, and iOS then closes the app without a message. Blocks of 256 KiB and more now live
+  in memory backed by a temporary file, which iOS does not count. The file takes up to 4 GB of
+  storage while the game runs; with too little free storage the game runs as before.
+- **The game stays open in the background.** iOS closes an app that is suspended with a file still
+  locked, which happened 25 seconds after switching away when the game's folder is outside the app's
+  own container. The game's locks are now released in the background and taken again on return.
+- **The game's sound comes back after something else takes it.** When another app took the audio
+  session and iOS never announced it free, the game stayed silent until a restart. Its sound now
+  returns on its own, unless another app is playing or push to talk is in use.
 - **Large add-ons can be installed.** A ZIP may now be 2 GiB, 4 GiB unpacked, with 100,000 files,
   instead of 128 MiB, 512 MiB and 20,000, which voice packs exceeded. Installing first checks that
   there is enough free storage. **Backup Add-ons** has the same limits, so every backup it writes

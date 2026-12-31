@@ -1,0 +1,49 @@
+# Keep the game's large blocks in memory backed by a file.
+#
+# iOS ends an app whose private memory passes a limit; the pages of a shared file mapping are not
+# private. The blocks and what happens without the file are described in LargeBlocks.h.
+
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -1,5 +1,6 @@
+ #import <Foundation/Foundation.h>
+ #include "NativeGuest.h"
++#include "LargeBlocks.h"
+ #include "AddonIndex.h"
+ #include "DebuggerArena.h"
+ #include "HostDiagnostics.h"
+@@ -1081,6 +1082,20 @@
+     LOG("[native] %s -> %s %s\n",name,adapter,function?"(AppKit adapter)":"is not loaded; the system's is used");
+     return function;
+ }
++// This process's own temporary folder first. Inside another app (LiveContainer), HOME names a
++// folder of that app, and LP_HOME_PATH the one this process may write to.
++static void start_large_blocks(void) {
++    NSMutableArray<NSString *> *places=[NSMutableArray new];
++    char own[1024]={0};
++    size_t length=confstr(_CS_DARWIN_USER_TEMP_DIR,own,sizeof own);
++    if (length>1 && length<=sizeof own) [places addObject:@(own)];
++    const char *outer=getenv("LP_HOME_PATH");
++    if (outer) [places addObject:[@(outer) stringByAppendingPathComponent:@"tmp"]];
++    [places addObject:NSTemporaryDirectory()];
++    const char *folders[4]={0}; unsigned count=0;
++    for (NSString *place in places) folders[count++]=place.fileSystemRepresentation;
++    tk_large_blocks_start(folders,(size_t)4<<30,guest.log);
++}
+ static void *hook(const char *name) {
+ #define HOOK(n,f) if (!strcmp(name,n)) return (void *)&f
+     void *notification=user_notification_hook(name);
+@@ -1133,6 +1148,13 @@
+         HOOK("sendto",guest_sendto); HOOK("recvfrom",guest_recvfrom);
+         HOOK("uname",guest_uname); HOOK("gethostname",guest_gethostname); }
+     HOOK("mmap",guest_mmap); HOOK("mprotect",guest_mprotect); HOOK("munmap",guest_munmap);
++    // The software VM keeps its own account of the guest's memory.
++    if (!gsv_enabled()) {
++        static dispatch_once_t large;
++        dispatch_once(&large,^{ start_large_blocks(); });
++        HOOK("malloc",tk_large_malloc); HOOK("calloc",tk_large_calloc); HOOK("realloc",tk_large_realloc);
++        HOOK("free",tk_large_free); HOOK("posix_memalign",tk_large_posix_memalign);
++    }
+     if (gv_enabled(&vm_budget) || gsv_enabled()) HOOK("madvise",guest_madvise);
+     HOOK("memcpy",guest_memcpy); HOOK("memmove",guest_memmove); HOOK("memset",guest_memset);
+     if (gsv_enabled()) {

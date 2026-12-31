@@ -1852,6 +1852,46 @@ static void TestIPadM5RenderProfile(void) {
     for (UIAlertAction *action in sheet.actions) if ([action.title isEqual:title]) return action;
     return nil;
 }
+- (UIAlertAction *)accountRowIn:(UIAlertController *)sheet {
+    for (UIAlertAction *action in sheet.actions) if ([action.title hasPrefix:@"WoW account: "]) return action;
+    return nil;
+}
+// The WoW account: offered only when the game has listed several, asked by default, and the
+// choice is forgotten with the rest of the sign-in data.
+- (void)checkGameAccount {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSString *config=[fixture.directory stringByAppendingPathComponent:@"WTF/Config.wtf"];
+    NSData *before=[NSData dataWithContentsOfFile:config];
+    [defaults removeObjectForKey:@"WoWBrowserLoginGameAccount"];
+    [defaults setBool:YES forKey:@"WoWBrowserLogin"];
+    WriteFile(config, @"SET accountList \"!WoW1|\"\n");
+    UIAlertController *sheet=[self openLoginSheet];
+    assert(![self accountRowIn:sheet]);
+    [self.controller dismissViewControllerAnimated:NO completion:nil];
+    assert(PumpUntil(^{ return (BOOL)(self.controller.presentedViewController==nil); }, 20.0));
+    WriteFile(config, @"SET accountList \"WoW1|!WoW2|\"\n");
+    sheet=[self openLoginSheet];
+    UIAlertAction *row=[self accountRowIn:sheet];
+    assert([row.title isEqual:@"WoW account: Ask every time"]);
+    [self runAndDismiss:row];
+    UIAlertController *choice=WaitForSheetTitled(self.controller, @"WoW account", 20.0);
+    assert(choice && choice.actions.count==4 && CancelActions(choice)==1);
+    assert([self action:@"✓ Ask every time" in:choice] && [self action:@"WoW1" in:choice]);
+    [self runAndDismiss:[self action:@"WoW2" in:choice]];
+    assert([[defaults stringForKey:@"WoWBrowserLoginGameAccount"] isEqual:@"WoW2"]);
+    sheet=[self openLoginSheet];
+    row=[self accountRowIn:sheet];
+    assert([row.title isEqual:@"WoW account: WoW2"]);
+    [self runAndDismiss:row];
+    choice=WaitForSheetTitled(self.controller, @"WoW account", 20.0);
+    assert([self action:@"✓ WoW2" in:choice]);
+    [self runAndDismiss:[self action:@"Ask every time" in:choice]];
+    assert(![defaults objectForKey:@"WoWBrowserLoginGameAccount"]);
+    if (before) [before writeToFile:config atomically:YES];
+    else [NSFileManager.defaultManager removeItemAtPath:config error:nil];
+    [defaults setBool:NO forKey:@"WoWBrowserLogin"];
+    NSLog(@"GAME_ACCOUNT: offered for several accounts, asked by default, chosen and taken back");
+}
 // Stay signed in: offered only with experimental login on, confirmed before it turns on, and a
 // kept session is never used without Face ID or the passcode. The simulator has neither, so Play
 // must leave the game unstarted and show no browser, visible or hidden.
@@ -3653,6 +3693,7 @@ static NSArray<NSString *> *VisibleTexts(UIView *view) {
         assert(item.target != nil && item.action != NULL);
     // Last, after every reviewed picture: opening the login row's sheet leaves that row
     // crossfading through the next state change, which no baseline should have to carry.
+    [self checkGameAccount];
     [self checkStaySignedIn];
 
     puts("WoW UIKit PASS: automatic check/update, offline retry, edition race, background cancellation, verified launch, inline preparation/failure/session end, no duplicate launches and bundled licenses; home page headings, rows, order, identifiers, labels, enabled states and the recommendation row; the Launcher Manager card (Automatic, iPadOS and iOS on Duo, each resolved from the stored choice, persisted, and no package moved by a switch) and the bundled-package page it opens; backup, confirmed reset, gamepad config (the stored choice, one GamePadEnable assignment, the client's own GamePad settings untouched), folder picker and restore flow; device profile (automatic, preview and the way back), render profile with the quality a device was measured at, no game-file write from either; Battery Saver Mode and the options page it owns - both choices, what Automatic means, that the choices are remembered with the mode off, that neither is in force until the launch snapshot is taken, and that off installs nothing; the app language as a setting of its own (config ownership and migration, the row, immediate German and immediate English, no raw keys, the one-time German game-language offer through the validated locale writer, and German at the largest text size); and every control on the home page pressed - the edition sheet, download preferences and its Region sub-sheet, the app language row, all three add-on rows, the add-on folder browser, the permissions row, both voice pages and the dictation test, all nine Performance rows, the gamepad switch and the Battery Saver options page, the primary button, the Diagnostics button, and both navigation items; Stay signed in (offered only with experimental login, confirmed first, no start and no browser without Face ID or the passcode, and removed when turned off).");

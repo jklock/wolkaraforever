@@ -90,6 +90,15 @@ int main(void) {
         assert([Read(ConfigPath(bare)) isEqual:@"SET GamePadEnable \"1\"\n"]);
         assert([TKForeverUI gamepadEnabledInWorkingDirectory:bare]);
 
+        // --- the WoW accounts of the last login, in the game's order, without its mark
+        assert([TKForeverUI gameAccountsInWorkingDirectory:bare].count == 0);
+        Write(ConfigPath(root), @"SET portal \"eu\"\nSET accountList \"WoW1|!WoW2|\"\n");
+        assert([[TKForeverUI gameAccountsInWorkingDirectory:root] isEqual:(@[@"WoW1", @"WoW2"])]);
+        Write(ConfigPath(root), @"SET portal \"eu\"\r\nSET accountList \"WoW1|!WoW2|\"\r\n");
+        assert([[TKForeverUI gameAccountsInWorkingDirectory:root] isEqual:(@[@"WoW1", @"WoW2"])]);
+        Write(ConfigPath(root), @"SET accountList \"\"\r\n");
+        assert([TKForeverUI gameAccountsInWorkingDirectory:root].count == 0);
+
         // --- and normalises duplicates rather than appending a second answer
         NSString *duplicates =
             @"SET portal \"eu\"\n"
