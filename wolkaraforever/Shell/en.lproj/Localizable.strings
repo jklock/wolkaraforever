@@ -921,6 +921,10 @@
 "login.savedPassword.forget.confirm" = "Forget";
 "login.savedPassword.failed.title" = "The password was not saved";
 "login.savedPassword.failed" = "This device did not keep the password: it needs a passcode, and the key needs this build's keychain access. The sign-in still happened, but the password will be asked for again.";
+"login.account.row" = "WoW account: %@";
+"login.account.ask" = "Ask every time";
+"login.account.title" = "WoW account";
+"login.account.message" = "Which account the game goes on with after signing in. Used while Stay signed in or the Battle.net sign-in page signs you in.";
 "login.stay.turnOn" = "Stay signed in";
 "login.stay.turnOff" = "Stop staying signed in";
 "login.stay.title" = "Stay signed in?";

@@ -469,8 +469,10 @@ run_step "validation report and progress cleanup" wolkaraforever/tools/tests/tes
 run_step "validation inventory and failure classification" wolkaraforever/tools/tests/test_validate.sh || failures=$((failures+1))
 run_step "install does the right thing per execution mode" wolkaraforever/tools/tests/test_after_install.sh || failures=$((failures+1))
 run_step "External-JIT diagnostics and termination classification" wolkaraforever/tools/test_external_jit_diagnostics.sh || failures=$((failures+1))
+run_step "the External-JIT request follows the game's code size" wolkaraforever/tools/test_code_size.sh || failures=$((failures+1))
 run_step "code identity delegates the original bundle to the system" wolkaraforever/tools/test_code_identity.sh || failures=$((failures+1))
 run_step "allocator forwarding never inspects application heap bytes" wolkaraforever/tools/test_operator_new_privacy.sh || failures=$((failures+1))
+run_step "large blocks live in a file and behave as the system's" wolkaraforever/tools/test_large_blocks.sh || failures=$((failures+1))
 run_step "the game's file locks are let go in the background" wolkaraforever/tools/test_background_locks.sh || failures=$((failures+1))
 run_step "pilot.sh fails closed and keeps its own session" wolkaraforever/tools/tests/test_pilot.sh || failures=$((failures+1))
 run_step "input, voice and config rules (simulator fixture)" wolkaraforever/tools/test_voice.sh || failures=$((failures+1))
@@ -505,6 +507,8 @@ run_step "local service retry (patch 0006)" wolkaraforever/tools/test_local_serv
 # capability check and the preparation service's one permitted attach. Its probes
 # existed and nothing ran them, so these rows are new coverage, not new behaviour.
 run_step "developer-service handoff (synthetic peer)" wolkaraforever/tools/test_authorization_handoff.sh || failures=$((failures+1))
+run_step "the add-on index answers as the system does" wolkaraforever/tools/test_addon_index.sh || failures=$((failures+1))
+run_step "a shorter name for a deep game folder" wolkaraforever/tools/test_short_game_path.sh || failures=$((failures+1))
 run_step "network health policy and lifecycle" wolkaraforever/tools/test_network_health.sh || failures=$((failures+1))
 run_step "history-preserving Tolkara importer" wolkaraforever/tools/tests/test_update_tolkara.sh || failures=$((failures+1))
 run_step "CurseForge response and request contracts" wolkaraforever/tools/test_curseforge.sh || failures=$((failures+1))

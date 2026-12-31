@@ -1,19 +1,19 @@
 # Root catalog
 
-> Verified: 2026-12-31 · Source: `6ca4cb9` · Proof: SHA-256 of each tracked file
+> Verified: 2026-12-31 · Source: `cac7fed` · Proof: SHA-256 of each tracked file
 
 | Path | Folder | Type | Purpose | Contents/function | Dependencies | Human-doc impact | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| .gitignore | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:348b9e61815be7608a7c71a2d92a10499a4aa2b0810a88dced1c6754a5f79fb3`; `6ca4cb9`; 2026-12-31 |
-| AGENTS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:cbd0881e14958ea4b6744feffb418f2607ab0411dafd3595aa285f26b4f721c5`; `6ca4cb9`; 2026-12-31 |
-| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:d34154faa948d85f80fd9159b9786f893baa8e627c33953067ffb8da1db66b36`; `6ca4cb9`; 2026-12-31 |
-| COMPATIBILITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5b62eb3db3a88a397440ef2df4e37de681c7d9603b96bf1217cff4883575841f`; `6ca4cb9`; 2026-12-31 |
-| CONTRIBUTORS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:fb850244036a861158957aa5525c248ff01714157b41e0e869272ac3d26d88d9`; `6ca4cb9`; 2026-12-31 |
-| LICENSE | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:ddbec1870d68d8671e611b68dab33fbc23582f5d8c78d5942ab147bc829d5287`; `6ca4cb9`; 2026-12-31 |
-| NOTICE.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:981100964dcff45f9a4ff164ccff694169adfbd0b6dc491b91b0de89d94656fd`; `6ca4cb9`; 2026-12-31 |
-| PROJECT_MANAGEMENT.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:389c9a8ec304f3ed6b7e17473d7093d0eb357481dfc4bd66906be4747e532a27`; `6ca4cb9`; 2026-12-31 |
-| README.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5c29f1c5cabf8a250a2445fa4ce07d407232745e4dcff19336814f3f7c6294ea`; `6ca4cb9`; 2026-12-31 |
-| SECURITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:d8148485feec7f76556065bec75f703ed920b0a23f6555c9b0c69cecabe568cd`; `6ca4cb9`; 2026-12-31 |
-| local.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:fed860233f99d33b1d37b65e8956a56d652e538ad4efdd02d0a830e05dfcd986`; `6ca4cb9`; 2026-12-31 |
-| local.test.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:69afcbbd9a40fecd71389d052abe46f98b581942926a059f2a34d1991bbf67fc`; `6ca4cb9`; 2026-12-31 |
-| logo.png | . | asset | Repository-level file | Asset supporting repository operation or policy | . | None | `sha256:c0e931f9a074a71dd84112a47f0378b004ca01075b538ee137647d7ca55f6498`; `6ca4cb9`; 2026-12-31 |
+| .gitignore | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:348b9e61815be7608a7c71a2d92a10499a4aa2b0810a88dced1c6754a5f79fb3`; `cac7fed`; 2026-12-31 |
+| AGENTS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:cbd0881e14958ea4b6744feffb418f2607ab0411dafd3595aa285f26b4f721c5`; `cac7fed`; 2026-12-31 |
+| CHANGELOG.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:cfde0005ab52aaa15b3ca3f772f1340a4ca6739fc1c3a5f4a29728a734c01774`; `cac7fed`; 2026-12-31 |
+| COMPATIBILITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5b62eb3db3a88a397440ef2df4e37de681c7d9603b96bf1217cff4883575841f`; `cac7fed`; 2026-12-31 |
+| CONTRIBUTORS.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:fb850244036a861158957aa5525c248ff01714157b41e0e869272ac3d26d88d9`; `cac7fed`; 2026-12-31 |
+| LICENSE | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:ddbec1870d68d8671e611b68dab33fbc23582f5d8c78d5942ab147bc829d5287`; `cac7fed`; 2026-12-31 |
+| NOTICE.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:981100964dcff45f9a4ff164ccff694169adfbd0b6dc491b91b0de89d94656fd`; `cac7fed`; 2026-12-31 |
+| PROJECT_MANAGEMENT.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:389c9a8ec304f3ed6b7e17473d7093d0eb357481dfc4bd66906be4747e532a27`; `cac7fed`; 2026-12-31 |
+| README.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:5c29f1c5cabf8a250a2445fa4ce07d407232745e4dcff19336814f3f7c6294ea`; `cac7fed`; 2026-12-31 |
+| SECURITY.md | . | documentation | Repository-level file | Documentation supporting repository operation or policy | . | None | `sha256:d8148485feec7f76556065bec75f703ed920b0a23f6555c9b0c69cecabe568cd`; `cac7fed`; 2026-12-31 |
+| local.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:fed860233f99d33b1d37b65e8956a56d652e538ad4efdd02d0a830e05dfcd986`; `cac7fed`; 2026-12-31 |
+| local.test.env.example | . | repository file | Repository-level file | Repository file supporting repository operation or policy | . | None | `sha256:69afcbbd9a40fecd71389d052abe46f98b581942926a059f2a34d1991bbf67fc`; `cac7fed`; 2026-12-31 |
+| logo.png | . | asset | Repository-level file | Asset supporting repository operation or policy | . | None | `sha256:c0e931f9a074a71dd84112a47f0378b004ca01075b538ee137647d7ca55f6498`; `cac7fed`; 2026-12-31 |

@@ -40,8 +40,11 @@ repository root.
 | `Bridge/` | Battery Saver policy, presentation pacing, display rate, local-service retry and the enrolment reference, overlaid into `authorization/App/`, `translation/Metal/` and `translation/AppKit/`. |
 | `CoreAudio/` | `AKAudioModel`, the game's sound without iOS's audio device layer, overlaid into `translation/AKSupport/` and `launcher/WoW/`. |
 | `Chat/` | The chat composer, overlaid into `translation/AppKit/`. |
+| `LargeBlocks/` | The game's blocks of 256 KiB and more, in memory backed by a file; overlaid into `runtime/`. |
 | `BackgroundLocks/` | The game's file locks, let go while the app is in the background; overlaid into `runtime/`. |
 | `NetworkHealth/` | The opt-in anonymous TCP health counter, overlaid into `runtime/`. |
+| `AddonIndex/` | The add-on folder read once in bulk, answering the guest's walks while it starts; overlaid into `runtime/`. |
+| `GamePath/` | A shorter path to a game folder that lies too deep, as inside LiveContainer; overlaid into `runtime/`. |
 | `AppKit/` | Its test only; the AppKit adapter sources live in `Touch/` and `Chat/`. |
 | `Addons/` | The packaged add-on artifact the launcher installs. |
 | `patches/` | The maintained patches against the pinned engine — the only way `platform/` behaviour changes. |
