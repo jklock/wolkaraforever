@@ -14,6 +14,7 @@
 // as the game has taken WEB_TOKEN, when the game returns, or after a hard deadline.
 static NSString *const Domain=@"net.battle";
 static NSString *const Prefix=@"Launch Options/WoW/";
+static NSString *const GameAccountKey=@"WoWBrowserLoginGameAccount";
 const NSTimeInterval TKBattleNetTicketLifetime=600;
 // After the game removes WEB_TOKEN, give it this long to finish reading the rest.
 static const NSTimeInterval ConsumedGrace=30;
@@ -72,6 +73,15 @@ NSData *TKBattleNetEncodeLaunchTicket(NSString *ticket, NSString *userName) {
 void TKBattleNetClearTicket(NSString *domain) {
     for (NSString *name in @[@"WEB_TOKEN",@"REGION",@"LOCALE",@"GAME_ACCOUNT",@"ACCOUNT_TS"])
         CFPreferencesSetAppValue((__bridge CFStringRef)[Prefix stringByAppendingString:name],NULL,(__bridge CFStringRef)domain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+}
+// As the Battle.net app does when a WoW account is chosen there.
+static void WriteGameAccount(NSString *account, NSString *domain) {
+    NSDictionary *values=@{@"GAME_ACCOUNT":account,
+        @"ACCOUNT_TS":[NSString stringWithFormat:@"%lld",(long long)NSDate.date.timeIntervalSince1970]};
+    for (NSString *name in values)
+        CFPreferencesSetAppValue((__bridge CFStringRef)[Prefix stringByAppendingString:name],
+                                 (__bridge CFPropertyListRef)values[name],(__bridge CFStringRef)domain);
     CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
 }
 static BOOL TokenPresent(NSString *domain) {
@@ -148,6 +158,14 @@ static void ClearHandOffLocked(void) {
         return heldTicket!=nil;
     }
 }
++ (NSString *)gameAccount {
+    NSString *account=[NSUserDefaults.standardUserDefaults stringForKey:GameAccountKey];
+    return account.length?account:nil;
+}
++ (void)setGameAccount:(NSString *)account {
+    if (account.length) [NSUserDefaults.standardUserDefaults setObject:account forKey:GameAccountKey];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:GameAccountKey];
+}
 + (void)clear {
     @synchronized (Lock()) {
         DropTicketLocked();
@@ -186,6 +204,9 @@ static void ClearHandOffLocked(void) {
             return @[];
         }
         ticket=nil;
+        NSString *account=[self gameAccount];
+        if (account) WriteGameAccount(account,domain);
+        WKLog("battle-login", @"WoW account: %@", account?@"the chosen one":@"the game asks");
         handedOffDomain=[domain copy];
         NSUInteger mine=++generation;
         NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:seconds];

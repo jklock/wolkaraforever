@@ -922,6 +922,10 @@
 "login.savedPassword.forget.confirm" = "Oublier";
 "login.savedPassword.failed.title" = "Le mot de passe n'a pas été enregistré";
 "login.savedPassword.failed" = "Cet appareil n'a pas conservé le mot de passe : il faut un code, et la clé a besoin de l'accès au trousseau de cette compilation. La connexion a bien eu lieu, mais le mot de passe sera redemandé.";
+"login.account.row" = "Compte WoW : %@";
+"login.account.ask" = "Demander à chaque fois";
+"login.account.title" = "Compte WoW";
+"login.account.message" = "Le compte avec lequel le jeu continue après la connexion. Utilisé quand Rester connecté ou la page Battle.net vous connecte.";
 "login.stay.turnOn" = "Rester connecté";
 "login.stay.turnOff" = "Ne plus rester connecté";
 "login.stay.title" = "Rester connecté ?";
