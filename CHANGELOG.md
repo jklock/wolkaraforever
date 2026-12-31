@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **External JIT leaves the game more memory.** The launcher reserved up to 1 GiB for the game's
+  code, and all of it counted against the app's memory limit. The reservation is now twice the code
+  size of the largest installed game, 192 MiB for the current Forever client. It stays as it was
+  when the size is unknown or an application brings libraries or a code pool of its own.
+
 - **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
