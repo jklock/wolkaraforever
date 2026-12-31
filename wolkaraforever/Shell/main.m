@@ -10,6 +10,7 @@
 #import <Speech/Speech.h>
 #import "ShortGamePath.h"
 #import "AppLibrary.h"
+#import "CodeSize.h"
 #import "Diagnostics.h"
 #import "DiagnosticsViewController.h"
 #import "ExecutionMode.h"
@@ -314,13 +315,31 @@ static void ReserveExternalJITArena(void) {
     }
     WKLog("jit",@"an arena was %s at launch",reserved?"reserved":"not reserved");
 }
+// What the installed games need, twice over, so that one installed or updated later in this
+// session still fits. 0, for the usual size, when that is not known: other applications may
+// bring libraries or a code pool of their own.
+- (size_t)executableMemoryForInstalledGames {
+    uint64_t largest=0;
+    for (TKApp *app in self.library.apps) {
+        NSString *path=[self.library executablePathForApp:app error:nil];
+        uint64_t size=path ? tk_code_size(path.fileSystemRepresentation) : 0;
+        if (!size || ![app.profile hasPrefix:@"wow"] || app.codePool || app.libraries.count) return 0;
+        if (size>largest) largest=size;
+    }
+    const uint64_t step=16u*1024u*1024u;
+    if (!largest || largest>1024u*1024u*1024u) return 0;
+    return (size_t)((largest*2+step-1)/step*step);
+}
 - (void)reserveExecutableMemory {
     if (self.externalJITReservationInProgress || self.sessionUsed ||
         self.executionMode!=TKExecutionModeExternalJIT ||
         !TKExecutionModeAvailable(self.executionMode,NULL) ||
         ng_arena_reserved() || !hd_debugger_attached() || !CanStartApps()) return;
     self.externalJITReservationInProgress=YES;
-    WKLog("jit", @"preparing the External JIT arena in the background");
+    size_t request=[self executableMemoryForInstalledGames];
+    ng_set_arena_request(request);
+    WKLog("jit", @"preparing the External JIT arena in the background: %@",
+          request ? [NSString stringWithFormat:@"%zu MiB for the installed games",request>>20] : @"the usual size");
     // Allow the scene to display its window before the debugger exchange.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),
                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{

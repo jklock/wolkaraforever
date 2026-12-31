@@ -1,0 +1,37 @@
+# Let the launcher say how much External JIT memory its applications need.
+#
+# Preparing an arena writes to all of it, so all of it counts against the app's memory limit
+# until the app ends. Without a size from the launcher the request stays as it was.
+
+--- a/runtime/NativeGuest.h
++++ b/runtime/NativeGuest.h
+@@ -63,6 +63,8 @@
+ bool ng_use_signed_image(const char *container_path, char *error, size_t error_size);
+ // Prepared outside the app; accepted only if really executable.
+ bool ng_use_external_authorization(void);
++// The most ng_reserve_arena asks for; 0, the default, for the usual size.
++void ng_set_arena_request(size_t size);
+ // Ask an attached debugger for the arena now.
+ bool ng_reserve_arena(FILE *log);
+ // Whether an arena is already prepared for the launch.
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -170,13 +170,17 @@
+ static NativeCodeMemory reserved_arena;
+ static NativeCodeMemory separate_code_pool, separate_pool_quarantine;
+ bool ng_arena_reserved(void) { return reserved_arena.published; }
++static size_t arena_request;
++void ng_set_arena_request(size_t size) { arena_request=size; }
+ bool ng_reserve_arena(FILE *log) {
+     if (reserved_arena.published) return true;
+     if (atomic_load(&initialization_attempted) || !da_debugger_present()) return false;
+     nc_release_unused_low_ranges();
+     // A script may refuse the largest; take what it gives, down to 64 MiB.
+     size_t page=(size_t)getpagesize(), smallest=64u*1024u*1024u;
+-    for (size_t size=nc_arena_limit(); size; ) {
++    size_t first=nc_arena_limit(), wanted=arena_request-arena_request%page;
++    if (wanted && wanted<first) first=wanted;
++    for (size_t size=first; size; ) {
+         if (da_request_arena(&reserved_arena,size,log) || size<=smallest) break;
+         size=size/2<smallest?smallest:size/2; size-=size%page;
+     }
