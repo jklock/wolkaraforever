@@ -8,6 +8,7 @@
 // SFSpeechRecognizer, because the speech permission is asked for here beside the microphone:
 // iPadOS lists a privacy row in Settings only after the app has asked for it once.
 #import <Speech/Speech.h>
+#import "ShortGamePath.h"
 #import "AppLibrary.h"
 #import "CodeSize.h"
 #import "Diagnostics.h"
@@ -1625,6 +1626,15 @@ static void EndClosingProcess(void) {
     [self startStartupActivityInFolder:directory];
     if (chdir(directory.fileSystemRepresentation)) fprintf(log,"[host] app working directory failed: %s\n",strerror(errno));
     else fprintf(log,"[host] app working directory=%s\n",directory.fileSystemRepresentation);
+    // The game is told the shorter of two names for that same folder; everything the host itself
+    // reads keeps the plain one. See ShortGamePath.h.
+    NSString *note=nil, *presented=TKShortGameDirectory(directory,&note);
+    fprintf(log,"[host] game folder path is %lu long: %s\n",(unsigned long)directory.length,note.UTF8String ?: "-");
+    if (![presented isEqual:directory] && [path hasPrefix:[directory stringByAppendingString:@"/"]]) {
+        path=[presented stringByAppendingString:[path substringFromIndex:directory.length]];
+        TKPresentGameDirectory(presented);
+        fprintf(log,"[host] presented to the game as %s\n",presented.fileSystemRepresentation);
+    }
     // iPad touch only: TouchPlay's button list, read once for this game from the game folder (the
     // working directory just entered). Without it the game still plays, with plain 1.0.8 taps, and
     // the player is told once how to get the buttons. The guest's own copy of the reader reads the

@@ -505,6 +505,8 @@ run_step "local service retry (patch 0006)" wolkaraforever/tools/test_local_serv
 # capability check and the preparation service's one permitted attach. Its probes
 # existed and nothing ran them, so these rows are new coverage, not new behaviour.
 run_step "developer-service handoff (synthetic peer)" wolkaraforever/tools/test_authorization_handoff.sh || failures=$((failures+1))
+run_step "the add-on index answers as the system does" wolkaraforever/tools/test_addon_index.sh || failures=$((failures+1))
+run_step "a shorter name for a deep game folder" wolkaraforever/tools/test_short_game_path.sh || failures=$((failures+1))
 run_step "network health policy and lifecycle" wolkaraforever/tools/test_network_health.sh || failures=$((failures+1))
 run_step "history-preserving Tolkara importer" wolkaraforever/tools/tests/test_update_tolkara.sh || failures=$((failures+1))
 run_step "CurseForge response and request contracts" wolkaraforever/tools/test_curseforge.sh || failures=$((failures+1))

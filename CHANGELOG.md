@@ -13,6 +13,14 @@
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **The game starts faster with large add-ons.** The client walks every add-on file twice while
+  it starts, one call per file. The runtime now reads the add-on folder once, in bulk, and answers
+  those calls from memory until the start is over.
+- **Deep add-ons no longer stop the game from starting inside LiveContainer.** The path to the game
+  folder is much longer there, and the client cuts paths at 260 characters, so it could reopen one
+  add-on folder for ever. The game is now given a shorter path to the same folder. Ordinary
+  installs keep their path.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.
