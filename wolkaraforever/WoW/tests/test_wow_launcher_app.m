@@ -37,6 +37,7 @@
 @interface TKWoWAddonManagerViewController (AddonHubProbe)
 - (NSArray<NSDictionary *> *)myAddOnSections;
 - (void)startRowActionForRecord:(TKAddonRecord *)record;
+- (void)reloadAddons;
 @end
 #import "wow_installation_fixture.h"
 
@@ -376,11 +377,6 @@ static void TestAddons(void) {
     WriteFile([addons stringByAppendingPathComponent:@"stray.txt"], @"not a folder\n");
     WriteFile([addons stringByAppendingPathComponent:@".hidden/Hidden.toc"], @"## Title: Hidden\n");
 
-    NSArray<TKWoWAddon *> *found = TKWoWAddonsAtDirectory(addons);
-    assert(found.count == 1);
-    assert([found[0].title isEqualToString:@"My Addon"]);
-    assert([found[0].version isEqualToString:@"1.2.3"]);
-
     // --- the store: import, keep a manifest, refuse a duplicate
     // The version AddonManager.m builds the store with. It is a constant inside that file,
     // so the fixture names it here rather than reaching into it.
@@ -389,6 +385,8 @@ static void TestAddons(void) {
                                                             gameVersion:@"1.60.1"];
     [store reload];
     assert(store.records.count == 1);
+    assert([store.records[0].name isEqualToString:@"My Addon"]);
+    assert([store.records[0].version isEqualToString:@"1.2.3"]);
     assert([store.records[0].source isEqualToString:@"Existing"]);
     assert(!store.records[0].managed);   // found in the folder, not imported by us
     assert(store.records[0].pinned == NO);
@@ -609,7 +607,7 @@ static void TestAddonHub(void) {
     assert([files createDirectoryAtPath:addons withIntermediateDirectories:YES attributes:nil error:NULL]);
     NSArray<NSArray<NSString *> *> *fixtures = @[
         @[@"FromApi", @"From API"], @[@"FromBrowser", @"From Browser"],
-        @[@"FromFiles", @"From Files"], @[@"FoundOnDisk", @"Found On Disk"],
+        @[@"FromFiles", @"From Files"], @[@"FoundOnDisk", @"|cffb48cffFound|r On Disk"],
     ];
     for (NSArray<NSString *> *pair in fixtures) {
         NSString *folder = [addons stringByAppendingPathComponent:pair[0]];
@@ -654,6 +652,10 @@ static void TestAddonHub(void) {
     TKAddonStore *hubStore = [manager valueForKey:@"_store"];
     assert([hubStore isKindOfClass:TKAddonStore.class]);
     assert(hubStore.records.count == 4);
+    // The count above the list is the list's own, and a title's in-game colour is not printed.
+    assert([[manager tableView:manager.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]]
+               .textLabel.text hasPrefix:@"4 "]);
+    assert([[hubStore.records valueForKey:@"name"] containsObject:@"Found On Disk"]);
     for (NSString *identifier in @[@"wow.addons.tabs", @"wow.addons.group.create",
                                    @"wow.addons.myaddons.sort", @"wow.addons.myaddons.filter",
                                    @"wow.addons.selectAll", @"wow.addons.clearSelection",
@@ -2188,7 +2190,21 @@ static void TestIPadM5RenderProfile(void) {
             return @{@"release":@"1.0.4", @"folder":@"WolkaraRoue", @"files":@35,
                      @"sha256":@"99d84c1054c1c2c8da878cde7271d55e81c9a220acaa1d413b3e8c0286e468e6"};
         };
+        // Example add-ons for the picture. Two titles carry the game's colour codes, as real ones do.
+        NSString *directory = [manager valueForKey:@"addOnsDirectory"];
+        NSArray<NSArray<NSString *> *> *examples = @[
+            @[@"ExampleBags", @"Example Bags", @"1.4.0"],
+            @[@"ExampleQuests", @"Example |cff66ccffQuest Helper|r", @"3.1.2"],
+            @[@"ExampleVoice", @"|cffb48cffExample Voice Pack|r", @"2.0"]];
+        for (NSArray<NSString *> *example in examples)
+            WriteFile([directory stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.toc", example[0], example[0]]],
+                      [NSString stringWithFormat:@"## Title: %@\n## Version: %@\n## Interface: 16001\n", example[1], example[2]]);
+        [manager reloadAddons];
+        Pump(0.4);
         [self capture:@"guide-addons-myaddons.png"];
+        for (NSArray<NSString *> *example in examples)
+            [NSFileManager.defaultManager removeItemAtPath:[directory stringByAppendingPathComponent:example[0]] error:NULL];
+        [manager reloadAddons];
         for (NSNumber *tab in @[@(TKAddonHubTabBundled), @(TKAddonHubTabDiscover), @(TKAddonHubTabBrowse)]) {
             [manager selectTab:tab.integerValue];
             Pump(0.8);

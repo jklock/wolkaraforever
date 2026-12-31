@@ -103,6 +103,34 @@ static NSString *Value(NSString *toc,NSString *key) {
     }
     return nil;
 }
+NSString *TKAddonPlainTitle(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return nil;
+    static NSRegularExpression *markup, *spaces;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // In order: an escaped pipe, a colour (by value, then by name), the end of a colour, a
+        // texture, an atlas image, and the two ends of a link, whose text is kept. One pass, so
+        // the pipe an escape leaves behind is never read as the start of another code.
+        markup = [NSRegularExpression regularExpressionWithPattern:
+            @"(\\|\\|)|\\|[cC][0-9a-fA-F]{8}|\\|cn[A-Za-z0-9_]+:|\\|[rR]|\\|T.*?\\|t|\\|A.*?\\|a|\\|H.*?\\|h|\\|h"
+            options:0 error:NULL];
+        spaces = [NSRegularExpression regularExpressionWithPattern:@"\\s+" options:0 error:NULL];
+    });
+    NSMutableString *plain = [NSMutableString string];
+    __block NSUInteger end = 0;
+    [markup enumerateMatchesInString:title options:0 range:NSMakeRange(0, title.length)
+                          usingBlock:^(NSTextCheckingResult *match, __unused NSMatchingFlags flags, __unused BOOL *stop) {
+        [plain appendString:[title substringWithRange:NSMakeRange(end, match.range.location - end)]];
+        if ([match rangeAtIndex:1].location != NSNotFound) [plain appendString:@"|"];
+        end = NSMaxRange(match.range);
+    }];
+    [plain appendString:[title substringFromIndex:end]];
+    // An icon taken out of the middle of a title leaves the spaces from both its sides.
+    [spaces replaceMatchesInString:plain options:0 range:NSMakeRange(0, plain.length) withTemplate:@" "];
+    NSString *result = [plain stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return result.length ? result : nil;
+}
+static NSString *Title(NSString *toc) { return TKAddonPlainTitle(Value(toc,@"Title:")); }
 // Every interface number a TOC declares, as strings, so they can go in the manifest unchanged.
 static NSArray<NSString *> *Interfaces(NSString *toc) {
     NSMutableArray<NSString *> *values = [NSMutableArray array];
@@ -519,7 +547,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
             NSString *primary=TOC([_directory stringByAppendingPathComponent:identifier]);
             if(primary) toc=primary;
         }
-        TKAddonRecord *record=[TKAddonRecord new];record.identifier=identifier;record.name=Value(toc,@"Title:")?:folder;record.version=Value(toc,@"Version:")?:WKLocalized(@"addons.version.unknown");record.author=Value(toc,@"Author:");record.source=item?@"WolkaraForever import":@"Existing";record.folders=item[@"folders"]?:@[folder];record.managed=item!=nil;record.disabled=NO;record.pinned=[item[@"pinned"] boolValue];
+        TKAddonRecord *record=[TKAddonRecord new];record.identifier=identifier;record.name=Title(toc)?:folder;record.version=Value(toc,@"Version:")?:WKLocalized(@"addons.version.unknown");record.author=Value(toc,@"Author:");record.source=item?@"WolkaraForever import":@"Existing";record.folders=item[@"folders"]?:@[folder];record.managed=item!=nil;record.disabled=NO;record.pinned=[item[@"pinned"] boolValue];
         record.uuid=[item[@"uuid"] isKindOfClass:NSString.class]?item[@"uuid"]:folder;
         record.provider=CleanProvider(item[@"provider"]);
         // A package this store never imported has no acquisition route to claim: it was found.
@@ -535,7 +563,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
         record.compatibility=[item[@"compatibility"] isKindOfClass:NSString.class]?item[@"compatibility"]:CompatibilityForInterfaces(record.tocInterface.count?record.tocInterface:tocInterfaces);
         [found addObject:record]; }
     for (NSDictionary *item in manifest[@"packages"]) { if (!Managed(item) || ![item[@"disabled"] boolValue]) continue;
-        TKAddonRecord *record=[TKAddonRecord new]; record.identifier=item[@"identifier"]; record.name=item[@"name"]?:record.identifier; record.version=item[@"version"]?:WKLocalized(@"addons.version.unknown"); record.source=@"WolkaraForever import"; record.folders=item[@"folders"]; record.managed=YES; record.disabled=YES; record.pinned=[item[@"pinned"] boolValue];
+        TKAddonRecord *record=[TKAddonRecord new]; record.identifier=item[@"identifier"]; record.name=TKAddonPlainTitle(item[@"name"])?:record.identifier; record.version=item[@"version"]?:WKLocalized(@"addons.version.unknown"); record.source=@"WolkaraForever import"; record.folders=item[@"folders"]; record.managed=YES; record.disabled=YES; record.pinned=[item[@"pinned"] boolValue];
         record.uuid=[item[@"uuid"] isKindOfClass:NSString.class]?item[@"uuid"]:record.identifier;
         record.provider=CleanProvider(item[@"provider"]);
         record.provenance=TKAddonProvenanceIsValid(item[@"provenance"])?item[@"provenance"]:TKAddonProvenanceFiles;
@@ -758,7 +786,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
                 packages[(NSUInteger)i]=item;
             }
             NSString *identifier=folders.firstObject, *toc=TOC([root stringByAppendingPathComponent:identifier]);
-            NSString *uuid=NSUUID.UUID.UUIDString, *name=Value(toc,@"Title:")?:identifier;
+            NSString *uuid=NSUUID.UUID.UUIDString, *name=Title(toc)?:identifier;
             NSMutableDictionary *item=[@{@"identifier":identifier,@"uuid":uuid,@"name":name,
                 @"version":Value(toc,@"Version:")?:@"Unknown version",@"source":@"zip",
                 @"digest":digest,@"folders":folders,@"pinned":@NO,@"disabled":@NO,
@@ -929,7 +957,7 @@ BOOL TKAddonProviderIsCurseForge(NSDictionary *provider) {
                 index = adopted;
             }
             item[@"folders"] = newFolders;
-            if (Value(toc, @"Title:")) item[@"name"] = Value(toc, @"Title:");
+            if (Title(toc)) item[@"name"] = Title(toc);
             if (Value(toc, @"Version:")) item[@"version"] = Value(toc, @"Version:");
             if (Value(toc, @"Author:")) item[@"author"] = Value(toc, @"Author:");
             item[@"digest"] = digest;

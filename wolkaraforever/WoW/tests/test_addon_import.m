@@ -95,6 +95,43 @@ int TestRealAddonImport(const char *fixtures, const char *temporary) {
         CHECK([multiRecord.name isEqual:@"Forever name"] && [multiRecord.version isEqual:@"forever"], "the active Forever manifest supplies add-on metadata");
         CHECK([multiRecord.compatibility isEqual:@"verified"], "all multi-client manifests retain compatibility metadata");
 
+        // --- a title's in-game markup is not part of the name shown here
+        NSDictionary<NSString *, NSString *> *titles = @{
+            @"Plain Name": @"Plain Name",
+            @"|cffb48cffSpoken|r": @"Spoken",
+            @"Interface mobile |cff66ccff(WolkaraForever)|r": @"Interface mobile (WolkaraForever)",
+            @"|CFFFF0000Red|R": @"Red",
+            @"|cnNORMAL_FONT_COLOR:Named|r": @"Named",
+            @"|TInterface\\Icons\\Temp:16|t Icon": @"Icon",
+            @"Left |A:atlas:16:16|a Right": @"Left Right",
+            @"|Hitem:1|hLink|h": @"Link",
+            @"A || B": @"A | B",
+            @"||cffb48cffKept": @"|cffb48cffKept",
+            @"A | B": @"A | B",
+            @"|cffzz": @"|cffzz",
+        };
+        for (NSString *title in titles)
+            CHECK([TKAddonPlainTitle(title) isEqual:titles[title]], title.UTF8String);
+        CHECK(TKAddonPlainTitle(@"|cffb48cff|r") == nil && TKAddonPlainTitle(nil) == nil, "a title of markup alone is no title");
+        NSString *colouredRoot = [root stringByAppendingPathComponent:@"Coloured/Interface/AddOns"];
+        for (NSString *folder in @[@"Spoken", @"OnlyMarkup"])
+            CHECK([fm createDirectoryAtPath:[colouredRoot stringByAppendingPathComponent:folder]
+                    withIntermediateDirectories:YES attributes:nil error:&error], "create a coloured add-on");
+        CHECK([@"## Title: |cffb48cffSpoken|r\n" writeToFile:[colouredRoot stringByAppendingPathComponent:@"Spoken/Spoken.toc"]
+                atomically:YES encoding:NSUTF8StringEncoding error:&error], "with a coloured title");
+        CHECK([@"## Title: |cffb48cff|r\n" writeToFile:[colouredRoot stringByAppendingPathComponent:@"OnlyMarkup/OnlyMarkup.toc"]
+                atomically:YES encoding:NSUTF8StringEncoding error:&error], "and one with nothing but markup");
+        CHECK([@"{\"format\":3,\"revision\":1,\"packages\":[{\"identifier\":\"Off\",\"uuid\":\"off\","
+                "\"name\":\"|cffb48cffOff|r\",\"version\":\"1\",\"source\":\"zip\",\"folders\":[\"Off\"],"
+                "\"pinned\":false,\"disabled\":true}]}"
+                writeToFile:[colouredRoot stringByAppendingPathComponent:@".wolkaraforever-addons.json"]
+                atomically:YES encoding:NSUTF8StringEncoding error:&error], "and a disabled package recorded with its markup");
+        TKAddonStore *coloured = [[TKAddonStore alloc] initWithAddOnsDirectory:colouredRoot product:@"wowf" gameVersion:@"1.60.1"];
+        NSMutableDictionary<NSString *, NSString *> *shown = [NSMutableDictionary dictionary];
+        for (TKAddonRecord *record in coloured.records) shown[record.identifier] = record.name;
+        NSDictionary *expected = @{ @"Spoken": @"Spoken", @"OnlyMarkup": @"OnlyMarkup", @"Off": @"Off" };
+        CHECK([shown isEqual:expected], "installed and disabled add-ons are listed by their plain names");
+
         // --- a pinned package is not updated, and unpinning restores the ability
         CHECK([store setPinned:YES record:owned error:&error], "pin the package");
         // Each mutation reloads, so the object to pass on is the one the store is holding now.
