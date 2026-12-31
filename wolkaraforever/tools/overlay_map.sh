@@ -146,6 +146,15 @@ intent() {
         echo "$f $dst $(intent "$dst")"
     done
     echo "#"
+    echo "# BackgroundLocks: the game's file locks, let go in the background"
+    git ls-files wolkaraforever/BackgroundLocks | while read -r f; do
+        case "$f" in
+            wolkaraforever/BackgroundLocks/tests/*) dst=tests/${f#wolkaraforever/BackgroundLocks/tests/};;
+            *) dst=runtime/${f#wolkaraforever/BackgroundLocks/};;
+        esac
+        echo "$f $dst $(intent "$dst")"
+    done
+    echo "#"
     echo "# Input: any button, on any controller, in one stream (diagnostic)"
     git ls-files wolkaraforever/Input | while read -r f; do
         case "$f" in

@@ -8,6 +8,10 @@
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **The game stays open in the background.** iOS closes an app that is suspended with a file still
+  locked, which happened 25 seconds after switching away when the game's folder is outside the app's
+  own container. The game's locks are now released in the background and taken again on return.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.

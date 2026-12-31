@@ -1,0 +1,47 @@
+# Let go of the game's file locks while the app is in the background.
+#
+# iOS ends an app suspended with such a lock (0xdead10cc); see BackgroundLocks.h.
+
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -1,5 +1,6 @@
+ #import <Foundation/Foundation.h>
+ #include "NativeGuest.h"
++#include "BackgroundLocks.h"
+ #include "DebuggerArena.h"
+ #include "HostDiagnostics.h"
+ #include "NativeCodeMemory.h"
+@@ -1075,6 +1076,20 @@
+     LOG("[native] %s -> %s %s\n",name,adapter,function?"(AppKit adapter)":"is not loaded; the system's is used");
+     return function;
+ }
++static void watch_locks(void) {
++    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
++    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
++        (void)note;
++        int released=tk_locks_let_go();
++        if (released) LOG("[locks] in the background: %d released\n",released);
++    }];
++    for (NSNotificationName name in @[UIApplicationWillEnterForegroundNotification,UIApplicationDidBecomeActiveNotification])
++        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
++            (void)note;
++            int taken=tk_locks_take_back();
++            if (taken) LOG("[locks] back: %d taken again\n",taken);
++        }];
++}
+ static void *hook(const char *name) {
+ #define HOOK(n,f) if (!strcmp(name,n)) return (void *)&f
+     void *notification=user_notification_hook(name);
+@@ -1121,6 +1136,12 @@
+         HOOK("sendto",guest_sendto); HOOK("recvfrom",guest_recvfrom);
+         HOOK("uname",guest_uname); HOOK("gethostname",guest_gethostname); }
+     HOOK("mmap",guest_mmap); HOOK("mprotect",guest_mprotect); HOOK("munmap",guest_munmap);
++    // The software VM's pointers are not this process's.
++    if (!gsv_enabled()) {
++        static dispatch_once_t locks;
++        dispatch_once(&locks,^{ watch_locks(); });
++        HOOK("flock",tk_held_flock); HOOK("fcntl",tk_held_fcntl);
++    }
+     if (gv_enabled(&vm_budget) || gsv_enabled()) HOOK("madvise",guest_madvise);
+     HOOK("memcpy",guest_memcpy); HOOK("memmove",guest_memmove); HOOK("memset",guest_memset);
+     if (gsv_enabled()) {
