@@ -1,0 +1,20 @@
+# Keep the wait of a blocking event request while a mouse button is held.
+#
+# AKPumpTouchEvents(YES) no longer sleeps, so that turning the camera with a button held costs the
+# game no part of its frame (Touch/AKTouchEventPump.h). A request that asked to wait loops until its
+# date, and without a sleep that loop would keep a processor core busy.
+#
+# Applies to: translation/AppKit/AppKit.m
+# Upstream: not applicable (follows 0047).
+#
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -2110,7 +2110,7 @@
+                 AKLog(@"pump polls=%lu turns=%lu in_runloop_ms=%.0f (%.2f ms per poll)",
+                       pumpPolls,pumpTurns,pumpMs,pumpMs/(double)pumpPolls);
+         }
+-        else if ([self.keyWindow ak_needsTrackingEvents]) AKPumpTouchEvents(YES);
++        else if ([self.keyWindow ak_needsTrackingEvents]) AKWaitForTouchEvents();
+         else CFRunLoopRunInMode(kCFRunLoopDefaultMode,MIN(left,.25),true);
+     }
+ }

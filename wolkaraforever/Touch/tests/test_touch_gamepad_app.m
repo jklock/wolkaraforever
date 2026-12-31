@@ -1581,6 +1581,35 @@ static void TestTrackingPump(void) {
     assert(defaultTimer && trackingTimer);
     CFRunLoopTimerInvalidate(defaultModeTimer); CFRelease(defaultModeTimer);
     CFRunLoopTimerInvalidate(trackingModeTimer); CFRelease(trackingModeTimer);
+    // Both modes reach their before-waiting observers on every pump, and the pump does not sleep. The
+    // fastest of many is the measure, because a busy simulator can delay any single one; two 1 ms
+    // sleeps can never take less than 2 ms.
+    __block int beforeWaiting=0;
+    CFRunLoopObserverRef deferred=CFRunLoopObserverCreateWithHandler(NULL,kCFRunLoopBeforeWaiting,true,2000000,
+        ^(__unused CFRunLoopObserverRef o,__unused CFRunLoopActivity a) { beforeWaiting++; });
+    CFRunLoopAddObserver(loop,deferred,kCFRunLoopDefaultMode);
+    CFRunLoopAddObserver(loop,deferred,(__bridge CFStringRef)UITrackingRunLoopMode);
+    double fastest=1;
+    for (int i=0;i<200;i++) {
+        int before=beforeWaiting;
+        double start=CACurrentMediaTime(); AKPumpTouchEvents(YES);
+        fastest=MIN(fastest,CACurrentMediaTime()-start);
+        assert(beforeWaiting>=before+2);
+    }
+    assert(fastest<0.001);
+    // A game that asked to wait is still paced: this one does sleep.
+    double waited=CACurrentMediaTime();
+    for (int i=0;i<20;i++) AKWaitForTouchEvents();
+    waited=CACurrentMediaTime()-waited;
+    assert(waited>0.01);
+    CFRunLoopObserverInvalidate(deferred); CFRelease(deferred);
+    // A loop that a callback runs inside the pump keeps its own time instead of being stopped.
+    __block SInt32 nested=0;
+    CFRunLoopPerformBlock(loop,kCFRunLoopDefaultMode,^{ nested=CFRunLoopRunInMode(kCFRunLoopDefaultMode,.02,false); });
+    CFRunLoopWakeUp(loop);
+    for (int i=0;i<100 && !nested;i++) AKPumpTouchEvents(YES);
+    assert(nested==kCFRunLoopRunTimedOut);
+    printf("TOUCH_HELD_PUMP_PASS: fastest pump %.3f ms, 20 waits %.1f ms, nested loop kept its time.\n",fastest*1000,waited*1000);
     puts("TOUCH_TRACKING_PUMP_PASS: deferred UI and tracking timers progress; closed-panel pump remains nonblocking.");
 }
 
