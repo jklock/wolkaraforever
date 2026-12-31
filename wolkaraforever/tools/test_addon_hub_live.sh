@@ -232,8 +232,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
         elif route in assets:
-            # Leave an update in flight long enough for the cancel action. Its commit
-            # is allowed to complete; the following queued update must not start.
+            # Leave an update in flight long enough for the cancel action.
             if route == "/assets/handmade.zip":
                 time.sleep(0.75)
             payload = (root / assets[route]).read_bytes()

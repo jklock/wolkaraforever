@@ -103,6 +103,13 @@
 "home.addons.restore.confirm.title" = "Replace the add-on folder?";
 "home.addons.restore.confirm.message" = "Everything in Interface/AddOns will be replaced by %@.";
 "home.addons.restore.action" = "Replace";
+"home.addons.inProgress" = "Add-ons · %lu in progress";
+"home.addons.backup.working" = "Backing up add-ons…";
+"home.addons.restore.working" = "Restoring add-ons…";
+"home.addons.busy.title" = "Add-ons are still installing";
+"home.addons.busy.message" = "The game can start by itself when they have finished.";
+"home.addons.busy.wait" = "Wait, Then Play";
+"home.addons.busy.stop" = "Stop Them and Play";
 "home.addons.restore.done.title" = "Add-ons restored";
 "home.addons.restore.done.message" = "Interface/AddOns is now the contents of %@.";
 "home.addons.restore.failed.title" = "Could not restore the add-ons";
@@ -573,7 +580,6 @@
 "addons.installLatest" = "Install latest compatible file";
 "addons.noDistribution" = "%@\n\nThis project does not allow downloads through the CurseForge API. Open its project page to install it by hand, or import the ZIP.";
 "addons.openProject" = "Open project page";
-"addons.downloading" = "Downloading %@…";
 "addons.error.incompleteFile" = "CurseForge returned an incomplete file record.";
 "addons.error.noArchive" = "CurseForge did not return an archive.";
 "addons.error.providerTitle" = "CurseForge request failed";
@@ -638,7 +644,6 @@
 • %@";
 "addons.update.none" = "Nothing is available to update.";
 "addons.update.partialFailure" = "%lu package(s) could not be updated. The others were updated.";
-"addons.update.working" = "Updating %@…";
 "addons.update.workingMany" = "Updating…";
 "addons.update.noProvider" = "This package has no CurseForge identity, so it cannot be updated from the provider.";
 "addons.installedUnverified" = "Installed %@. Its TOC does not declare Forever's interface version, so it is marked unverified. It is installed and usable.";
@@ -787,6 +792,15 @@
 /* Add-on Hub: actions. */
 "addons.action.open" = "Open";
 "addons.action.link" = "Link";
+"addons.column.size" = "Size";
+"addons.size" = "Download size: %@";
+"addons.job.waiting" = "Waiting…";
+"addons.job.downloading" = "%@ of %@";
+"addons.job.inProgress" = "In Progress";
+"addons.job.stop" = "Stop %@";
+"addons.job.stopAll" = "Stop All";
+"addons.job.dismiss" = "Remove from List";
+"addons.job.gone" = "This add-on is no longer installed.";
 "addons.action.cancel" = "Cancel";
 
 /* Add-on Hub: My Add-ons controls. */

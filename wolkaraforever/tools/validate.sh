@@ -508,6 +508,7 @@ run_step "network health policy and lifecycle" wolkaraforever/tools/test_network
 run_step "history-preserving Tolkara importer" wolkaraforever/tools/tests/test_update_tolkara.sh || failures=$((failures+1))
 run_step "CurseForge response and request contracts" wolkaraforever/tools/test_curseforge.sh || failures=$((failures+1))
 run_step "real ZIP extraction (Swift and pinned ZIPFoundation)" wolkaraforever/tools/test_addon_archive.sh || failures=$((failures+1))
+run_step "add-on install queue (two downloads, one install, stop and retry)" wolkaraforever/tools/test_addon_install_queue.sh || failures=$((failures+1))
 run_step "the app icon's assets and catalog" wolkaraforever/tools/test_icon_assets.sh || failures=$((failures+1))
 run_step "game file verification and repair (CASC)" wolkaraforever/tools/test_wow_launcher.sh || failures=$((failures+1))
 # Backup, restore, the CVar rules and the gamepad setting are the operations a user

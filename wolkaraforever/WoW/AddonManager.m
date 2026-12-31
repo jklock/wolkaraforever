@@ -86,9 +86,12 @@ typedef NS_OPTIONS(NSUInteger, TKAddonColumn) {
     TKAddonColumnCategory  = 1 << 3,
     TKAddonColumnVersion   = 1 << 4,
     TKAddonColumnAuthor    = 1 << 5,
-    TKAddonColumnAll       = 0x3f,
+    TKAddonColumnSize      = 1 << 6,
+    TKAddonColumnAll       = 0x7f,
 };
-static NSString *const TKAddonColumnsKey = @"WolkaraForeverAddonColumnsV1";
+static NSString *const TKAddonColumnsKey = @"WolkaraForeverAddonColumnsV2";
+// The choice as it was kept before there was a Size column.
+static NSString *const TKAddonColumnsKeyV1 = @"WolkaraForeverAddonColumnsV1";
 
 static NSString *TKAddonColumnTitle(TKAddonColumn column) {
     switch (column) {
@@ -98,6 +101,7 @@ static NSString *TKAddonColumnTitle(TKAddonColumn column) {
         case TKAddonColumnCategory:  return WKLocalized(@"addons.column.category");
         case TKAddonColumnVersion:   return WKLocalized(@"addons.column.version");
         case TKAddonColumnAuthor:    return WKLocalized(@"addons.column.author");
+        case TKAddonColumnSize:      return WKLocalized(@"addons.column.size");
         default: return @"";
     }
 }
@@ -109,25 +113,29 @@ static CGFloat TKAddonColumnWidth(TKAddonColumn column) {
         case TKAddonColumnCategory:  return 104;
         case TKAddonColumnVersion:   return 100;
         case TKAddonColumnAuthor:    return 86;
+        case TKAddonColumnSize:      return 62;
         default: return 0;
     }
 }
 static NSArray<NSNumber *> *TKAddonColumnOrder(void) {
-    return @[@(TKAddonColumnDownloads), @(TKAddonColumnTop), @(TKAddonColumnLatest),
+    return @[@(TKAddonColumnDownloads), @(TKAddonColumnSize), @(TKAddonColumnTop), @(TKAddonColumnLatest),
              @(TKAddonColumnCategory), @(TKAddonColumnVersion), @(TKAddonColumnAuthor)];
 }
 // The width of a row's own action - the browser's Install and the installed list's Update.
 // Fixed so a row's columns do not move when the action changes its word.
 static const CGFloat TKAddonActionWidth = 96;
 
-// The narrowest page that still holds the full column set: the six fixed columns, the gaps
+// The columns a narrow page keeps.
+static const NSUInteger TKAddonCompactColumns = TKAddonColumnDownloads | TKAddonColumnSize;
+
+// The narrowest page that still holds the full column set: the seven fixed columns, the gaps
 // between them, the artwork, the gap after it, room for a project's name before it is worth
 // drawing at all, and the row's own Install action.
 BOOL TKAddonRowsAreCompact(CGFloat width) {
     CGFloat columns = 0.0;
     NSArray<NSNumber *> *order = TKAddonColumnOrder();
     for (NSNumber *number in order) columns += TKAddonColumnWidth((TKAddonColumn)number.unsignedIntegerValue);
-    CGFloat required = columns + 10.0 * order.count + 46.0 + 10.0 + 180.0 + TKAddonActionWidth + 10.0;
+    CGFloat required = columns + 10.0 * order.count + 46.0 + 10.0 + 160.0 + TKAddonActionWidth + 10.0;
     return width < required;
 }
 // The site shows `371.4M`; bytes would say `354.2 MB` and read as storage.
@@ -137,6 +145,11 @@ static NSString *TKAddonDownloadsText(NSNumber *value) {
     if (n >= 1e6) return [NSString stringWithFormat:@"%.1fM", n/1e6];
     if (n >= 1e3) return [NSString stringWithFormat:@"%.1fK", n/1e3];
     return [NSString stringWithFormat:@"%.0f", n];
+}
+// The size CurseForge gives for one file, or nil when it gives none.
+static NSString *TKAddonFileSizeText(NSDictionary *file) {
+    NSNumber *size=[file[@"fileLength"] isKindOfClass:NSNumber.class]?file[@"fileLength"]:nil;
+    return size.longLongValue>0?[NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile]:nil;
 }
 static NSString *TKAddonDateText(NSString *iso) {
     if (![iso isKindOfClass:NSString.class] || iso.length < 10) return @"";
@@ -153,6 +166,76 @@ static TKCurseForgeFileCandidate *TKAddonCandidate(NSDictionary *project, NSStri
     NSArray *files=[project[@"latestFiles"] isKindOfClass:NSArray.class]?project[@"latestFiles"]:@[];
     return TKCurseForgeChooseFile(files, gameVersion);
 }
+// MARK: - One install's progress, on its own row
+
+// An add-on is one job however it was started, so its row in Browse and in My Add-ons agree.
+static NSString *TKAddonJobKey(NSNumber *projectID) { return [NSString stringWithFormat:@"project:%@",projectID]; }
+static BOOL TKAddonJobIsActive(TKAddonInstallJob *job) { return job && job.state!=TKAddonJobFailed; }
+static NSString *TKAddonJobText(TKAddonInstallJob *job) {
+    switch (job.state) {
+        case TKAddonJobWaiting: return WKLocalized(@"addons.job.waiting");
+        case TKAddonJobInstalling: return WKLocalized(@"addons.action.installing");
+        case TKAddonJobFailed: return job.error.localizedDescription ?: WKLocalized(@"addons.error.importMessage");
+        case TKAddonJobDownloading: break;
+    }
+    if (job.size<=0) return WKLocalized(@"addons.update.downloading");
+    return WKLocalizedFormat(@"addons.job.downloading",
+        [NSByteCountFormatter stringFromByteCount:job.received countStyle:NSByteCountFormatterCountStyleFile],
+        [NSByteCountFormatter stringFromByteCount:job.size countStyle:NSByteCountFormatterCountStyleFile]);
+}
+
+// Takes the place of a row's button. Solid gold is the download, lighter gold the install, and
+// the square in the middle stops both.
+@interface TKAddonRing : UIControl
+- (void)showJob:(TKAddonInstallJob *)job;
+@end
+@implementation TKAddonRing { CAShapeLayer *_track, *_download, *_install, *_stop; }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        UIColor *gold=WKGold();
+        NSArray<UIColor *> *colors=@[[UIColor colorWithWhite:0.28 alpha:1],gold,[UIColor colorWithRed:1 green:0.92 blue:0.72 alpha:1]];
+        NSMutableArray<CAShapeLayer *> *rings=[NSMutableArray array];
+        for (UIColor *color in colors) {
+            CAShapeLayer *ring=[CAShapeLayer layer];
+            ring.fillColor=nil; ring.strokeColor=color.CGColor; ring.lineWidth=3;
+            [self.layer addSublayer:ring]; [rings addObject:ring];
+        }
+        _track=rings[0]; _download=rings[1]; _install=rings[2];
+        _stop=[CAShapeLayer layer]; _stop.fillColor=gold.CGColor; [self.layer addSublayer:_stop];
+        self.hidden=YES; self.isAccessibilityElement=YES; self.accessibilityTraits=UIAccessibilityTraitButton;
+        [self.widthAnchor constraintEqualToConstant:TKAddonActionWidth].active=YES;
+        [self.heightAnchor constraintEqualToConstant:44].active=YES;
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // On the side where the button's own words end.
+    BOOL mirrored=self.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    CGPoint middle=CGPointMake(mirrored?15:CGRectGetWidth(self.bounds)-15,CGRectGetMidY(self.bounds));
+    UIBezierPath *circle=[UIBezierPath bezierPathWithArcCenter:middle radius:12 startAngle:-M_PI_2 endAngle:1.5*M_PI clockwise:YES];
+    for (CAShapeLayer *ring in @[_track,_download,_install]) ring.path=circle.CGPath;
+    _stop.path=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(middle.x-4,middle.y-4,8,8) cornerRadius:2].CGPath;
+}
+- (void)showJob:(TKAddonInstallJob *)job {
+    double fraction=job.fraction;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _download.strokeEnd=MIN(fraction,TKAddonJobDownloadShare);
+    _install.strokeStart=TKAddonJobDownloadShare; _install.strokeEnd=MAX(fraction,TKAddonJobDownloadShare);
+    _stop.hidden=!job.canStop;
+    [CATransaction commit];
+    self.enabled=job.canStop;
+    self.accessibilityLabel=WKLocalizedFormat(@"addons.job.stop",job.name);
+    self.accessibilityValue=[NSNumberFormatter localizedStringFromNumber:@(fraction) numberStyle:NSNumberFormatterPercentStyle];
+    self.accessibilityIdentifier=[@"wow.addons.stop." stringByAppendingString:job.key];
+}
+@end
+// A row that can show a job. `jobKey` is nil while it shows none.
+@protocol TKAddonJobRow
+@property (nonatomic, readonly, nullable) NSString *jobKey;
+- (void)showJob:(TKAddonInstallJob *)job;
+@end
+
 // The sheet's body used to run edge to edge: the edition panel touched the
 // left rounding, the search field and the list touched both sides. Everything
 // on this page is inset by this much now, rows and column titles included, so
@@ -213,7 +296,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 }
 @end
 
-@interface TKAddonProjectCell : UITableViewCell
+@interface TKAddonProjectCell : UITableViewCell <TKAddonJobRow>
 @property (nonatomic, copy) NSString *iconURLString;
 // The row's action. Selecting the rest of the row still opens the project's details, which is
 // what it did before there was an action here.
@@ -228,11 +311,13 @@ static UIImage *TKAddonPlaceholderIcon(void) {
                 installState:(TKAddonInstallState)state;
 @end
 @implementation TKAddonProjectCell {
+    TKAddonRing *_ring;
     UIImageView *_iconView;
     UILabel *_titleLabel, *_fileLabel;
     NSMutableDictionary<NSNumber *, UILabel *> *_valueLabels;
     NSMutableDictionary<NSNumber *, NSLayoutConstraint *> *_widthConstraints;
 }
+@synthesize jobKey=_jobKey;
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if ((self=[super initWithStyle:style reuseIdentifier:identifier])) {
         self.backgroundColor=[UIColor colorWithRed:0.07 green:0.09 blue:0.13 alpha:1];
@@ -294,6 +379,9 @@ static UIImage *TKAddonPlaceholderIcon(void) {
         [_installButton addTarget:self action:@selector(tappedInstall) forControlEvents:UIControlEventTouchUpInside];
         [_installButton.widthAnchor constraintEqualToConstant:TKAddonActionWidth].active=YES;
         [arranged addObject:_installButton];
+        _ring=[TKAddonRing new];
+        [_ring addTarget:self action:@selector(tappedStop) forControlEvents:UIControlEventTouchUpInside];
+        [arranged addObject:_ring];
         UIStackView *row=[ [UIStackView alloc] initWithArrangedSubviews:arranged ];
         row.axis=UILayoutConstraintAxisHorizontal; row.spacing=10; row.alignment=UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints=NO;
@@ -315,6 +403,13 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 }
 
 - (void)tappedInstall { if (self.onInstall) self.onInstall(); }
+- (void)tappedStop { if (_jobKey) [TKAddonInstallQueue.shared stopKey:_jobKey]; }
+- (void)showJob:(TKAddonInstallJob *)job {
+    _jobKey=job.key; _fileLabel.text=TKAddonJobText(job);
+    BOOL active=TKAddonJobIsActive(job);
+    _ring.hidden=!active; _installButton.hidden=active;
+    if (active) [_ring showJob:job];
+}
 - (void)configureWithProject:(NSDictionary *)project file:(NSDictionary *)file rank:(NSString *)rank
                      columns:(NSUInteger)columns gameVersion:(NSString *)gameVersion compact:(BOOL)compact {
     [self configureWithProject:project file:file rank:rank columns:columns
@@ -338,11 +433,12 @@ static UIImage *TKAddonPlaceholderIcon(void) {
         @(TKAddonColumnLatest): TKAddonDateText(file[@"fileDate"]),
         @(TKAddonColumnCategory): [firstCategory[@"name"] isKindOfClass:NSString.class]?firstCategory[@"name"]:@"",
         @(TKAddonColumnVersion): version,
+        @(TKAddonColumnSize): TKAddonFileSizeText(file)?:@"—",
         @(TKAddonColumnAuthor): [firstAuthor[@"name"] isKindOfClass:NSString.class]?firstAuthor[@"name"]:@"",
     };
     for (NSNumber *number in TKAddonColumnOrder()) {
         TKAddonColumn column=(TKAddonColumn)number.unsignedIntegerValue;
-        BOOL visible=(columns & column) && !(compact && column!=TKAddonColumnDownloads && column!=TKAddonColumnVersion);
+        BOOL visible=(columns & column) && !(compact && !(column & TKAddonCompactColumns));
         UILabel *label=_valueLabels[number];
         label.hidden=!visible;
         label.text=texts[number]?:@"";
@@ -350,7 +446,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
     // The action's word is the row's state, never a raw key. A busy row says so and cannot be
     // pressed again; an installed row says it is installed; an author who does not allow API
     // downloads gets an action that explains rather than a button that would 403.
-    _installButton.hidden=NO;
+    _installButton.hidden=NO; _ring.hidden=YES; _jobKey=nil;
     switch (state) {
         case TKAddonInstallStateBusy:
             [_installButton setTitle:WKLocalized(@"addons.action.installing") forState:UIControlStateNormal];
@@ -407,7 +503,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 
 // One installed package: a checkbox, the package as a person reads it, and - only when there
 // really is a newer file this app could install - an Update action.
-@interface TKAddonInstalledCell : UITableViewCell
+@interface TKAddonInstalledCell : UITableViewCell <TKAddonJobRow>
 @property (nonatomic, copy, nullable) void (^onToggleSelection)(BOOL selected);
 @property (nonatomic, copy, nullable) void (^onUpdate)(void);
 @property (nonatomic, copy, nullable) void (^onManage)(void);
@@ -419,7 +515,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 - (UIButton *)updateButton;
 - (void)configureWithRecord:(TKAddonRecord *)record selected:(BOOL)selected
                  selectable:(BOOL)selectable state:(TKAddonUpdateState)state
-                     detail:(NSString *)detail
+                     detail:(NSString *)detail size:(nullable NSString *)size
                        logo:(nullable NSString *)logoURLString;
 @end
 
@@ -428,8 +524,10 @@ static UIImage *TKAddonPlaceholderIcon(void) {
     UIImageView *_iconView;
     UILabel *_titleLabel, *_detailLabel, *_stateLabel;
     UIButton *_updateButton;
+    TKAddonRing *_ring;
     BOOL _showsManage, _showsBrowser, _showsLink;
 }
+@synthesize jobKey=_jobKey;
 - (UIButton *)checkbox { return _checkbox; }
 - (UIButton *)updateButton { return _updateButton; }
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
@@ -484,7 +582,9 @@ static UIImage *TKAddonPlaceholderIcon(void) {
         _updateButton.contentHorizontalAlignment=UIControlContentHorizontalAlignmentRight;
         [_updateButton.widthAnchor constraintEqualToConstant:TKAddonActionWidth].active=YES;
         [_updateButton addTarget:self action:@selector(tappedUpdate) forControlEvents:UIControlEventTouchUpInside];
-        UIStackView *row=[[UIStackView alloc] initWithArrangedSubviews:@[_checkbox,_iconView,text,_updateButton]];
+        _ring=[TKAddonRing new];
+        [_ring addTarget:self action:@selector(tappedStop) forControlEvents:UIControlEventTouchUpInside];
+        UIStackView *row=[[UIStackView alloc] initWithArrangedSubviews:@[_checkbox,_iconView,text,_updateButton,_ring]];
         row.axis=UILayoutConstraintAxisHorizontal; row.spacing=10; row.alignment=UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints=NO;
         [self.contentView addSubview:row];
@@ -496,6 +596,13 @@ static UIImage *TKAddonPlaceholderIcon(void) {
         ]];
     }
     return self;
+}
+- (void)tappedStop { if (_jobKey) [TKAddonInstallQueue.shared stopKey:_jobKey]; }
+- (void)showJob:(TKAddonInstallJob *)job {
+    _jobKey=job.key; _stateLabel.text=TKAddonJobText(job);
+    BOOL active=TKAddonJobIsActive(job);
+    _ring.hidden=!active; _updateButton.hidden=active;
+    if (active) [_ring showJob:job];
 }
 - (void)toggle { if (self.onToggleSelection) self.onToggleSelection(!_checkbox.selected); }
 - (void)tappedUpdate {
@@ -509,7 +616,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 }
 - (void)configureWithRecord:(TKAddonRecord *)record selected:(BOOL)selected
                    selectable:(BOOL)selectable state:(TKAddonUpdateState)state
-                       detail:(NSString *)detail
+                       detail:(NSString *)detail size:(NSString *)size
                         logo:(NSString *)logoURLString {
     NSString *identifier=record.identifier ?: @"";
     self.accessibilityIdentifier=[@"wow.addons.installed." stringByAppendingString:identifier];
@@ -622,9 +729,10 @@ static UIImage *TKAddonPlaceholderIcon(void) {
             break;
     }
     _stateLabel.text=WKLocalized(stateKey);
+    if (size.length && state==TKAddonUpdateStateAvailable) _stateLabel.text=[_stateLabel.text stringByAppendingFormat:@" · %@",size];
     _stateLabel.textColor=stateColor;
     _stateLabel.accessibilityIdentifier=[@"wow.addons.state." stringByAppendingString:identifier];
-    _updateButton.hidden=NO;
+    _updateButton.hidden=NO; _ring.hidden=YES; _jobKey=nil;
     // VoiceOver reads the row as one thing: what it is, and what its update is doing.
     self.accessibilityLabel=[NSString stringWithFormat:@"%@, %@", _titleLabel.text ?: @"", detail ?: @""];
     self.accessibilityValue=_stateLabel.text;
@@ -725,6 +833,10 @@ static UIImage *TKAddonPlaceholderIcon(void) {
             _labels[number]=label;
             [row addArrangedSubview:label];
         }
+        // The rows end with their action, which has no title but takes its width here too.
+        UIView *action=[UIView new];
+        [action.widthAnchor constraintEqualToConstant:TKAddonActionWidth].active=YES;
+        [row addArrangedSubview:action];
         row.axis=UILayoutConstraintAxisHorizontal; row.spacing=10; row.alignment=UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints=NO;
         [self addSubview:row];
@@ -740,7 +852,7 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 - (void)configureWithColumns:(NSUInteger)columns compact:(BOOL)compact {
     for (NSNumber *number in TKAddonColumnOrder()) {
         TKAddonColumn column=(TKAddonColumn)number.unsignedIntegerValue;
-        _labels[number].hidden=!(columns & column) || (compact && column!=TKAddonColumnDownloads && column!=TKAddonColumnVersion);
+        _labels[number].hidden=!(columns & column) || (compact && !(column & TKAddonCompactColumns));
     }
 }
 @end
@@ -848,8 +960,6 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
 @property(nonatomic) NSMutableDictionary<NSString *, NSString *> *updateFailures;
 // Packages a metadata sweep is currently asking about.
 @property(nonatomic) NSMutableSet<NSString *> *checkingPackages;
-// Packages whose archive is being downloaded and installed right now.
-@property(nonatomic) NSMutableSet<NSString *> *downloadingPackages;
 // My Add-ons' own view state. Search, sort and filter change what is drawn and nothing else.
 @property(nonatomic) NSString *installedQuery;
 @property(nonatomic) NSInteger installedSort;
@@ -867,23 +977,20 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
 @property(nonatomic) BOOL checkingUpdates;
 // Sweep answers that must be written once no archive transaction owns the update lock.
 @property(nonatomic) BOOL updateStatePersistencePending;
-// A bulk run the player started and can still cancel. Cancelling stops the packages that have
-// not started, never the one that is mid-commit.
+// A bulk run the player started and can still stop.
 @property(nonatomic) BOOL bulkCancelled;
-// CurseForge project ids whose install is in flight, so the row can say "Installing…" and a
-// second tap cannot start a second download.
-@property(nonatomic) NSMutableSet<NSNumber *> *installing;
 @property(nonatomic) BOOL bulkUpdating;
 // The update sweep: the packages still to ask about, the client that is asking, and the
 // generation that says whether an answer is still wanted.
 @property(nonatomic) NSMutableArray<TKAddonRecord *> *updateQueue;
 @property(nonatomic) TKCurseForgeClient *updateClient;
-// The bulk update: the packages still to do, and how many failed.
-@property(nonatomic) NSMutableArray<TKAddonRecord *> *bulkQueue;
+// The bulk update: the jobs it started that have not ended, and how many failed.
+@property(nonatomic) NSMutableSet<NSString *> *bulkJobs;
 @property(nonatomic) NSUInteger bulkFailures;
+// The queue's jobs and their states as this page last drew them.
+@property(nonatomic) NSDictionary<NSString *, NSNumber *> *drawnJobs;
 // Packages the run had to leave to the in-app browser, reported when it finishes.
 @property(nonatomic) NSUInteger bulkNeedsBrowser;
-@property(nonatomic, copy) NSString *bulkStatus;
 // The bulk run's action token, so cancel and the summary line end the same pair that started it.
 @property(nonatomic, strong) TKAddonHubActionToken *bulkAction;
 @end
@@ -911,16 +1018,18 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     _store=[[TKAddonStore alloc] initWithAddOnsDirectory:directory product:@"wowf" gameVersion:TKForeverGameVersion]; _results=@[]; _sortField=TKCurseForgeDefaultSortField(); _sortOrder=@"desc";
     _credentials=[TKAddonCredentialStore new];
     _gameVersion=TKForeverGameVersion;
-    _selected=[NSMutableSet new]; _installing=[NSMutableSet new];
+    _selected=[NSMutableSet new];
     _updateCandidates=[NSMutableDictionary new]; _updateResults=[NSMutableDictionary new];
     // These back the visible row state. Objective-C accepts messages to nil, so omitting
     // their allocation made every provider answer vanish and each row return to "Not checked".
     _updateAnswers=[NSMutableDictionary new]; _updateFailures=[NSMutableDictionary new];
-    _checkingPackages=[NSMutableSet new]; _downloadingPackages=[NSMutableSet new];
+    _checkingPackages=[NSMutableSet new];
     _installedQuery=@""; _installedSort=0; _installedFilter=0;
     _discoverSections=@[];
     NSNumber *savedColumns=[NSUserDefaults.standardUserDefaults objectForKey:TKAddonColumnsKey];
-    _columns=savedColumns?savedColumns.unsignedIntegerValue:TKAddonColumnAll;
+    NSNumber *olderColumns=[NSUserDefaults.standardUserDefaults objectForKey:TKAddonColumnsKeyV1];
+    _columns=savedColumns?savedColumns.unsignedIntegerValue
+        :olderColumns?olderColumns.unsignedIntegerValue|TKAddonColumnSize:TKAddonColumnAll;
     return self;
 }
 - (void)viewDidLoad {
@@ -956,6 +1065,8 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     self.navigationItem.rightBarButtonItems[1].accessibilityIdentifier=@"wow.addons.refresh";
     self.tableView.accessibilityIdentifier=@"wow.addons";
     self.tableView.tableHeaderView=[self header];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(jobsChanged)
+        name:TKAddonInstallQueueDidChangeNotification object:TKAddonInstallQueue.shared];
     [self reloadAddons];
     // Resolve the shipped catalog even while another tab is selected. The Bundled tab never
     // discovers packages on the network; it only presents verified archives this build has.
@@ -1152,8 +1263,7 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
         _selectionLabel.hidden=!selecting && !self.bulkUpdating;
         _selectAllButton.hidden=selecting; _clearSelectionButton.hidden=!selecting;
         _updateSelectedButton.hidden=!selecting;
-        if (self.bulkStatus.length) _selectionLabel.text=self.bulkStatus;
-        else if (self.bulkUpdating) _selectionLabel.text=WKLocalized(@"addons.update.workingMany");
+        if (self.bulkUpdating) _selectionLabel.text=WKLocalized(@"addons.update.workingMany");
         else if (selecting) _selectionLabel.text=WKLocalizedFormat(@"addons.select.summary",(unsigned long)selected,(unsigned long)updatable);
         else _selectionLabel.text=nil;
         // "Select All" belongs to a selection, not to the resting toolbar: with nothing selected
@@ -1555,6 +1665,8 @@ static NSString *BrowseSortLabel(NSInteger field) {
     if ([entry[@"authors"] isKindOfClass:NSArray.class]) for (NSDictionary *author in entry[@"authors"]) if ([author isKindOfClass:NSDictionary.class] && [author[@"name"] isKindOfClass:NSString.class]) [authors addObject:author[@"name"]];
     if (authors.count) [details addObject:WKLocalizedFormat(@"addons.by",[authors componentsJoinedByString:@", "])];
     if ([entry[@"downloadCount"] isKindOfClass:NSNumber.class]) [details addObject:WKLocalizedFormat(@"addons.downloads",entry[@"downloadCount"])];
+    NSString *size=TKAddonFileSizeText(TKAddonCandidate(entry,_gameVersion).file);
+    if (size) [details addObject:WKLocalizedFormat(@"addons.size",size)];
     UIAlertController *sheet=[UIAlertController alertControllerWithTitle:name message:[details componentsJoinedByString:@"\n"] preferredStyle:UIAlertControllerStyleActionSheet];
     // Whether the author lets CurseForge hand the file out through the API at all. The search
     // result says so, so the page can say so instead of letting the user tap Install and collect
@@ -1591,18 +1703,11 @@ static NSString *BrowseSortLabel(NSInteger field) {
         [self presentAlert:alert];
     });
 }
-- (void)providerFailed:(NSError *)error {
-    dispatch_async(dispatch_get_main_queue(),^{
-        self.browseStatus=error.localizedDescription;
-        [self.tableView reloadData];
-        [self showProviderError:error];
-    });
-}
 // The provider identity that goes in the manifest. It is built only from values the API gave
 // us for *this* project and *this* file: the project id, the file id, the file's own name and
 // version, the date the API published it, and the compatibility state that came with the file.
 // Nothing here is derived from a display name or a folder name.
-- (NSDictionary *)providerIdentityForProject:(NSDictionary *)project file:(NSDictionary *)file
++ (NSDictionary *)providerIdentityForProject:(NSDictionary *)project file:(NSDictionary *)file
                                compatibility:(TKCurseForgeCompatibility)compatibility {
     NSNumber *projectID=[project[@"id"] isKindOfClass:NSNumber.class]?project[@"id"]:nil;
     NSNumber *fileID=[file[@"id"] isKindOfClass:NSNumber.class]?file[@"id"]:nil;
@@ -1620,7 +1725,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
     // The project's artwork, kept with the identity so the installed row can draw it. The row
     // had an icon view that nothing ever filled, which is why My Add-ons showed a grey
     // placeholder for every package.
-    NSString *logo=[self thumbnailURLStringForProject:project];
+    NSString *logo=[TKWoWAddonManagerViewController thumbnailURLStringForProject:project];
     if (logo.length) identity[TKAddonProviderLogo]=logo;
     if ([project[@"name"] isKindOfClass:NSString.class]) identity[TKAddonProviderProjectName]=project[@"name"];
     if ([project[@"slug"] isKindOfClass:NSString.class]) identity[TKAddonProviderProjectSlug]=project[@"slug"];
@@ -1628,7 +1733,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
 }
 
 // The artwork URL a project result carries, thumbnail first.
-- (nullable NSString *)thumbnailURLStringForProject:(NSDictionary *)project {
++ (nullable NSString *)thumbnailURLStringForProject:(NSDictionary *)project {
     NSDictionary *logo=[project[@"logo"] isKindOfClass:NSDictionary.class]?project[@"logo"]:nil;
     NSString *thumbnail=[logo[@"thumbnailUrl"] isKindOfClass:NSString.class]?logo[@"thumbnailUrl"]:nil;
     if (thumbnail.length) return thumbnail;
@@ -1675,7 +1780,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
             for (NSDictionary *project in projects) {
                 if (![project isKindOfClass:NSDictionary.class]) continue;
                 NSNumber *projectID=[project[@"id"] isKindOfClass:NSNumber.class]?project[@"id"]:nil;
-                NSString *logo=[self thumbnailURLStringForProject:project];
+                NSString *logo=[TKWoWAddonManagerViewController thumbnailURLStringForProject:project];
                 if (projectID && logo.length) byProject[projectID]=logo;
             }
             if (!byProject.count) return;
@@ -1709,143 +1814,132 @@ static NSString *BrowseSortLabel(NSInteger field) {
     NSString *name=[entry[@"name"] isKindOfClass:NSString.class]?entry[@"name"]:WKLocalized(@"addons.thisAddon");
     NSString *key=[_credentials curseForgeKey:NULL];
     if (!key.length) { [self setupKey]; return; }
-    // Two taps must not become two downloads. The row says what it is doing and the second tap
-    // is refused while the first is still in flight.
-    if ([_installing containsObject:modID]) return;
+    // Two taps must not become two downloads.
+    if (TKAddonJobIsActive([TKAddonInstallQueue.shared jobForKey:TKAddonJobKey(modID)])) return;
     // One action, from the tap to the committed archive. The identifiers are the API's own
     // numbers, which the log's token filter accepts, and never the project's name.
     TKAddonHubActionToken *action=TKAddonHubActionBegin(TKAddonHubActionInstall, @{
         TKAddonHubKeyProvider: TKAddonProvenanceAPI,
         TKAddonHubKeyIdentifier: modID.stringValue });
-    [_installing addObject:modID];
-    _browseStatus=WKLocalizedFormat(@"addons.downloading",name);
-    [self.tableView reloadData];
     TKCurseForgeClient *client=[[TKCurseForgeClient alloc] initWithAPIKey:key];
-    [client bestFileForModID:modID gameVersion:TKForeverGameVersion completion:^(TKCurseForgeFileCandidate *candidate,NSError *error){
-        if (error) {
-            [self.installing removeObject:modID];
-            TKAddonHubActionFinish(action, TKAddonHubOutcomeFailed, TKAddonHubFailureClassForError(error), nil);
-            [self providerFailed:error];
-            return;
-        }
-        // The archive transaction completes on the page's own queue, so the end of the action is
-        // the end of the commit rather than the end of the download.
-        [self installCandidate:candidate project:entry replacing:nil client:client name:name
-                    completion:^(BOOL ok, NSError *installError) {
-            TKAddonHubActionFinish(action, ok?TKAddonHubOutcomeSucceeded:TKAddonHubOutcomeFailed,
-                ok?TKAddonHubFailureNone:TKAddonHubFailureClassForError(installError), nil);
-        }];
+    [self installCandidate:nil project:entry replacing:nil client:client name:name
+                completion:^(BOOL ok, NSError *installError) {
+        TKAddonHubActionFinish(action, ok?TKAddonHubOutcomeSucceeded:TKAddonHubOutcomeFailed,
+            ok?TKAddonHubFailureNone:TKAddonHubFailureClassForError(installError), nil);
     }];
 }
 
-// Download one file and either import it as a new package or replace an existing one.
-- (void)installCandidate:(TKCurseForgeFileCandidate *)candidate project:(NSDictionary *)project
-               replacing:(TKAddonRecord *)record client:(TKCurseForgeClient *)client name:(NSString *)name
+// Put one project in the queue. Without a candidate its newest file is asked for when its turn
+// comes, and an installed package that already has that file needs nothing more. What the job
+// does is independent of this page, which may be closed long before it ends.
+- (void)installCandidate:(nullable TKCurseForgeFileCandidate *)chosen project:(NSDictionary *)project
+               replacing:(nullable TKAddonRecord *)record client:(TKCurseForgeClient *)client name:(NSString *)name
               completion:(void (^)(BOOL ok, NSError *error))completion {
-    NSDictionary *file=candidate.file;
     NSNumber *modID=[project[@"id"] isKindOfClass:NSNumber.class]?project[@"id"]:nil;
-    NSNumber *fileID=[file[@"id"] isKindOfClass:NSNumber.class]?file[@"id"]:nil;
-    if (!fileID) {
-        if (modID) [_installing removeObject:modID];
-        NSError *failure=[NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.error.incompleteFile")}];
-        [self providerFailed:failure];
-        if (completion) completion(NO, failure);
-        return;
-    }
-    NSDictionary *provider=[self providerIdentityForProject:project file:file compatibility:candidate.compatibility];
-    // The file record carries the URL when the author allows API distribution. Asking the
-    // download-url endpoint for a file that already came with a URL is a request that can only
-    // fail - and on 2026-10-22 it did, with a 403 that the app used to report as a rejected key.
-    NSString *carried=[file[@"downloadUrl"] isKindOfClass:NSString.class]?file[@"downloadUrl"]:nil;
-    void (^finish)(BOOL, NSError *) = ^(BOOL ok, NSError *failure) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (modID) [self.installing removeObject:modID];
-            if (record) [self.downloadingPackages removeObject:record.uuid ?: record.identifier];
-            [self.tableView reloadData];
-            [self updateToolbar];
-            [self flushUpdateStatePersistence];
-            if (completion) completion(ok, failure);
-        });
+    NSNumber *installedFile=record.provider[TKAddonProviderFileID];
+    __block NSDictionary *provider=nil;
+    void (^request)(TKCurseForgeFileCandidate *, TKAddonJobRequest)=^(TKCurseForgeFileCandidate *candidate, TKAddonJobRequest found) {
+        NSDictionary *file=candidate.file;
+        provider=[TKWoWAddonManagerViewController providerIdentityForProject:project file:file compatibility:candidate.compatibility];
+        NSNumber *fileID=provider[TKAddonProviderFileID];
+        if (!fileID) {
+            found(nil,[NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.error.incompleteFile")}]);
+            return;
+        }
+        if (!chosen && [fileID isEqual:installedFile]) { found(nil,nil); return; }
+        void (^from)(NSString *)=^(NSString *url) {
+            NSError *error=nil;
+            NSURLRequest *archive=[client assetRequestForURL:url error:&error];
+            found(archive,archive?nil:error?:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil]);
+        };
+        // The file record carries the URL when the author allows API distribution. Asking the
+        // download-url endpoint for a file that already came with a URL is a request that can only
+        // fail - and on 2026-10-22 it did, with a 403 that the app used to report as a rejected key.
+        NSString *carried=[file[@"downloadUrl"] isKindOfClass:NSString.class]?file[@"downloadUrl"]:nil;
+        if (carried.length) { from(carried); return; }
+        [client downloadURLForModID:modID fileID:fileID completion:^(NSString *url,NSError *error) {
+            if (error) found(nil,error); else from(url);
+        }];
     };
-    if (carried.length) {
-        [self downloadArchiveAt:carried forClient:client name:name provider:provider record:record compatibility:candidate.compatibility completion:finish];
+    [self addJobForProject:modID name:name size:[chosen.file[@"fileLength"] isKindOfClass:NSNumber.class]?[chosen.file[@"fileLength"] longLongValue]:0
+                      logo:[TKWoWAddonManagerViewController thumbnailURLStringForProject:project]?:record.provider[TKAddonProviderLogo]
+                 replacing:record provenance:TKAddonProvenanceAPI provider:^{ return provider; }
+                   prepare:^(TKAddonJobRequest found) {
+        if (chosen) { request(chosen,found); return; }
+        [client bestFileForModID:modID gameVersion:TKForeverGameVersion completion:^(TKCurseForgeFileCandidate *candidate,NSError *error) {
+            if (candidate && !error) { request(candidate,found); return; }
+            found(nil,error?:[NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.error.noArchive")}]);
+        }];
+    } completion:completion];
+}
+- (void)addJobForProject:(NSNumber *)projectID name:(NSString *)name size:(int64_t)size logo:(nullable NSString *)logo
+               replacing:(nullable TKAddonRecord *)record provenance:(NSString *)provenance
+                provider:(NSDictionary *(^)(void))provider prepare:(void (^)(TKAddonJobRequest found))prepare
+              completion:(void (^)(BOOL ok, NSError *error))completion {
+    NSString *directory=_addOnsDirectory, *identifier=record.identifier, *uuid=record.uuid;
+    NSMutableDictionary *details=[NSMutableDictionary dictionary];
+    details[@"logo"]=logo; details[@"record"]=identifier;
+    __weak TKWoWAddonManagerViewController *weakSelf=self;
+    TKAddonInstallJob *job=[TKAddonInstallQueue.shared addKey:TKAddonJobKey(projectID) name:name size:size details:details prepare:prepare
+        install:^BOOL(NSURL *archive, NSError **error) {
+        TKAddonStore *store=[[TKAddonStore alloc] initWithAddOnsDirectory:directory product:@"wowf" gameVersion:TKForeverGameVersion];
+        [store reload];
+        if (!identifier) return [store importZIPAtURL:archive provider:provider() provenance:provenance error:error];
+        for (TKAddonRecord *installed in store.records) {
+            if (uuid?![installed.uuid isEqual:uuid]:![installed.identifier isEqual:identifier]) continue;
+            return [store updateRecord:installed archiveURL:archive provider:provider() provenance:provenance error:error];
+        }
+        if (error) *error=[NSError errorWithDomain:@"WolkaraForever.AddOns" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.job.gone")}];
+        return NO;
+    } completion:^(BOOL ok, NSError *error) {
+        TKAddonHubLog(TKAddonHubEventRow, @{ TKAddonHubKeyOutcome: ok?@"installed":@"failed",
+            TKAddonHubKeyProvider: provenance, TKAddonHubKeyIdentifier: identifier ?: projectID.stringValue });
+        TKWoWAddonManagerViewController *self=weakSelf;
+        if (ok && record) {
+            // The provider already has what is installed, or it has just been installed.
+            self.updateAnswers[uuid ?: identifier]=@{ @"current": @YES };
+            [self.updateFailures removeObjectForKey:uuid ?: identifier];
+            self.updateStatePersistencePending=YES;
+        }
+        if (completion) completion(ok,error);
+    }];
+    // Its project is already in the queue, from another package or another tap.
+    if (!job && completion) completion(NO,[NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil]);
+}
+- (nullable TKAddonInstallJob *)jobForRecord:(TKAddonRecord *)record {
+    NSNumber *projectID=record.provider[TKAddonProviderProjectID];
+    return record.linked && projectID?[TKAddonInstallQueue.shared jobForKey:TKAddonJobKey(projectID)]:nil;
+}
+// The jobs My Add-ons lists by themselves. A failed update is told on its own package's row.
+- (NSArray<TKAddonInstallJob *> *)listedJobs {
+    NSMutableArray<TKAddonInstallJob *> *jobs=[NSMutableArray array];
+    for (TKAddonInstallJob *job in TKAddonInstallQueue.shared.jobs)
+        if (TKAddonJobIsActive(job) || !job.details[@"record"]) [jobs addObject:job];
+    return jobs;
+}
+// Moving forward only redraws the rows that show it; a job that starts, ends or changes state
+// redraws the page, and one that is gone may have changed the add-on folder.
+- (void)jobsChanged {
+    TKAddonInstallQueue *queue=TKAddonInstallQueue.shared;
+    NSMutableDictionary<NSString *, NSNumber *> *jobs=[NSMutableDictionary dictionary];
+    for (TKAddonInstallJob *job in queue.jobs) jobs[job.key]=@(job.state);
+    if ([jobs isEqual:_drawnJobs ?: @{}]) {
+        for (UITableViewCell *cell in self.tableView.visibleCells) {
+            if (![cell conformsToProtocol:@protocol(TKAddonJobRow)]) continue;
+            UITableViewCell<TKAddonJobRow> *row=(id)cell;
+            TKAddonInstallJob *job=row.jobKey?[queue jobForKey:row.jobKey]:nil;
+            if (job) [row showJob:job];
+        }
         return;
     }
-    [client downloadURLForModID:modID fileID:fileID completion:^(NSString *url,NSError *downloadError){
-        if (downloadError) {
-            // `finish` is what takes the package out of the downloading set. Without it a
-            // refused download-url request left the row reading "Updating…" for ever, and
-            // Update All counted the package as busy rather than eligible (2026-11-13).
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (modID) [self.installing removeObject:modID];
-                if (record) [self.downloadingPackages removeObject:record.uuid ?: record.identifier];
-                [self.tableView reloadData];
-                [self updateToolbar];
-            });
-            [self providerFailed:downloadError];
-            return;
-        }
-        [self downloadArchiveAt:url forClient:client name:name provider:provider record:record compatibility:candidate.compatibility completion:finish];
-    }];
-}
-
-- (void)downloadArchiveAt:(NSString *)url forClient:(TKCurseForgeClient *)client name:(NSString *)name
-                 provider:(NSDictionary *)provider record:(TKAddonRecord *)record
-            compatibility:(TKCurseForgeCompatibility)compatibility completion:(void (^)(BOOL ok, NSError *error))completion {
-    NSError *requestError=nil;
-    NSURLRequest *request=[client assetRequestForURL:url error:&requestError];
-    if (!request) { if (completion) completion(NO, requestError); [self providerFailed:requestError]; return; }
-    NSURLSessionDownloadTask *task=[[NSURLSession sharedSession] downloadTaskWithRequest:request completionHandler:^(NSURL *location,NSURLResponse *response,NSError *failure){
-        (void)response;
-        if (failure||!location) {
-            NSError *cause=failure?:[NSError errorWithDomain:@"WolkaraForever.CurseForge" code:1 userInfo:@{NSLocalizedDescriptionKey:WKLocalized(@"addons.error.noArchive")}];
-            if (completion) completion(NO, cause);
-            [self providerFailed:cause];
-            return;
-        }
-        NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".zip"]];
-        NSError *moveError=nil; [[NSFileManager defaultManager] moveItemAtURL:location toURL:[NSURL fileURLWithPath:path] error:&moveError];
-        NSError *storeError=nil;
-        BOOL ok=NO;
-        if (!moveError) {
-            if (record) ok=[self.store updateRecord:record archiveURL:[NSURL fileURLWithPath:path]
-                                            provider:provider provenance:TKAddonProvenanceAPI error:&storeError];
-            else ok=[self.store importZIPAtURL:[NSURL fileURLWithPath:path] provider:provider
-                                    provenance:TKAddonProvenanceAPI error:&storeError];
-        }
-        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
-        dispatch_async(dispatch_get_main_queue(),^{
-            if (!ok) {
-                NSError *cause=moveError?:storeError;
-                TKAddonHubLog(TKAddonHubEventRow, @{ TKAddonHubKeyOutcome: @"failed",
-                    TKAddonHubKeyProvider: TKAddonProvenanceAPI,
-                    TKAddonHubKeyIdentifier: record.identifier ?: name });
-                [self showError:WKLocalized(@"addons.error.installTitle") message:cause.localizedDescription?:WKLocalized(@"addons.error.importMessage")];
-                [self updateToolbar];
-                if (completion) completion(NO, cause);
-                return;
-            }
-            TKAddonHubLog(TKAddonHubEventRow, @{ TKAddonHubKeyOutcome: @"installed",
-                TKAddonHubKeyProvider: TKAddonProvenanceAPI,
-                TKAddonHubKeyIdentifier: record.identifier ?: name });
-            self.browseStatus=compatibility==TKCurseForgeCompatibilityVerified
-                ? WKLocalizedFormat(@"addons.installedStatus",name)
-                : WKLocalizedFormat(@"addons.installedUnverified",name);
-            [self reloadAddons];
-            // Do not start a second sweep here.  The bulk runner is waiting for this archive
-            // transaction, and a sweep reset every row to Not checked while it was still
-            // reporting Update All progress on the physical iPad.
-            TKAddonRecord *updated=record ? [self recordForIdentifier:record.identifier] : nil;
-            if (updated) {
-                [self setAnswer:@{ @"current": @YES } forRecord:updated];
-                [self persistUpdateStates];
-            }
-            [self.tableView reloadData];
-            [self updateToolbar];
-            if (completion) completion(YES, nil);
-        });
-    }];
-    [task resume];
+    BOOL ended=NO;
+    for (NSString *key in _drawnJobs) ended|=!jobs[key];
+    _drawnJobs=jobs;
+    NSUInteger active=queue.activeCount;
+    NSString *title=WKLocalized(@"addons.tab.myAddons");
+    [_mode setTitle:active?[title stringByAppendingFormat:@" · %lu",(unsigned long)active]:title forSegmentAtIndex:TKAddonHubTabMyAddOns];
+    if (ended) [self reloadAddons]; else { [self.tableView reloadData]; [self updateToolbar]; }
+    if (!active) [self flushUpdateStatePersistence];
 }
 - (void)reloadAddons {
     [NSFileManager.defaultManager createDirectoryAtPath:_addOnsDirectory withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -1863,7 +1957,6 @@ static NSString *BrowseSortLabel(NSInteger field) {
     for (NSString *key in [_updateAnswers.allKeys copy]) if (![liveKeys containsObject:key]) [_updateAnswers removeObjectForKey:key];
     for (NSString *key in [_updateFailures.allKeys copy]) if (![liveKeys containsObject:key]) [_updateFailures removeObjectForKey:key];
     for (NSString *key in [_updateResults.allKeys copy]) if (![liveKeys containsObject:key]) [_updateResults removeObjectForKey:key];
-    [_downloadingPackages intersectSet:liveKeys];
     for (TKAddonRecord *record in _store.records) {
         NSString *key=record.uuid ?: record.identifier;
         if (key) _updateResults[key]=@([self updateResultForRecord:record]);
@@ -1977,9 +2070,10 @@ static NSString *BrowseSortLabel(NSInteger field) {
     facts.heldBack=record.disabled || record.pinned;
     facts.linked=record.linked;
     facts.checking=[_checkingPackages containsObject:key];
-    facts.downloading=[_downloadingPackages containsObject:key];
+    TKAddonInstallJob *job=[self jobForRecord:record];
+    facts.downloading=TKAddonJobIsActive(job);
     NSString *failure=_updateFailures[key];
-    facts.failedRetryable=[failure isEqual:@"retryable"];
+    facts.failedRetryable=[failure isEqual:@"retryable"] || job.state==TKAddonJobFailed;
     facts.failedTerminal=[failure isEqual:@"terminal"];
     NSDictionary *answer=_updateAnswers[key];
     facts.answered=answer!=nil;
@@ -2073,7 +2167,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
 
 // Commit what a check concluded for the packages it touched, in one manifest write.
 - (void)persistUpdateStates {
-    if (self.bulkUpdating || _downloadingPackages.count || _installing.count) {
+    if (TKAddonInstallQueue.shared.activeCount) {
         _updateStatePersistencePending=YES;
         return;
     }
@@ -2256,52 +2350,10 @@ static NSString *BrowseSortLabel(NSInteger field) {
     if (!apiKey.length) { [self setupKey]; if (completion) completion(NO, nil); return; }
     NSNumber *projectID=record.provider[TKAddonProviderProjectID];
     [self cancelUpdateSweep];
-    NSNumber *currentFile=record.provider[TKAddonProviderFileID];
     [_updateFailures removeObjectForKey:key];
-    [_downloadingPackages addObject:key];
-    _updateResults[key]=@([self updateResultForRecord:record]);
-    [self.tableView reloadData];
-    [self updateToolbar];
     TKCurseForgeClient *client=[[TKCurseForgeClient alloc] initWithAPIKey:apiKey];
-    NSDictionary *project=@{ @"id": projectID, @"name": record.name ?: record.identifier };
-    __weak TKWoWAddonManagerViewController *weakSelf=self;
-    [client bestFileForModID:projectID gameVersion:TKForeverGameVersion completion:^(TKCurseForgeFileCandidate *candidate,NSError *error){
-        dispatch_async(dispatch_get_main_queue(), ^{
-            TKWoWAddonManagerViewController *self=weakSelf;
-            if (!self) return;
-            if (error || !candidate) {
-                [self.downloadingPackages removeObject:key];
-                self.updateFailures[key]=@"retryable";
-                self.updateResults[key]=@([self updateResultForRecord:record]);
-                [self.tableView reloadData];
-                [self updateToolbar];
-                if (completion) completion(NO, error);
-                return;
-            }
-            NSNumber *newest=candidate.file[@"id"];
-            if ([newest isKindOfClass:NSNumber.class] && [newest isEqual:currentFile]) {
-                // The provider already has what is installed. Saying so is the honest answer,
-                // and it is the answer that keeps the row from offering the same file again.
-                [self.downloadingPackages removeObject:key];
-                self.updateAnswers[key]=@{ @"current": @YES };
-                [self.updateFailures removeObjectForKey:key];
-                self.updateResults[key]=@([self updateResultForRecord:record]);
-                // The bulk finisher reloads the store after its last row.  Retain this answer
-                // before that reload, otherwise a package that was verified current returns to
-                // "Not checked yet" as soon as Update All completes.
-                [self persistUpdateStates];
-                [self.tableView reloadData];
-                [self updateToolbar];
-                if (completion) completion(YES, nil);
-                return;
-            }
-            // CurseForge commonly omits downloadUrl from file metadata.  The endpoint used by
-            // installCandidate: is the supported retrieval path; treating a missing field as a
-            // browser-only package made the row appear to update and immediately return.
-            [self installCandidate:candidate project:project replacing:record client:client
-                              name:record.name ?: record.identifier completion:completion];
-        });
-    }];
+    [self installCandidate:nil project:@{ @"id": projectID, @"name": record.name ?: record.identifier } replacing:record
+                    client:client name:record.name ?: record.identifier completion:completion];
 }
 
 // A package the bulk run should try. Any linked package that is not held back: "update" means
@@ -2375,91 +2427,69 @@ static NSString *BrowseSortLabel(NSInteger field) {
 - (void)runBulkUpdate:(NSArray<TKAddonRecord *> *)records {
     if (!records.count || self.bulkUpdating) return;
     self.bulkUpdating=YES;
-    _bulkCancelled=NO;
-    _bulkNeedsBrowser=0;
-    _bulkQueue=[records mutableCopy];
-    _bulkFailures=0;
+    _bulkCancelled=NO; _bulkNeedsBrowser=0; _bulkFailures=0;
+    _bulkJobs=[NSMutableSet new];
     self.bulkAction=TKAddonHubActionBegin(TKAddonHubActionUpdateAll, @{ TKAddonHubKeyCount: @(records.count) });
     TKAddonHubLog(TKAddonHubEventUpdate, @{ TKAddonHubKeyOutcome: @"bulk",
         TKAddonHubKeyAction: @"started", TKAddonHubKeyCount: @(records.count) });
+    // Every package first, so that one that ends at once does not end the run.
+    NSMutableArray<TKAddonRecord *> *updates=[NSMutableArray array];
+    for (TKAddonRecord *record in records) {
+        if (TKAddonJobIsActive([self jobForRecord:record])) continue;
+        // Opening a modal page in the middle of a run would interrupt it, so a package that
+        // needs its project's page is counted and named at the end.
+        if ([self updateResultForRecord:record]==TKAddonUpdateResultNeedsBrowserConfirmation) { _bulkNeedsBrowser+=1; continue; }
+        [updates addObject:record];
+        [_bulkJobs addObject:record.identifier];
+    }
+    __weak TKWoWAddonManagerViewController *weakSelf=self;
+    for (TKAddonRecord *record in updates) {
+        [self updateRecord:record allowBrowser:NO completion:^(BOOL ok, NSError *error){
+            TKWoWAddonManagerViewController *self=weakSelf;
+            if (!self) return;
+            BOOL stopped=[error.domain isEqual:NSCocoaErrorDomain] && error.code==NSUserCancelledError;
+            if (!ok && !stopped) self->_bulkFailures+=1;
+            NSMutableDictionary *rowFields=[@{ TKAddonHubKeyOutcome: ok?@"updated":(stopped?@"cancelled":@"failed"),
+                TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyAction: @"update-all" } mutableCopy];
+            if (!ok) rowFields[TKAddonHubKeyFailure]=TKAddonHubFailureName(TKAddonHubFailureClassForError(error));
+            TKAddonHubLog(TKAddonHubEventRow, rowFields);
+            [self->_bulkJobs removeObject:record.identifier];
+            [self finishBulkUpdateIfDone];
+        }];
+    }
     [self updateNavigationItems];
-    [self runNextBulkUpdate];
+    [self finishBulkUpdateIfDone];
 }
 
-// The player's own stop. Whatever has been committed stays committed; nothing is rolled back on
-// their behalf, and the packages after the current one are simply not started.
+// The player's own stop. What is installed stays installed, and nothing else of the run is.
 - (void)cancelBulkUpdate {
     if (!self.bulkUpdating) return;
     _bulkCancelled=YES;
     TKAddonHubLog(TKAddonHubEventCancel, @{ TKAddonHubKeyOutcome: @"cancelled",
-        TKAddonHubKeyAction: @"bulk", TKAddonHubKeyCount: @(_bulkQueue.count) });
-    // One pair, one end: cancel closes the run's action and the summary in -runNextBulkUpdate
-    // then has nothing left to close.
-    TKAddonHubActionFinish(self.bulkAction, TKAddonHubOutcomeCancelled, TKAddonHubFailureCancelled, nil);
-    self.bulkAction=nil;
-    self.bulkStatus=WKLocalized(@"addons.update.cancelled");
-    [self updateNavigationItems];
+        TKAddonHubKeyAction: @"bulk", TKAddonHubKeyCount: @(_bulkJobs.count) });
+    // The last first, so that stopping one does not start another that is about to be stopped.
+    for (TKAddonInstallJob *job in TKAddonInstallQueue.shared.jobs.reverseObjectEnumerator)
+        if (job.details[@"record"] && [_bulkJobs containsObject:job.details[@"record"]]) [TKAddonInstallQueue.shared stopKey:job.key];
 }
 
-// One package at a time, so a failure in the middle leaves the packages after it untouched and
-// still attempted. A method rather than a recursive block: the block form kept the queue alive
-// through its own capture.
-- (void)runNextBulkUpdate {
-    if (_bulkCancelled || !_bulkQueue.count) {
-        // Partial failure is reported by package and does not stop the packages after it.
-        self.bulkUpdating=NO;
-        self.bulkStatus=nil;
-        NSUInteger failed=_bulkFailures;
-        NSUInteger browser=_bulkNeedsBrowser;
-        _bulkQueue=nil; _bulkFailures=0; _bulkNeedsBrowser=0;
-        [self flushUpdateStatePersistence];
-        [self updateNavigationItems];
-        // Each successful archive has already reloaded its committed record, and a
-        // current-file answer is already held in `_updateAnswers`. Reloading again at
-        // the end throws those settled answers away when the manifest write is still
-        // catching up, so every completed row visibly returned to “Not checked yet”.
-        // There is no further filesystem work to discover here.
-        [self.tableView reloadData];
-        TKAddonHubLog(TKAddonHubEventUpdate, @{ TKAddonHubKeyOutcome: _bulkCancelled?@"cancelled":@"finished",
-            TKAddonHubKeyCount: @(failed), TKAddonHubKeyReason: browser?@"browser-queued":@"done" });
-        TKAddonHubActionFinish(self.bulkAction,
-            _bulkCancelled?TKAddonHubOutcomeCancelled:(failed?TKAddonHubOutcomeFailed:TKAddonHubOutcomeSucceeded),
-            _bulkCancelled?TKAddonHubFailureCancelled:TKAddonHubFailureNone,
-            @{ TKAddonHubKeyCount: @(failed), TKAddonHubKeyState: browser?@"browser-queued":@"done" });
-        self.bulkAction=nil;
-        if (browser) {
-            // Named rather than silent: these are the ones whose archive only the project's own
-            // page can hand over. Nothing was dropped and nothing failed.
-            [self showError:WKLocalized(@"addons.update.allTitle")
-                    message:WKLocalizedFormat(@"addons.update.browserQueued",(unsigned long)browser)];
-        }
-        if (failed) [self showError:WKLocalized(@"addons.error.changeTitle")
-                            message:WKLocalizedFormat(@"addons.update.partialFailure",(unsigned long)failed)];
-        return;
-    }
-    TKAddonRecord *record=_bulkQueue.firstObject;
-    [_bulkQueue removeObjectAtIndex:0];
-    self.bulkStatus=WKLocalizedFormat(@"addons.update.working", record.name ?: record.identifier);
+- (void)finishBulkUpdateIfDone {
+    if (!self.bulkUpdating || _bulkJobs.count) return;
+    self.bulkUpdating=NO;
+    NSUInteger failed=_bulkFailures, browser=_bulkNeedsBrowser;
+    TKAddonHubLog(TKAddonHubEventUpdate, @{ TKAddonHubKeyOutcome: _bulkCancelled?@"cancelled":@"finished",
+        TKAddonHubKeyCount: @(failed), TKAddonHubKeyReason: browser?@"browser-queued":@"done" });
+    TKAddonHubActionFinish(self.bulkAction,
+        _bulkCancelled?TKAddonHubOutcomeCancelled:(failed?TKAddonHubOutcomeFailed:TKAddonHubOutcomeSucceeded),
+        _bulkCancelled?TKAddonHubFailureCancelled:TKAddonHubFailureNone,
+        @{ TKAddonHubKeyCount: @(failed), TKAddonHubKeyState: browser?@"browser-queued":@"done" });
+    self.bulkAction=nil;
     [self updateNavigationItems];
-    // A browser-confirmation package is counted and skipped here: opening a modal page in the
-    // middle of a serialized run would interrupt the run and hide the package after it.
-    if ([self updateResultForRecord:record]==TKAddonUpdateResultNeedsBrowserConfirmation) {
-        _bulkNeedsBrowser+=1;
-        [self runNextBulkUpdate];
-        return;
-    }
-    __weak TKWoWAddonManagerViewController *weakSelf=self;
-    [self updateRecord:record allowBrowser:NO completion:^(BOOL ok, NSError *error){
-        (void)error;
-        TKWoWAddonManagerViewController *self=weakSelf;
-        if (!self) return;
-        if (!ok) self->_bulkFailures+=1;
-        NSMutableDictionary *rowFields=[@{ TKAddonHubKeyOutcome: ok?@"updated":@"failed",
-            TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyAction: @"update-all" } mutableCopy];
-        if (!ok) rowFields[TKAddonHubKeyFailure]=TKAddonHubFailureName(TKAddonHubFailureClassForError(error));
-        TKAddonHubLog(TKAddonHubEventRow, rowFields);
-        [self runNextBulkUpdate];
-    }];
+    // Named rather than silent: these are the ones whose archive only the project's own page can
+    // hand over. Nothing was dropped and nothing failed.
+    if (browser) [self showError:WKLocalized(@"addons.update.allTitle")
+                         message:WKLocalizedFormat(@"addons.update.browserQueued",(unsigned long)browser)];
+    if (failed) [self showError:WKLocalized(@"addons.error.changeTitle")
+                        message:WKLocalizedFormat(@"addons.update.partialFailure",(unsigned long)failed)];
 }
 
 - (void)updateNavigationItems { [self updateToolbar]; }
@@ -2635,6 +2665,12 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
 - (NSArray<NSDictionary *> *)myAddOnSections {
     NSArray<TKAddonRecord *> *visible=[self visibleRecords];
     NSMutableArray<NSDictionary *> *sections=[NSMutableArray array];
+    // While an update runs, its package is in this list instead of the one below.
+    NSArray<TKAddonInstallJob *> *jobs=[self listedJobs];
+    if (jobs.count) [sections addObject:@{ @"kind": @"jobs", @"rows": jobs }];
+    visible=[visible filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(TKAddonRecord *record, NSDictionary *bindings) {
+        (void)bindings; return !TKAddonJobIsActive([self jobForRecord:record]);
+    }]];
     NSMutableArray *summary=[NSMutableArray array];
     [summary addObject:@{ @"kind": @"summary" }];
     // The explanatory line only when there is something to explain: an empty list already says
@@ -2705,10 +2741,29 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
         [header configureWithColumns:_columns compact:TKAddonRowsAreCompact(self.tableView.bounds.size.width)];
         return header;
     }
+    if ([self sectionIsJobs:section]) return [self jobsHeader];
     return nil;
+}
+- (BOOL)sectionIsJobs:(NSInteger)section {
+    NSArray<NSDictionary *> *sections=[self sectionsForCurrentTab];
+    return section>=0 && section<(NSInteger)sections.count && [sections[section][@"kind"] isEqual:@"jobs"];
+}
+- (UIView *)jobsHeader {
+    UILabel *title=[UILabel new];
+    title.text=WKLocalized(@"addons.job.inProgress"); title.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    title.textColor=[UIColor colorWithWhite:0.62 alpha:1]; title.accessibilityTraits=UIAccessibilityTraitHeader;
+    UIButton *stop=[self toolbarButton:@"wow.addons.stopAll" title:WKLocalized(@"addons.job.stopAll")];
+    stop.showsMenuAsPrimaryAction=NO;
+    [stop addAction:[UIAction actionWithHandler:^(UIAction *action) { (void)action; [TKAddonInstallQueue.shared stopAll]; }]
+        forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *row=[[UIStackView alloc] initWithArrangedSubviews:@[title,stop]];
+    row.layoutMarginsRelativeArrangement=YES;
+    row.directionalLayoutMargins=NSDirectionalEdgeInsetsMake(0,TKAddonPageMargin,0,TKAddonPageMargin);
+    return row;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
     (void)tableView;
+    if ([self sectionIsJobs:section]) return 34;
     if (_tab==TKAddonHubTabBrowse && section==1 && _results.count) return 22;
     return UITableViewAutomaticDimension;
 }
@@ -2769,7 +2824,8 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
                 [NSString stringWithFormat:@"%@",projectEntry[@"gamePopularityRank"]]:nil;
             BOOL distribution = ![projectEntry[@"allowModDistribution"] isKindOfClass:NSNumber.class] || [projectEntry[@"allowModDistribution"] boolValue];
             TKAddonInstallState state=TKAddonInstallStateIdle;
-            if (modID && [_installing containsObject:modID]) state=TKAddonInstallStateBusy;
+            TKAddonInstallJob *job=modID?[TKAddonInstallQueue.shared jobForKey:TKAddonJobKey(modID)]:nil;
+            if (job) state=TKAddonJobIsActive(job)?TKAddonInstallStateBusy:TKAddonInstallStateFailed;
             else if ([self installedRecordForProjectID:modID]) state=TKAddonInstallStateInstalled;
             // A project the API will not distribute is not "unavailable": its page is the
             // acquisition route, so the row's action says so and opens it in the app.
@@ -2778,12 +2834,14 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
             project.onInstall=^{
                 TKWoWAddonManagerViewController *self=weakSelf;
                 if (!self) return;
-                if (!distribution) { [self openBrowserForProjectEntry:projectEntry]; return; }
-                [self installMod:projectEntry];
+                if (!distribution && !job) { [self openBrowserForProjectEntry:projectEntry]; return; }
+                if (job.state==TKAddonJobFailed) [TKAddonInstallQueue.shared retryKey:job.key];
+                else [self installMod:projectEntry];
             };
             [project configureWithProject:projectEntry file:file rank:rank columns:_columns gameVersion:_gameVersion
                                    compact:TKAddonRowsAreCompact(self.tableView.bounds.size.width)
                               installState:state];
+            if (job) [project showJob:job];
             return project;
         }
     } else if ([kind isEqual:@"message"]) {
@@ -2810,6 +2868,17 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
         [bundled configureWithPackage:_bundledPackage error:_bundledPackageError
                                  busy:_bundledInstalling installed:[self bundledRecord]!=nil];
         return bundled;
+    } else if ([kind isEqual:@"jobs"]) {
+        TKAddonInstalledCell *running=[tableView dequeueReusableCellWithIdentifier:@"installed"];
+        if (!running) running=[[TKAddonInstalledCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"installed"];
+        TKAddonInstallJob *job=entry[@"rows"][indexPath.row];
+        TKAddonRecord *shown=[TKAddonRecord new];
+        shown.identifier=job.key; shown.name=job.name;
+        running.onUpdate=^{ [TKAddonInstallQueue.shared retryKey:job.key]; };
+        [running configureWithRecord:shown selected:NO selectable:NO state:TKAddonUpdateStateFailed
+                              detail:@"" size:nil logo:job.details[@"logo"]];
+        [running showJob:job];
+        return running;
     } else if ([kind isEqual:@"summary"]) {
         NSDictionary *row=entry[@"rows"][indexPath.row];
         if ([row[@"kind"] isEqual:@"bundled"]) {
@@ -2857,8 +2926,11 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
                             selectable:[self recordIsSelectable:addon]
                                  state:[self stateForRecord:addon]
                                 detail:[self detailForRecord:addon]
+                                  size:TKAddonFileSizeText(_updateCandidates[addon.uuid ?: addon.identifier])
                                   logo:[addon.provider[TKAddonProviderLogo] isKindOfClass:NSString.class]
                                        ? addon.provider[TKAddonProviderLogo] : nil];
+        TKAddonInstallJob *job=[self jobForRecord:addon];
+        if (job.state==TKAddonJobFailed) [installed showJob:job];
         return installed;
     }
     cell.backgroundColor=[UIColor colorWithRed:0.07 green:0.09 blue:0.13 alpha:1]; cell.textLabel.textColor=[UIColor colorWithRed:0.9 green:0.72 blue:0.35 alpha:1]; cell.detailTextLabel.textColor=[UIColor colorWithWhite:0.75 alpha:1]; cell.textLabel.numberOfLines=0; cell.detailTextLabel.numberOfLines=0;
@@ -2895,6 +2967,11 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
     NSDictionary *entry=sections[indexPath.section];
     NSString *kind=entry[@"kind"];
     if ([kind isEqual:@"summary"]) return;
+    if ([kind isEqual:@"jobs"]) {
+        TKAddonInstallJob *job=entry[@"rows"][indexPath.row];
+        if (job.state==TKAddonJobFailed) [self presentSheet:[self failedJobSheet:job] from:indexPath];
+        return;
+    }
     if ([kind isEqual:@"browseControls"] || [kind isEqual:@"message"]) {
         // Both provider tabs expose this one explicit first-run action.  In particular, do not
         // fall through and treat the browse-control marker (@0) as an add-on record.
@@ -2915,6 +2992,14 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
     if ([kind isEqual:@"discover"]) { [self presentProject:entry[@"rows"][indexPath.row]]; return; }
     TKAddonRecord *record=entry[@"rows"][indexPath.row];
     [self presentDetailForRecord:record from:indexPath];
+}
+// Why an install failed, and what can be done about it.
+- (UIAlertController *)failedJobSheet:(TKAddonInstallJob *)job {
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:job.name message:TKAddonJobText(job) preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"addons.action.retry") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){(void)a;[TKAddonInstallQueue.shared retryKey:job.key];}]];
+    [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"addons.job.dismiss") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){(void)a;[TKAddonInstallQueue.shared stopKey:job.key];}]];
+    [sheet addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.cancel") style:UIAlertActionStyleCancel handler:nil]];
+    return sheet;
 }
 // The actions a managed package offers, built in one place so the page and the device self-test
 // exercise the same sheet. The destructive action is what removes a package, and it is here
@@ -3011,13 +3096,6 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
             WKConstrainPopupToScreen(alert, self.view);
         }];
     });
-}
-- (void)showProviderError:(NSError *)error { dispatch_async(dispatch_get_main_queue(),^{[self presentAlert:[self providerErrorAlert:error]];}); }
-- (UIAlertController *)providerErrorAlert:(NSError *)error {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:WKLocalized(@"addons.error.providerTitle")
-        message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.ok") style:UIAlertActionStyleDefault handler:nil]];
-    return alert;
 }
 // A menu choice or a sheet that does its work and closes is one action with no lasting work of
 // its own: the pair opens and closes in the same tap, so the log says which control was used
@@ -3220,10 +3298,7 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
             TKAddonHubActionFinish(action, TKAddonHubOutcomeSucceeded, TKAddonHubFailureNone, nil);
             return;
         case TKAddonUpdateResultDownloading:
-            // The only cancel that means anything: the archive is in flight and nothing has
-            // been committed yet.
-            [_downloadingPackages removeObject:record.uuid ?: record.identifier];
-            _updateResults[record.uuid ?: record.identifier]=@([self updateResultForRecord:record]);
+            [TKAddonInstallQueue.shared stopKey:TKAddonJobKey(record.provider[TKAddonProviderProjectID])];
             TKAddonHubLog(TKAddonHubEventCancel, @{ TKAddonHubKeyOutcome: @"cancelled",
                 TKAddonHubKeyIdentifier: record.identifier, TKAddonHubKeyAction: @"row" });
             TKAddonHubActionFinish(action, TKAddonHubOutcomeCancelled, TKAddonHubFailureCancelled, nil);
@@ -3339,31 +3414,25 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
         TKAddonProviderFileID: handoff.fileID ?: @0,
         TKAddonProviderVersion: handoff.releaseName ?: @"",
         TKAddonProviderCompatibility: TKAddonCompatibilityUnverified };
-    NSError *error=nil;
-    BOOL ok=NO;
-    if (record) ok=[_store updateRecord:record archiveURL:archive provider:provider
-                             provenance:TKAddonProvenanceBrowser error:&error];
-    else ok=[_store importZIPAtURL:archive provider:provider
-                        provenance:TKAddonProvenanceBrowser error:&error];
-    // The temporary download directory is ours and holds the only copy; nothing else may keep it.
-    [[NSFileManager defaultManager] removeItemAtURL:archive.URLByDeletingLastPathComponent error:NULL];
-    if (!ok) {
-        TKAddonHubLog(TKAddonHubEventHandoff, @{ TKAddonHubKeyOutcome: @"failed",
-            TKAddonHubKeyIdentifier: handoff.projectSlug, TKAddonHubKeyReason: @"install" });
-        [self showError:WKLocalized(@"addons.error.installTitle")
-                message:error.localizedDescription ?: WKLocalized(@"addons.error.importMessage")];
-        [self reloadAddons];
-        return;
-    }
-    TKAddonHubLog(TKAddonHubEventHandoff, @{ TKAddonHubKeyOutcome: @"installed",
-        TKAddonHubKeyIdentifier: handoff.projectSlug, TKAddonHubKeyAction: @"browser" });
-    [self reloadAddons];
-    [self checkForUpdates];
-    NSString *name = handoff.projectName.length ? handoff.projectName : handoff.projectSlug;
-    UIAlertController *notice = [UIAlertController alertControllerWithTitle:WKLocalized(@"addons.action.installed")
-        message:WKLocalizedFormat(@"addons.installedStatus", name) preferredStyle:UIAlertControllerStyleAlert];
-    [notice addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.ok") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentAlert:notice];
+    NSString *name=handoff.projectName.length?handoff.projectName:handoff.projectSlug;
+    __weak TKWoWAddonManagerViewController *weakSelf=self;
+    [self addJobForProject:handoff.projectID name:name size:0 logo:record.provider[TKAddonProviderLogo] replacing:record
+                provenance:TKAddonProvenanceBrowser provider:^{ return provider; }
+                   prepare:^(TKAddonJobRequest found) { found([NSURLRequest requestWithURL:archive],nil); }
+                completion:^(BOOL ok, NSError *error) {
+        BOOL stopped=[error.domain isEqual:NSCocoaErrorDomain] && error.code==NSUserCancelledError;
+        // The download's own directory holds the only copy, which Retry still needs.
+        if (ok || stopped) [NSFileManager.defaultManager removeItemAtURL:archive.URLByDeletingLastPathComponent error:NULL];
+        TKAddonHubLog(TKAddonHubEventHandoff, @{ TKAddonHubKeyOutcome: ok?@"installed":@"failed",
+            TKAddonHubKeyIdentifier: handoff.projectSlug, TKAddonHubKeyAction: @"browser" });
+        TKWoWAddonManagerViewController *self=weakSelf;
+        if (!ok || !self.view.window) return;
+        [self checkForUpdates];
+        UIAlertController *notice=[UIAlertController alertControllerWithTitle:WKLocalized(@"addons.action.installed")
+            message:WKLocalizedFormat(@"addons.installedStatus",name) preferredStyle:UIAlertControllerStyleAlert];
+        [notice addAction:[UIAlertAction actionWithTitle:WKLocalized(@"common.ok") style:UIAlertActionStyleDefault handler:nil]];
+        [self presentAlert:notice];
+    }];
 }
 
 // MARK: - Detail and linking

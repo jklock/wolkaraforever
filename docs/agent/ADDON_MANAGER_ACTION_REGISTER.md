@@ -74,9 +74,9 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 | B04 | Row checkbox / `wow.addons.select.<identifier>` | `setSelectedIdentifier:selected:` | `_selected` | none | none | fixture §5 | UI_REFERENCE "Select" | — | PASS |
 | B05 | **Select All** / `wow.addons.selectAll` | `selectAll` | `_selected` | none | none | fixture §3 | UI_REFERENCE | — | PASS |
 | B06 | **Clear** / `wow.addons.clearSelection` | `clearSelection` | `_selected` | none | none | fixture §3 | UI_REFERENCE | — | PASS |
-| B07 | **Update Selected** / `wow.addons.updateSelected` | `tappedUpdateSelected` → `confirmBulkUpdate:` | `_selected`, `_bulkQueue` | archives | `update` bulk/cancel, `row`, `cancel` | fixture §4; live §8 | UI_REFERENCE | — | GAP — confirmation text not asserted; iPad unverified |
-| B08 | **Update All** / **Stop** / `wow.addons.updateAll` | `tappedUpdateAll` / `cancelBulkUpdate` | `_bulkQueue`, `_bulkCancelled`, `_bulkFailures` | archives | `update`, `cancel`, `row` | fixture §4; live §8 (cancel) | UI_REFERENCE | — | GAP — cancelled run's per-row outcome not asserted |
-| B09 | Selection summary / `wow.addons.selection.count` | `updateToolbar` | `_selected`, `bulkStatus` | none | none | fixture toolbar | UI_REFERENCE | — | PASS |
+| B07 | **Update Selected** / `wow.addons.updateSelected` | `tappedUpdateSelected` → `confirmBulkUpdate:` | `_selected`, `_bulkJobs` | archives | `update` bulk/cancel, `row`, `cancel` | fixture §4; live §8 | UI_REFERENCE | — | GAP — confirmation text not asserted; iPad unverified |
+| B08 | **Update All** / **Stop** / `wow.addons.updateAll` | `tappedUpdateAll` / `cancelBulkUpdate` | `_bulkJobs`, `_bulkCancelled`, `_bulkFailures` | archives | `update`, `cancel`, `row` | fixture §4; live §8 (cancel) | UI_REFERENCE | — | GAP — cancelled run's per-row outcome not asserted |
+| B09 | Selection summary / `wow.addons.selection.count` | `updateToolbar` | `_selected` | none | none | fixture toolbar | UI_REFERENCE | — | PASS |
 
 ### Browse toolbar and list
 
@@ -84,13 +84,13 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | C01 | **Sort: …** / `wow.addons.sort` | `sortMenu` → `beginBrowse` | `_sortField`, `_sortOrder` | provider search | none | fixture §3 (presence), 1101 | UI_REFERENCE | — | GAP — menu action not driven |
 | C02 | **Filters: …** / `wow.addons.filters` | `filterMenu` → `beginBrowse` | `_gameVersion`, `_categoryID`, `_categoryLabel` | provider search / categories | none | fixture §3 | UI_REFERENCE | — | GAP — category fetch untested |
-| C03 | **Columns** / `wow.addons.columns` | `columnsMenu` | `_columns`, defaults key `WolkaraForeverAddonColumnsV1` | defaults write | none | fixture §3 | UI_REFERENCE | — | PASS |
+| C03 | **Columns** / `wow.addons.columns` | `columnsMenu` | `_columns`, defaults key `WolkaraForeverAddonColumnsV2` | defaults write | none | fixture §3 | UI_REFERENCE | — | PASS |
 | C04 | Count line / `wow.addons.count` | `updateToolbar` | `_totalCount`, `_refreshing` | none | none | fixture 1101 | UI_REFERENCE | `addon-hub-browse.png` | PASS |
 | C05 | Sort row / **no identifier** | `didSelectRowAtIndexPath:` → `presentSortMenuFrom:` | `_sortField` | provider search | none | fixture 1178-1198 (row 0 exists) | UI_REFERENCE | — | FAIL — no identifier |
 | C06 | Filter row / **no identifier** | `didSelectRowAtIndexPath:` → `chooseCategoryFrom:` | `_categoryID` | provider search | none | fixture (row 1 exists) | UI_REFERENCE | — | FAIL — no identifier |
 | C07 | **Set up CurseForge access** / `wow.addons.setupAccess` | `didSelectRowAtIndexPath:` → `setupKey` | `_credentials` | Keychain | `addons` only | fixture (Discover empty state) | UI_REFERENCE; USING | — | PASS (identifier), GAP — hub contract |
 | C08 | Project row / `wow.addons.project.<id>` | `didSelectRowAtIndexPath:` → `presentProject:` | `_results[row]` | none | none | fixture 1118-1136 | UI_REFERENCE row state | `addon-hub-browse.png` | PASS |
-| C09 | Project **Install** / `wow.addons.project.<id>.install` | `installMod:` | `_installing`, `_results`, `_browseStatus` | API + CDN download, store import | `row` (installed/failed) | fixture 1152; live §7 | UI_REFERENCE | — | GAP — no start event, no failure class |
+| C09 | Project **Install** / `wow.addons.project.<id>.install` | `installMod:` | `TKAddonInstallQueue`, `_results` | API + CDN download, store import | `row` (installed/failed) | fixture 1152; live §7 | UI_REFERENCE | — | GAP — no start event, no failure class |
 | C10 | Project **Open** (no API distribution) | same button, `TKAddonInstallStateBrowser` | — | opens in-app browser | `handoff` | fixture state switch; live §7b | UI_REFERENCE "Row state" | — | GAP — contract |
 | C11 | **Load more…** / **no identifier** | `didSelectRowAtIndexPath:` → `loadMore` | `_results`, `_totalCount`, `_loadingMore` | provider page request | none | none | UI_REFERENCE "Load more…" | — | FAIL — no identifier, no test |
 | C12 | Discover section row / project cell ids | `didSelectRowAtIndexPath:` → `presentProject:` | `_discoverSections` | none | none | live §7 | UI_REFERENCE | `addon-hub-discover.png` | GAP — fixture does not build Discover sections |
@@ -99,7 +99,7 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 
 | ID | Control | Handler | State | I/O | Log | Test | Doc | Shot | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| D01 | Row word `/` `wow.addons.state.<id>` | `configureWithRecord:` (`stateForRecord:`) | `_updateAnswers`, `_updateFailures`, `_checkingPackages`, `_downloadingPackages`, `record.lastUpdateState` | none | `update` checked | fixture §5 (all ten states) | UI_REFERENCE row state | `addon-hub-myaddons.png` | PASS |
+| D01 | Row word `/` `wow.addons.state.<id>` | `configureWithRecord:` (`stateForRecord:`) | `_updateAnswers`, `_updateFailures`, `_checkingPackages`, `TKAddonInstallQueue`, `record.lastUpdateState` | none | `update` checked | fixture §5 (all ten states) | UI_REFERENCE row state | `addon-hub-myaddons.png` | PASS |
 | D02 | Row action **Update/Open/Retry/Link/Manage/Up to date/Unavailable** | `startRowActionForRecord:` | resolver result | depends on state | `row` action (action value is a stored state) | fixture §5; live §7 | UI_REFERENCE | — | GAP — action ID is a state name, not a control; no duration/outcome |
 | D03 | Row tap → detail sheet | `didSelectRowAtIndexPath:` → `presentDetailForRecord:` | record activity | none | none | live presents manage sheet | UI_REFERENCE "Row tap" | guide capture | GAP — no event; sheet contents not asserted |
 | D04 | **Update** (detail) | `startRowActionForRecord:` | as D02 | as D02 | `row` | — | UI_REFERENCE | — | GAP — same as D02 |
@@ -108,7 +108,7 @@ filesystem / network effect · **Log** = `addon-hub` event as it exists today.
 | D07 | **Link project** / **Unlink project** | `presentLinkSheetForRecord:` → `linkRecord:`/`unlinkRecord:` | `provider`, `sourceURL`, `lastUpdateState` cleared | manifest (package or link entry) | `source` (linked, found-on-disk) | live §7 (link); import suite (identity) | UI_REFERENCE | — | PASS (link), GAP — unlink has no event |
 | D08 | **Groups** (detail) | `presentGroupSheetForRecord:` | group membership | manifest write | none | fixture §6 (store only) | UI_REFERENCE | — | GAP — sheet untested |
 | D09 | **Remove from device** | `mutate:` → `removeRecord:` | record dropped, folders set aside then pruned | **deletes folders** | none | import suite (remove, unmanaged single folder, `..` refused, write-order) | UI_REFERENCE "Remove from device" | — | FAIL — destructive action with no hub event and no confirmation in the sheet |
-| D10 | **Cancel** (row, downloading) | `startRowActionForRecord:` `Downloading` case | `_downloadingPackages` | download continues, result discarded | `cancel` | none | UI_REFERENCE (not listed) | — | GAP — cancellation semantics undocumented and untested |
+| D10 | Ring (row, in progress) / `wow.addons.stop.<job>` | `startRowActionForRecord:` `Downloading` case | `TKAddonInstallQueue` | download stopped, or an unpacking install removed | `cancel` | queue test; fixture | UI_REFERENCE | — | PASS |
 | D11 | Bundled **Install/Update** / `wow.addons.bundled.install` | `installBundledPackage` | `_bundledPackage`, `_bundledInstalling` | reads bundled archive, store import/update | `archive` (store) | fixture 2106-2125; import suite (tampered refused) | USING §Manage add-ons | guide capture | GAP — no action event, no verification failure event |
 
 ### Provider, credential and browser

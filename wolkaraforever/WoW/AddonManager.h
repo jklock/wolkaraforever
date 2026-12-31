@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "AddonStore.h"
 #import "AddonUpdateResolver.h"
+#import "AddonInstallQueue.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -138,7 +139,7 @@ typedef NS_ENUM(NSInteger, TKAddonUpdateState) {
                                             title:(NSString *)title
                                              verb:(NSString *)verb;
 // A provider failure as a person sees it: the reason, and one acknowledgement.
-- (UIAlertController *)providerErrorAlert:(NSError *)error;
+- (UIAlertController *)failedJobSheet:(TKAddonInstallJob *)job;
 @end
 
 // The whole add-on folder, as one ZIP and back again.

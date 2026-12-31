@@ -516,7 +516,7 @@ static void TestAddons(void) {
 @interface UITableViewCell (TKAddonInstalledCellProbe)
 - (void)configureWithRecord:(TKAddonRecord *)record selected:(BOOL)selected
                  selectable:(BOOL)selectable state:(TKAddonUpdateState)state
-                     detail:(NSString *)detail
+                     detail:(NSString *)detail size:(NSString *)size
                        logo:(NSString *)logoURLString;
 @end
 
@@ -782,7 +782,7 @@ static void TestAddonHub(void) {
     ];
     for (NSNumber *state in states) {
         [row configureWithRecord:apiRecord selected:NO selectable:YES
-                          state:(TKAddonUpdateState)state.integerValue detail:@"2.1" logo:nil];
+                          state:(TKAddonUpdateState)state.integerValue detail:@"2.1" size:nil logo:nil];
         UILabel *word = (UILabel *)Find(row, [@"wow.addons.state." stringByAppendingString:apiRecord.identifier]);
         assert(word != nil && word.text.length > 0);
         assert(![word.text hasPrefix:@"addons."]);
@@ -800,7 +800,7 @@ static void TestAddonHub(void) {
     }
     // An unlinked row's action is Link, and it says so.
     [row configureWithRecord:filesRecord selected:NO selectable:YES
-                      state:TKAddonUpdateStateUnlinked detail:@"2.1" logo:nil];
+                      state:TKAddonUpdateStateUnlinked detail:@"2.1" size:nil logo:nil];
     UIButton *link = (id)Find(row, [@"wow.addons.link." stringByAppendingString:filesRecord.identifier]);
     assert(link != nil && [ButtonTitle(link) isEqual:@"Link"] && link.enabled);
 
@@ -813,12 +813,12 @@ static void TestAddonHub(void) {
     withArtwork[@"logo"] = @"https://media.forgecdn.net/avatars/thumbnails/109/996/256/256/example.png";
     apiRecord.provider = withArtwork;
     [row configureWithRecord:apiRecord selected:NO selectable:YES
-                      state:TKAddonUpdateStateUpToDate detail:@"2.1"
+                      state:TKAddonUpdateStateUpToDate detail:@"2.1" size:nil
                        logo:apiRecord.provider[@"logo"]];
     assert(Find(row, withArtwork[@"logo"]) != nil);
     // A package with no artwork keeps the neutral placeholder rather than borrowing one.
     [row configureWithRecord:filesRecord selected:NO selectable:YES
-                      state:TKAddonUpdateStateUpToDate detail:@"2.1" logo:nil];
+                      state:TKAddonUpdateStateUpToDate detail:@"2.1" size:nil logo:nil];
     assert(Find(row, withArtwork[@"logo"]) == nil);
 
     // --- 5b. the destructive action is explained before it is offered, and removing is a
@@ -851,11 +851,12 @@ static void TestAddonHub(void) {
     assert([ownedTitles containsObject:WKLocalized(@"addons.pin")]);
     assert([ownedTitles containsObject:WKLocalized(@"addons.link.title")]);
     assert([ownedTitles containsObject:WKLocalized(@"addons.remove")]);
-    NSMutableSet<NSString *> *downloading = [manager valueForKey:@"_downloadingPackages"];
-    [downloading addObject:apiRecord.uuid];
+    NSString *jobKey = [NSString stringWithFormat:@"project:%@", apiRecord.provider[TKAddonProviderProjectID]];
+    [TKAddonInstallQueue.shared addKey:jobKey name:@"Fixture" size:0 details:nil
+        prepare:^(TKAddonJobRequest found) { (void)found; } install:^BOOL(NSURL *archive, NSError **error) { (void)archive; (void)error; return NO; } completion:nil];
     assert([manager updateResultForRecord:apiRecord] == TKAddonUpdateResultDownloading);
     [manager startRowActionForRecord:apiRecord];
-    assert(![[manager valueForKey:@"_downloadingPackages"] containsObject:apiRecord.uuid]);
+    assert(![TKAddonInstallQueue.shared jobForKey:jobKey]);
     assert([manager updateResultForRecord:apiRecord] != TKAddonUpdateResultDownloading);
 
     // The other two sheets the page offers, built here so the fixture and the device self-test
@@ -1053,6 +1054,8 @@ static void TestAddonHub(void) {
 // The project cell is private to AddonManager.m; the fixture builds one by
 // class name and calls its configuration method, so declare it here.
 @interface UITableViewCell (TKAddonProjectCellProbe)
+- (void)showJob:(TKAddonInstallJob *)job;
+- (void)configureWithColumns:(NSUInteger)columns compact:(BOOL)compact;
 - (void)configureWithProject:(NSDictionary *)project file:(NSDictionary *)file
                         rank:(NSString *)rank columns:(NSUInteger)columns
                  gameVersion:(NSString *)gameVersion compact:(BOOL)compact;
@@ -1319,6 +1322,27 @@ static void TestIPadM5RenderProfile(void) {
     assert([((UILabel *)Find(cell,@"wow.addons.value.category")).text isEqual:@"Boss Encounters"]);
     assert([((UILabel *)Find(cell,@"wow.addons.value.game version")).text isEqual:@"1.60.1"]);
     assert([((UILabel *)Find(cell,@"wow.addons.value.author")).text isEqual:@"Terciob"]);
+    // The size is CurseForge's own, and a dash when it gives none.
+    assert([((UILabel *)Find(cell,@"wow.addons.value.size")).text isEqual:@"—"]);
+    NSMutableDictionary *sizedFile=[probeFile mutableCopy]; sizedFile[@"fileLength"]=@729000000;
+    [cell configureWithProject:probeProject file:sizedFile rank:@"1" columns:0x7f gameVersion:@"1.60.1" compact:YES];
+    assert([((UILabel *)Find(cell,@"wow.addons.value.size")).text isEqual:[NSByteCountFormatter stringFromByteCount:729000000 countStyle:NSByteCountFormatterCountStyleFile]]);
+    assert(!Find(cell,@"wow.addons.value.size").hidden && Find(cell,@"wow.addons.value.game version").hidden);
+    // A running install takes the button's place and says how far it is; a failed one gives the
+    // button back, and so does the next use of the row.
+    TKAddonInstallJob *ringJob=[TKAddonInstallJob new];
+    [ringJob setValue:@"project:61284" forKey:@"key"]; [ringJob setValue:@"Details!" forKey:@"name"];
+    [ringJob setValue:@(TKAddonJobDownloading) forKey:@"state"];
+    [ringJob setValue:@306000000 forKey:@"received"]; [ringJob setValue:@729000000 forKey:@"size"];
+    [cell showJob:ringJob];
+    UIView *ring=Find(cell,@"wow.addons.stop.project:61284"), *installButton=Find(cell,@"wow.addons.project.61284.install");
+    assert(ring && !ring.hidden && installButton.hidden);
+    assert([((UILabel *)Find(cell,@"wow.addons.file")).text isEqual:WKLocalizedFormat(@"addons.job.downloading",
+        [NSByteCountFormatter stringFromByteCount:306000000 countStyle:NSByteCountFormatterCountStyleFile],
+        [NSByteCountFormatter stringFromByteCount:729000000 countStyle:NSByteCountFormatterCountStyleFile])]);
+    [ringJob setValue:@(TKAddonJobFailed) forKey:@"state"];
+    [cell showJob:ringJob];
+    assert(ring.hidden && !installButton.hidden);
     // Provider responses may explicitly send `logo: null`. Rendering a Browse row must treat
     // that as no artwork, not subscript NSNull and abort the entire launcher.
     NSMutableDictionary *nullLogoProject=[probeProject mutableCopy];
@@ -1342,6 +1366,21 @@ static void TestIPadM5RenderProfile(void) {
     // *regular* for a form sheet on an iPad however narrow the sheet is. A portrait sheet is
     // about 540 points wide while the seven columns ask for 586 before the project's name gets
     // any room, so the row ran off the end of the list.
+    // Each heading stands over its own column, from a narrow page to a wide one.
+    for (NSNumber *width in @[@390.0, @936.0, @1100.0]) {
+        BOOL compact=TKAddonRowsAreCompact(width.doubleValue);
+        UIView *headings=[[NSClassFromString(@"TKAddonColumnsHeaderView") alloc] initWithFrame:CGRectMake(0,0,width.doubleValue,22)];
+        [(id)headings configureWithColumns:0x7f compact:compact];
+        [cell configureWithProject:probeProject file:probeFile rank:@"1" columns:0x7f gameVersion:@"1.60.1" compact:compact];
+        cell.frame=CGRectMake(0,0,width.doubleValue,64);
+        [headings layoutIfNeeded]; [cell layoutIfNeeded];
+        NSDictionary<NSNumber *, UILabel *> *titles=[headings valueForKey:@"_labels"], *values=[cell valueForKey:@"_valueLabels"];
+        for (NSNumber *column in titles) {
+            assert(titles[column].hidden==values[column].hidden);
+            if (titles[column].hidden) continue;
+            assert(fabs([titles[column] convertPoint:CGPointZero toView:headings].x-[values[column] convertPoint:CGPointZero toView:cell].x)<0.5);
+        }
+    }
     // --- the row's own Install action, and what it says in each state
     [cell configureWithProject:probeProject file:probeFile rank:@"1" columns:0x3f
                        gameVersion:@"1.60.1" compact:NO installState:TKAddonInstallStateIdle];
@@ -2118,6 +2157,7 @@ static void TestIPadM5RenderProfile(void) {
                 [self capture:names[tab.integerValue]];
             }
         }
+        [self captureAddonProgress:manager];
     }
     [self dismissPresented];
 
@@ -2131,6 +2171,24 @@ static void TestIPadM5RenderProfile(void) {
     puts("WoW UIKit GUIDE: done");
     fflush(stdout);
     exit(0);
+}
+// Four example add-ons that never leave their place: two downloading, one installing, one waiting.
+- (void)captureAddonProgress:(TKWoWAddonManagerViewController *)manager {
+    TKAddonInstallQueue *queue=TKAddonInstallQueue.shared;
+    for (NSArray *example in @[@[@"Example Voice Pack",@729000000], @[@"Example Maps",@48200000], @[@"Example Quest Helper",@9400000], @[@"Example Bags",@1300000]])
+        [queue addKey:example[0] name:example[0] size:[example[1] longLongValue] details:nil prepare:^(TKAddonJobRequest found) { (void)found; }
+              install:^BOOL(NSURL *archive, NSError **error) { (void)archive; (void)error; return NO; } completion:nil];
+    NSArray<TKAddonInstallJob *> *jobs=queue.jobs;
+    [jobs[0] setValue:@401000000 forKey:@"received"];
+    [jobs[1] setValue:@11600000 forKey:@"received"];
+    NSProgress *half=[NSProgress discreteProgressWithTotalUnitCount:2]; half.completedUnitCount=1;
+    [jobs[2] setValue:half forKey:@"progress"];
+    [jobs[2] setValue:@(TKAddonJobInstalling) forKey:@"state"];
+    [manager selectTab:TKAddonHubTabMyAddOns];
+    Pump(0.8);
+    [self capture:@"guide-addons-progress.png"];
+    [jobs[2] setValue:@(TKAddonJobWaiting) forKey:@"state"];
+    [queue stopAll];
 }
 - (void)captureNestedPreference:(NSString *)title name:(NSString *)name {
     [self presentRow:@"wow.preferences"];

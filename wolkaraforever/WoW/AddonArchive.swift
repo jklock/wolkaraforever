@@ -11,6 +11,8 @@ final class TKAddonArchive: NSObject {
     static let expandedLimit: UInt64 = 4 * 1024 * 1024 * 1024
     static let fileLimit: UInt64 = 64 * 1024 * 1024
     static let entryLimit = 100_000
+    // What one entry costs beside its bytes, so a pack of many tiny files still moves the bar.
+    static let entryCost: Int64 = 16 * 1024
 
     private static func failure(_ message: String, _ output: NSErrorPointer) -> Bool {
         output?.pointee = NSError(domain: "WolkaraForever.AddOns", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -67,6 +69,13 @@ final class TKAddonArchive: NSObject {
             return failure("There is not enough free storage to unpack this add-on.", output)
         }
         var expandedForReal: UInt64 = 0
+        // Joins the caller's current progress, if there is one. Both passes read every byte, so
+        // each is half of the work. A cancel is seen between entries, and removes what was written.
+        let progress = Progress(totalUnitCount: 2 * (Int64(expanded) + Int64(entries.count) * entryCost))
+        func step(_ entry: Entry) throws {
+            progress.completedUnitCount += Int64(entry.uncompressedSize) + entryCost
+            if progress.isCancelled { throw CocoaError(.userCancelled) }
+        }
         do {
             // First pass: decompress every entry to nothing, to measure what the archive
             // really expands to. The sizes in a ZIP header are the archive's own claim about
@@ -75,7 +84,8 @@ final class TKAddonArchive: NSObject {
             // end, so one entry that declares ten bytes and inflates to ten gigabytes passes
             // all of them. Measuring first also means a lying entry is refused before a byte
             // of it is on disk, rather than written and then removed.
-            for entry in entries where entry.type == .file {
+            for entry in entries {
+                guard entry.type == .file else { try step(entry); continue }
                 var fromThisEntry: UInt64 = 0
                 _ = try archive.extract(entry, bufferSize: 1 << 20, skipCRC32: true, consumer: { chunk in
                     fromThisEntry += UInt64(chunk.count); expandedForReal += UInt64(chunk.count)
@@ -83,6 +93,7 @@ final class TKAddonArchive: NSObject {
                         throw NSError(domain: "WolkaraForever.AddOns", code: 4, userInfo: [NSLocalizedDescriptionKey: "The ZIP archive expands past its declared size and past the limit."])
                     }
                 })
+                try step(entry)
             }
             try manager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             for entry in entries {
@@ -93,6 +104,7 @@ final class TKAddonArchive: NSObject {
                     throw NSError(domain: "WolkaraForever.AddOns", code: 2,
                                   userInfo: [NSLocalizedDescriptionKey: "The ZIP archive failed its integrity check."])
                 }
+                try step(entry)
             }
             return true
         } catch let caught {

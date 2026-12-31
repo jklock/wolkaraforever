@@ -42,6 +42,7 @@
     // Where the archive is being written. WKDownload does not hand its destination back, so the
     // delegate remembers the one directory it created.
     NSURL *_downloadDestination;
+    UIProgressView *_downloadBar;
 }
 
 // The browser trace is structural: every callback records its stage and a safe description of
@@ -188,6 +189,14 @@
     _statusLabel.accessibilityIdentifier = @"wow.addons.browser.status";
     [self.view addSubview:_statusLabel];
 
+    // Shown only while a file is coming in. It follows the download's own progress.
+    _downloadBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _downloadBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _downloadBar.progressTintColor = WKGold();
+    _downloadBar.hidden = YES;
+    _downloadBar.accessibilityIdentifier = @"wow.addons.browser.progress";
+    [self.view addSubview:_downloadBar];
+
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [_webView.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
@@ -199,6 +208,9 @@
         [_statusLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
         [_statusLabel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-24],
         [_statusLabel.topAnchor constraintEqualToAnchor:_spinner.bottomAnchor constant:10],
+        [_downloadBar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_downloadBar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [_downloadBar.topAnchor constraintEqualToAnchor:safe.topAnchor],
     ]];
 
     NSURL *page = [_handoff projectURL];
@@ -398,6 +410,8 @@ completionHandler:(void (^)(NSURL *_Nullable))completionHandler {
     _downloadDestination = destination;
     _statusLabel.hidden = NO;
     _statusLabel.text = WKLocalized(@"addons.browser.downloading");
+    _downloadBar.hidden = NO;
+    _downloadBar.observedProgress = download.progress;
     TKAddonHubLog(TKAddonHubEventHandoff, @{ TKAddonHubKeyOutcome: @"downloading",
         TKAddonHubKeyIdentifier: _handoff.projectSlug, TKAddonHubKeyAction: @"browser" });
     completionHandler(destination);

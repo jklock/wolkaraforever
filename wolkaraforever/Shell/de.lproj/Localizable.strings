@@ -103,6 +103,13 @@
 "home.addons.restore.confirm.title" = "Add-on-Ordner ersetzen?";
 "home.addons.restore.confirm.message" = "Alles in Interface/AddOns wird durch %@ ersetzt.";
 "home.addons.restore.action" = "Ersetzen";
+"home.addons.inProgress" = "Add-ons · %lu in Arbeit";
+"home.addons.backup.working" = "Add-ons werden gesichert …";
+"home.addons.restore.working" = "Add-ons werden wiederhergestellt …";
+"home.addons.busy.title" = "Add-ons werden noch installiert";
+"home.addons.busy.message" = "Das Spiel kann von selbst starten, sobald sie fertig sind.";
+"home.addons.busy.wait" = "Warten, dann spielen";
+"home.addons.busy.stop" = "Anhalten und spielen";
 "home.addons.restore.done.title" = "Add-ons wiederhergestellt";
 "home.addons.restore.done.message" = "Interface/AddOns enthält jetzt den Inhalt von %@.";
 "home.addons.restore.failed.title" = "Die Add-ons konnten nicht wiederhergestellt werden";
@@ -571,7 +578,6 @@
 "addons.installLatest" = "Neueste kompatible Datei installieren";
 "addons.noDistribution" = "%@\n\nDieses Projekt erlaubt keine Downloads über die CurseForge-API. Öffnen Sie die Projektseite, um es von Hand zu installieren, oder importieren Sie die ZIP-Datei.";
 "addons.openProject" = "Projektseite öffnen";
-"addons.downloading" = "%@ wird geladen …";
 "addons.error.incompleteFile" = "CurseForge hat einen unvollständigen Dateieintrag geliefert.";
 "addons.error.noArchive" = "CurseForge hat kein Archiv geliefert.";
 "addons.error.providerTitle" = "CurseForge-Anfrage fehlgeschlagen";
@@ -636,7 +642,6 @@
 • %@";
 "addons.update.none" = "Es ist nichts zu aktualisieren.";
 "addons.update.partialFailure" = "%lu Paket(e) konnten nicht aktualisiert werden. Die übrigen wurden aktualisiert.";
-"addons.update.working" = "%@ wird aktualisiert…";
 "addons.update.workingMany" = "Wird aktualisiert…";
 "addons.update.noProvider" = "Dieses Paket hat keine CurseForge-Identität und kann daher nicht vom Anbieter aktualisiert werden.";
 "addons.installedUnverified" = "%@ wurde installiert. Die TOC nennt keine Schnittstellenversion von Forever, daher gilt es als unbestätigt. Es ist installiert und nutzbar.";
@@ -784,6 +789,15 @@
 /* Add-on Hub: Aktionen. */
 "addons.action.open" = "Öffnen";
 "addons.action.link" = "Verknüpfen";
+"addons.column.size" = "Größe";
+"addons.size" = "Downloadgröße: %@";
+"addons.job.waiting" = "Wartet …";
+"addons.job.downloading" = "%@ von %@";
+"addons.job.inProgress" = "In Arbeit";
+"addons.job.stop" = "%@ anhalten";
+"addons.job.stopAll" = "Alle anhalten";
+"addons.job.dismiss" = "Aus der Liste entfernen";
+"addons.job.gone" = "Dieses Add-on ist nicht mehr installiert.";
 "addons.action.cancel" = "Abbrechen";
 
 /* Add-on Hub: Bedienelemente von Meine Add-ons. */
