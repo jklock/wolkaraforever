@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- **External JIT leaves the game more memory.** The launcher reserved up to 1 GiB for the game's
+  code, and all of it counted against the app's memory limit. The reservation is now twice the code
+  size of the largest installed game, 192 MiB for the current Forever client. It stays as it was
+  when the size is unknown or an application brings libraries or a code pool of its own.
 - **Choose one WoW account and skip the game's account list.** With more than one WoW account on a
   Battle.net login, the **Battle.net Login (Experimental)** sheet offers **WoW account**. The choice
   goes to the game with the sign-in, as the Battle.net app does. **Ask every time** stays the default.
@@ -11,6 +15,14 @@
 - **Repository CI checks integrity on Apple Silicon.** Automatic checks cover repository
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
+
+- **The game starts faster with large add-ons.** The client walks every add-on file twice while
+  it starts, one call per file. The runtime now reads the add-on folder once, in bulk, and answers
+  those calls from memory until the start is over.
+- **Deep add-ons no longer stop the game from starting inside LiveContainer.** The path to the game
+  folder is much longer there, and the client cuts paths at 260 characters, so it could reopen one
+  add-on folder for ever. The game is now given a shorter path to the same folder. Ordinary
+  installs keep their path.
 
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could

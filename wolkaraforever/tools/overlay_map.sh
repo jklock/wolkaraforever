@@ -146,6 +146,24 @@ intent() {
         echo "$f $dst $(intent "$dst")"
     done
     echo "#"
+    echo "# AddonIndex: the add-on folder, read once for the game's start"
+    git ls-files wolkaraforever/AddonIndex | while read -r f; do
+        case "$f" in
+            wolkaraforever/AddonIndex/tests/*) dst=tests/${f#wolkaraforever/AddonIndex/tests/};;
+            *) dst=runtime/${f#wolkaraforever/AddonIndex/};;
+        esac
+        echo "$f $dst $(intent "$dst")"
+    done
+    echo "#"
+    echo "# GamePath: a shorter name for a game folder that lies too deep"
+    git ls-files wolkaraforever/GamePath | while read -r f; do
+        case "$f" in
+            wolkaraforever/GamePath/tests/*) dst=tests/${f#wolkaraforever/GamePath/tests/};;
+            *) dst=runtime/${f#wolkaraforever/GamePath/};;
+        esac
+        echo "$f $dst $(intent "$dst")"
+    done
+    echo "#"
     echo "# Input: any button, on any controller, in one stream (diagnostic)"
     git ls-files wolkaraforever/Input | while read -r f; do
         case "$f" in

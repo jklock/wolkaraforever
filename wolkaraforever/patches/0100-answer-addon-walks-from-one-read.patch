@@ -1,0 +1,41 @@
+# Answer the add-on walks at the start of the game from one bulk read.
+#
+# The client walks every add-on file twice while it starts, with opendir, readdir and one stat
+# per file. The hooks and what they may answer are described in AddonIndex.h.
+
+--- a/runtime/NativeGuest.m
++++ b/runtime/NativeGuest.m
+@@ -1,5 +1,6 @@
+ #import <Foundation/Foundation.h>
+ #include "NativeGuest.h"
++#include "AddonIndex.h"
+ #include "DebuggerArena.h"
+ #include "HostDiagnostics.h"
+ #include "NativeCodeMemory.h"
+@@ -1111,6 +1112,11 @@
+         HOOK("fopen",guest_fopen); HOOK("fopen$DARWIN_EXTSN",guest_fopen_extsn);
+         HOOK("realpath",guest_realpath); HOOK("realpath$DARWIN_EXTSN",guest_realpath_extsn);
+         if (trace_guest) HOOK("readdir",guest_readdir);
++    } else {
++        // The add-on walks at start, answered from one bulk read; see AddonIndex.h.
++        HOOK("stat",tk_addon_stat); HOOK("opendir",tk_addon_opendir); HOOK("readdir",tk_addon_readdir);
++        HOOK("closedir",tk_addon_closedir); HOOK("rewinddir",tk_addon_rewinddir); HOOK("dirfd",tk_addon_dirfd);
++        HOOK("telldir",tk_addon_telldir); HOOK("seekdir",tk_addon_seekdir);
+     }
+     if (trace_guest || atomic_load(&network_health)) HOOK("socket",guest_socket);
+     if (atomic_load(&network_health)) HOOK("close",guest_close);
+@@ -2557,6 +2563,14 @@
+         gm_destroy(&guest.image.memory);
+         if (guest.image.initializer_count && (!inside((void *)initializer,4) || (initializer&3))) {
+             LOG("[native] invalid initializer 0=%p\n",(void *)initializer); goto done;
++        }
++        if (!trace_guest && !case_insensitive_files && !gsv_enabled()) {
++            // <game folder>/<name>.app/Contents/MacOS/<executable>
++            char addons[PATH_MAX]; snprintf(addons,sizeof addons,"%s",guest.path);
++            char *slash=addons; for (int i=0;i<4 && slash;i++) if ((slash=strrchr(addons,'/'))) *slash=0;
++            struct stat folder;
++            if (slash && strlcat(addons,"/Interface/AddOns",sizeof addons)<sizeof addons && !stat(addons,&folder) && S_ISDIR(folder.st_mode))
++                tk_addon_index_start(addons,guest.log);
+         }
+         if (guest.image.initializer_count)
+             LOG("[native] entering original initializer preferred=%#llx native=%p\n",(unsigned long long)(initializer-guest.slide),(void *)initializer);
