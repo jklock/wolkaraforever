@@ -40,7 +40,7 @@ The following descriptions identify the state shown and the action that opens it
 | [Voice](screenshots/ui-voice-page.jpg) | The dictation and controller-button configuration page. Open the test page to check recognition. |
 | [Test Voice](screenshots/ui-voice-test.jpg) | Voice is off and no gamepad button is mapped. The empty text box receives test dictation after configuration. Clear removes the test text. |
 | [Touchpad](screenshots/ui-touchpad-page.jpg) | The controller touchpad pointer settings and live test. The pointer feature is opt-in. |
-| [My Add-ons](screenshots/ui-addons-myaddons.jpg) | The installed add-on library. The empty fixture has no installed game add-ons. Browse and Discover offer other sources. |
+| [My Add-ons](screenshots/ui-addons-myaddons.jpg) | The installed add-on library. The picture shows three example add-ons. Browse and Discover offer other sources. |
 | [Bundled](screenshots/ui-addons-bundled.jpg) | WolkaraRoue's version, archive digest and Install action. Opening this tab installs nothing. |
 | [Discover](screenshots/ui-addons-discover.jpg) | Provider discovery with the setup action when no CurseForge key is configured. |
 | [Browse](screenshots/ui-addons-browse.jpg) | Provider search and its setup state before a CurseForge key is configured. |

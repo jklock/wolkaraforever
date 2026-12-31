@@ -5,18 +5,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// A data-only description of one user-supplied add-on folder. The launcher
-// never interprets or modifies the add-on's Lua or game files.
-@interface TKWoWAddon : NSObject
-@property(nonatomic, readonly, copy) NSString *folder;
-@property(nonatomic, readonly, copy) NSString *title;
-@property(nonatomic, readonly, copy, nullable) NSString *version;
-@end
-
-// Lists direct child folders of Interface/AddOns. Invalid or unreadable
-// folders are skipped so a damaged add-on cannot prevent the manager opening.
-NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory);
-
 // What a browser row's own action is doing. Part of the row's public contract, because a
 // caller (and the fixture) has to be able to say "this project is already installed" without
 // guessing from the title.

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Add-on names no longer show the game's colour codes.** A title such as
+  `|cffb48cffSpoken|r` is now listed as **Spoken**. Add-on files are not changed, so the game still
+  shows its colours.
 - **Turning the camera with a button held no longer waits for input.** While a mouse button was held,
   or the keyboard or a panel was open, each check for new input slept about 1 ms in two run loop
   modes. It now runs the same UIKit work and returns.

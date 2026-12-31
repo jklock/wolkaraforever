@@ -44,6 +44,11 @@ FOUNDATION_EXPORT NSString *const TKAddonStoredUpdateTerminal;      // "failed-t
 
 FOUNDATION_EXPORT BOOL TKAddonProviderIsCurseForge(NSDictionary *_Nullable provider);
 
+// A TOC title as plain text. Titles may carry the game's own markup, such as
+// `|cffb48cffSpoken|r` or a `|T...|t` icon: the game draws it, a label here would print it.
+// Nil when nothing readable is left, so a caller can fall back to the folder's name.
+FOUNDATION_EXPORT NSString *_Nullable TKAddonPlainTitle(NSString *_Nullable title);
+
 @interface TKAddonRecord : NSObject
 @property(nonatomic, copy) NSString *identifier;
 // Stable package identity. Survives an update of the package's contents, so a package is one

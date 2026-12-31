@@ -27,15 +27,6 @@ static NSString *TKAddonSourceName(NSString *source) {
     return source ?: @"";
 }
 
-@interface TKWoWAddon ()
-@property(nonatomic, readwrite, copy) NSString *folder;
-@property(nonatomic, readwrite, copy) NSString *title;
-@property(nonatomic, readwrite, copy, nullable) NSString *version;
-@end
-
-@implementation TKWoWAddon
-@end
-
 // MARK: - Whole-folder backups
 
 // The archive side is Swift. It is looked up by name and called through its implementation, the
@@ -857,54 +848,9 @@ static UIImage *TKAddonPlaceholderIcon(void) {
 }
 @end
 
-static NSString *TOCValue(NSString *text, NSString *key) {
-    NSString *prefix=[@"## " stringByAppendingString:key];
-    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        if (![line hasPrefix:prefix]) continue;
-        NSString *value=[[line substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (value.length && value.length<=512) return value;
-    }
-    return nil;
-}
-
-static NSString *ReadTOC(NSString *directory, NSString *folder) {
-    NSArray<NSString *> *names=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:NULL] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    NSString *preferred=[folder stringByAppendingPathExtension:@"toc"];
-    for (NSString *name in names) {
-        if (![name.pathExtension.lowercaseString isEqual:@"toc"]) continue;
-        if (![name isEqual:preferred] && [names containsObject:preferred]) continue;
-        NSData *data=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:name] options:0 error:NULL];
-        if (!data.length || data.length>256*1024) continue;
-        NSString *text=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (!text) text=[[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
-        if (text) return text;
-    }
-    return nil;
-}
-
-NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
-    NSFileManager *manager=NSFileManager.defaultManager;
-    NSArray<NSString *> *names=[[manager contentsOfDirectoryAtPath:directory error:NULL] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    NSMutableArray<TKWoWAddon *> *addons=[NSMutableArray new];
-    for (NSString *name in names) {
-        if (!name.length || [name hasPrefix:@"."]) continue;
-        NSString *path=[directory stringByAppendingPathComponent:name];
-        NSURL *url=[NSURL fileURLWithPath:path]; NSNumber *directoryValue=nil;
-        if (![url getResourceValue:&directoryValue forKey:NSURLIsDirectoryKey error:NULL] || !directoryValue.boolValue) continue;
-        NSString *toc=ReadTOC(path,name);
-        if (!toc) continue;
-        TKWoWAddon *addon=[TKWoWAddon new]; addon.folder=name;
-        addon.title=TOCValue(toc,@"Title:")?:name;
-        addon.version=TOCValue(toc,@"Version:");
-        [addons addObject:addon];
-    }
-    return addons;
-}
-
 @interface TKWoWAddonManagerViewController () <UIDocumentPickerDelegate, UISearchBarDelegate>
 @property(nonatomic, copy) NSString *addOnsDirectory;
 @property(nonatomic, copy) NSString *edition;
-@property(nonatomic, copy) NSArray<TKWoWAddon *> *addons;
 @property(nonatomic) UISegmentedControl *mode;
 @property(nonatomic) TKAddonStore *store;
 @property(nonatomic) TKAddonCredentialStore *credentials;
@@ -1014,7 +960,7 @@ NSArray<TKWoWAddon *> *TKWoWAddonsAtDirectory(NSString *directory) {
     _startInBrowse=recommendation==TKAddonRecommendationMacEver;
     _tab=_startInBrowse?TKAddonHubTabBrowse:(recommendation==TKAddonRecommendationWolkaraRoue?TKAddonHubTabBundled:TKAddonHubTabMyAddOns);
     _recommendedProjectID=recommendation==TKAddonRecommendationMacEver?@1733200:nil;
-    _addOnsDirectory=directory.copy; _edition=edition.copy; _addons=@[];
+    _addOnsDirectory=directory.copy; _edition=edition.copy;
     _store=[[TKAddonStore alloc] initWithAddOnsDirectory:directory product:@"wowf" gameVersion:TKForeverGameVersion]; _results=@[]; _sortField=TKCurseForgeDefaultSortField(); _sortOrder=@"desc";
     _credentials=[TKAddonCredentialStore new];
     _gameVersion=TKForeverGameVersion;
@@ -1943,7 +1889,7 @@ static NSString *BrowseSortLabel(NSInteger field) {
 }
 - (void)reloadAddons {
     [NSFileManager.defaultManager createDirectoryAtPath:_addOnsDirectory withIntermediateDirectories:YES attributes:nil error:NULL];
-    [_store reload]; _addons=TKWoWAddonsAtDirectory(_addOnsDirectory);
+    [_store reload];
     // A package that went away cannot stay selected, and a state for it is meaningless.
     NSMutableSet<NSString *> *live=[NSMutableSet new];
     for (TKAddonRecord *record in _store.records) if (record.identifier) [live addObject:record.identifier];
@@ -2891,7 +2837,8 @@ static NSString *TKAddonInstalledFilterKey(NSInteger filter) {
                                      busy:_bundledInstalling installed:[self bundledRecord]!=nil];
             return bundled;
         }
-        cell.textLabel.text=_addons.count?WKLocalizedCountFormat(@"addons.count",(NSInteger)_addons.count,(unsigned long)_addons.count):WKLocalized(@"addons.count.none");
+        NSUInteger count=_store.records.count;
+        cell.textLabel.text=count?WKLocalizedCountFormat(@"addons.count",(NSInteger)count,(unsigned long)count):WKLocalized(@"addons.count.none");
         cell.detailTextLabel.text=nil; cell.selectionStyle=UITableViewCellSelectionStyleNone;
     } else {
         // An installed package is its own row: a checkbox, the package as a person reads it, the
