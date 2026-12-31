@@ -8,6 +8,11 @@
   structure, documentation, PR QA summaries and source-release metadata. Product QA stays
   local before push. Contributors can check proposed release notes and tags before publishing.
 
+- **The game uses far less of the memory iOS limits.** Entering a city could pass the limit within
+  two seconds, and iOS then closes the app without a message. Blocks of 256 KiB and more now live
+  in memory backed by a temporary file, which iOS does not count. The file takes up to 4 GB of
+  storage while the game runs; with too little free storage the game runs as before.
+
 - **My Add-ons no longer walks every add-on file.** Opening the tab counted each file in each
   add-on folder on the main thread, for a number that nothing displayed. Large voice packs could
   freeze the page. The unused count is gone.

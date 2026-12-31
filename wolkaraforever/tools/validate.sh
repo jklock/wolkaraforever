@@ -471,6 +471,7 @@ run_step "install does the right thing per execution mode" wolkaraforever/tools/
 run_step "External-JIT diagnostics and termination classification" wolkaraforever/tools/test_external_jit_diagnostics.sh || failures=$((failures+1))
 run_step "code identity delegates the original bundle to the system" wolkaraforever/tools/test_code_identity.sh || failures=$((failures+1))
 run_step "allocator forwarding never inspects application heap bytes" wolkaraforever/tools/test_operator_new_privacy.sh || failures=$((failures+1))
+run_step "large blocks live in a file and behave as the system's" wolkaraforever/tools/test_large_blocks.sh || failures=$((failures+1))
 run_step "pilot.sh fails closed and keeps its own session" wolkaraforever/tools/tests/test_pilot.sh || failures=$((failures+1))
 run_step "input, voice and config rules (simulator fixture)" wolkaraforever/tools/test_voice.sh || failures=$((failures+1))
 run_step "bounded controller command path (simulator fixture)" wolkaraforever/tools/test_controller_input.sh || failures=$((failures+1))
